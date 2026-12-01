@@ -116,6 +116,112 @@ export function glmFixture(overrides = {}) {
 	};
 }
 
+/** A GLM credit-plan quota payload (absolute credits + MCP details). */
+export function glmCreditFixture(overrides = {}) {
+	return {
+		level: "pro",
+		limits: [
+			{ type: "CREDIT_LIMIT", unit: 3, number: 5, usage: 12000, currentValue: 0, remaining: 12000, percentage: 0 },
+			{ type: "CREDIT_LIMIT", unit: 6, number: 1, usage: 60000, currentValue: 60001, remaining: 0, percentage: 100, nextResetTime: 1796194439979 }
+		],
+		...overrides
+	};
+}
+
+/** A GLM credit-usage/usage-detail payload (last seven days). */
+export function glmUsageDetailFixture() {
+	return {
+		code: 200,
+		success: true,
+		data: {
+			granularity: "DAY",
+			timezone: "Asia/Shanghai",
+			summary: {
+				cacheHitRate: { value: "0.985" },
+				offPeakUsageRate: { value: "0.75" },
+				totalCredits: { value: "12000" },
+				averageDailyCredits: { value: "1714.2857" }
+			},
+			modelUsage: {
+				totalUsage: { totalTokens: 300000, totalCredits: "12000" },
+				modelDataList: [
+					{ modelName: "GLM-5.4", sortOrder: 1, totalTokensUsage: [100000, 100000], totalCreditsUsage: ["4000", "4000"] },
+					{ modelName: "GLM-5.3-Flash", sortOrder: 2, totalTokensUsage: [100000], totalCreditsUsage: ["4000"] }
+				]
+			}
+		}
+	};
+}
+
+/** A GLM legacy model-usage payload (token plans). */
+export function glmModelUsageFixture() {
+	return {
+		code: 200,
+		success: true,
+		data: {
+			x_time: ["2026-11-30"],
+			granularity: "daily",
+			totalUsage: {
+				totalModelCallCount: 42,
+				totalTokensUsage: 300000,
+				modelSummaryList: [
+					{ modelName: "GLM-5.4", totalTokens: 200000, sortOrder: 1 },
+					{ modelName: "GLM-5.3-Flash", totalTokens: 100000, sortOrder: 2 }
+				]
+			},
+			modelSummaryList: [
+				{ modelName: "GLM-5.4", totalTokens: 200000, sortOrder: 1 },
+				{ modelName: "GLM-5.3-Flash", totalTokens: 100000, sortOrder: 2 }
+			]
+		}
+	};
+}
+
+/** A GLM subscription list payload. */
+export function glmSubscriptionFixture() {
+	return {
+		code: 200,
+		success: true,
+		data: [{
+			productName: "GLM Coding Pro",
+			status: "VALID",
+			inCurrentPeriod: true,
+			billingCycle: "monthly",
+			nextRenewTime: "2026-12-25",
+			autoRenew: 0
+		}]
+	};
+}
+
+/** A realistic OpenCode console usage/models payload (one GO row, one Zen row). */
+export function consoleUsageFixture() {
+	return {
+		items: [
+			{
+				model: "deepseek-v4.1-flash",
+				provider: "opencode-go",
+				totalRequests: "120",
+				totalInputTokens: "1000000",
+				totalOutputTokens: "250000",
+				totalCacheReadTokens: "9000000",
+				totalCacheWrite5mTokens: "100000",
+				totalCacheWrite1hTokens: "0"
+			},
+			{
+				model: "gpt-6-luna",
+				provider: "opencode",
+				totalRequests: "7",
+				totalInputTokens: "500000",
+				totalOutputTokens: "50000",
+				totalCacheReadTokens: "1000000",
+				totalCacheWrite5mTokens: "0",
+				totalCacheWrite1hTokens: "0"
+			}
+		],
+		pageInfo: { page: 1, pageSize: 100, total: 2, pageCount: 1 }
+	};
+}
+
 /**
  * Install a hermetic `globalThis.fetch`.
  *
@@ -131,11 +237,14 @@ export function glmFixture(overrides = {}) {
  *   console?: object | null,
  *   consoleError?: Error | null,
  *   consoleStatus?: number,
+ *   consoleUsage?: object | null,
+ *   consoleUsageError?: Error | null,
  *   commandCode?: ReturnType<typeof commandCodeFixture>,
  *   commandCodeFail?: string | null,
  *   commandCodeFailStatus?: number,
  *   commandCodeFailError?: Error | null,
  *   glm?: { zai?: object | null, bigmodel?: object | null },
+ *   glmMonitor?: { usageDetail?: object | null, modelUsage?: object | null, subscription?: object | null } | null,
  * }} [options]
  */
 export function installWire(options = {}) {
@@ -153,6 +262,13 @@ export function installWire(options = {}) {
 		// with another HTTP status. Tests can flip both on `wire.state`.
 		consoleError: options.consoleError ?? null,
 		consoleStatus: options.consoleStatus ?? 200,
+		// The usage/models read is independent of the balance: a logged-out
+		// console (`console: null`) also answers it 403, while a wire blip only
+		// aimed at the balance leaves it intact.
+		consoleUsage: options.consoleUsage !== undefined
+			? options.consoleUsage
+			: options.console === null ? null : consoleUsageFixture(),
+		consoleUsageError: options.consoleUsageError ?? null,
 		commandCode,
 		// Failing a Command Code path answers `commandCodeFailStatus` (500 by
 		// default); `commandCodeFailError` makes the request fail on the wire
@@ -161,7 +277,12 @@ export function installWire(options = {}) {
 		commandCodeFail: options.commandCodeFail ?? null,
 		commandCodeFailStatus: options.commandCodeFailStatus ?? 500,
 		commandCodeFailError: options.commandCodeFailError ?? null,
-		glm: options.glm ?? { zai: glmFixture(), bigmodel: null }
+		glm: options.glm ?? { zai: glmFixture(), bigmodel: null },
+		// GLM's optional monitor/subscription data plane (best-effort in the
+		// adapter). `null` makes every optional call fail.
+		glmMonitor: options.glmMonitor === undefined
+			? { usageDetail: glmUsageDetailFixture(), modelUsage: glmModelUsageFixture(), subscription: glmSubscriptionFixture() }
+			: options.glmMonitor
 	};
 	/** @type {Array<{ url: string, method: string, headers: Headers }>} */
 	const requests = [];
@@ -174,6 +295,11 @@ export function installWire(options = {}) {
 			if (state.consoleError !== null) throw state.consoleError;
 			if (state.console === null) return jsonResponse({ _tag: "Forbidden" }, 403);
 			return jsonResponse(state.console, state.consoleStatus);
+		}
+		if (url.includes("/console/api/usage/models")) {
+			if (state.consoleUsageError !== null) throw state.consoleUsageError;
+			if (state.consoleUsage === null) return jsonResponse({ _tag: "Forbidden" }, 403);
+			return jsonResponse(state.consoleUsage);
 		}
 		if (url.includes("/v1/usage")) {
 			if (state.opencodeError !== null) throw state.opencodeError;
@@ -196,6 +322,21 @@ export function installWire(options = {}) {
 		if (url.includes("open.bigmodel.cn/api/monitor/usage/quota/limit")) {
 			if (state.glm.bigmodel === null) return jsonResponse({ code: 500, success: false, msg: "no plan" }, 500);
 			return jsonResponse(state.glm.bigmodel);
+		}
+		if (url.includes("/api/monitor/credit-usage/usage-detail")) {
+			const fixture = state.glmMonitor?.usageDetail ?? null;
+			if (fixture === null) return jsonResponse({ code: 500, success: false, msg: "no usage" }, 500);
+			return jsonResponse(fixture);
+		}
+		if (url.includes("/api/monitor/usage/model-usage")) {
+			const fixture = state.glmMonitor?.modelUsage ?? null;
+			if (fixture === null) return jsonResponse({ code: 500, success: false, msg: "no usage" }, 500);
+			return jsonResponse(fixture);
+		}
+		if (url.includes("/api/biz/subscription/list")) {
+			const fixture = state.glmMonitor?.subscription ?? null;
+			if (fixture === null) return jsonResponse({ code: 500, success: false, msg: "no plan" }, 500);
+			return jsonResponse(fixture);
 		}
 		throw new Error(`unexpected fetch in hermetic test: ${url}`);
 	};

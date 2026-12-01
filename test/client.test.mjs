@@ -1039,7 +1039,7 @@ test("a window with tokensUsed shows its unit-suffixed count after the label", (
 	const monthlyLabel = rows[0].props.children[0].props.children;
 	assert.equal(monthlyLabel[1].props.className, "dpu-row-tokens", "the token count sits between the label and the percentage");
 	assert.equal(monthlyLabel[1].props.children, "Token:2B", "the token count renders with a unit");
-	assert.equal(monthlyLabel[1].props.title, "window.tokens.title: 2B", "the tooltip names the metric");
+	assert.equal(monthlyLabel[1].props.text, "window.tokens.title: 2B", "the tooltip names the metric");
 	assert.equal(monthlyLabel[2].props.className, "dpu-row-value", "the percentage slot follows the token count");
 
 	const weeklyLabel = rows[1].props.children[0].props.children;
@@ -1100,7 +1100,7 @@ test("the monthly tooltip carries billing context and the mcp row shows its used
 	const ccLabel = ccRows[0].props.children[0].props.children;
 	assert.equal(ccLabel[1].props.children, "Token:2B");
 	assert.equal(
-		ccLabel[1].props.title,
+		ccLabel[1].props.text,
 		'window.tokens.title: 2B\nwindow.tokens.breakdown:{"in":"2B","out":"7.5M"}\nwindow.totals.text:{"requests":"9.9K","rate":"100"}',
 		"the token tooltip carries the in/out split and request totals"
 	);
@@ -1115,7 +1115,328 @@ test("the monthly tooltip carries billing context and the mcp row shows its used
 	assert.equal(glmLabel.length, 3, "the mcp label gains one metric element");
 	assert.equal(glmLabel[1].props.className, "dpu-row-tokens", "the used/cap pair reuses the metric slot");
 	assert.equal(glmLabel[1].props.children, "123 / 1K");
-	assert.equal(glmLabel[1].props.title, "window.calls.title: 123 / 1K");
+	assert.equal(glmLabel[1].props.text, "window.calls.title: 123 / 1K");
+});
+
+test("GLM credit windows show their pool and remaining, and MCP rows list tools", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			status: "ok",
+			account: null,
+			plan: { name: "pro" },
+			fallback: null,
+			balance: null,
+			windows: [
+				{ key: "five-hour", labelKey: "window.five-hour", hintKey: "window.five-hour.hint", percent: 0, status: "ok", resetsAt: null, windowMs: null, used: 0, cap: 12000, remaining: 12000, unit: "credits" },
+				{ key: "weekly", labelKey: "window.weekly", percent: 100, status: "exceeded", resetsAt: null, windowMs: null, used: 60001, cap: 60000, remaining: 0, unit: "credits" },
+				{ key: "mcp", labelKey: "window.mcp", hintKey: "window.mcp.hint", percent: 12.3, status: "ok", resetsAt: null, windowMs: null, used: 123, cap: 1000, details: [{ name: "联网搜索", usage: 2 }, { name: "web-reader", usage: 1 }] }
+			],
+			meta: {}
+		}],
+		defaultProvider: "auto"
+	};
+	const rows = firstProviderRows(renderWidgetData(data, tt));
+
+	const fiveLabel = rows[0].props.children[0].props.children;
+	assert.equal(fiveLabel[1].props.children, "0 / 12,000", "the credit pool keeps thousands separators");
+	assert.equal(
+		fiveLabel[1].props.text,
+		'window.credits.title: 0 / 12,000\nwindow.credits.left:{"remaining":"12,000"}',
+		"the credit tooltip names the absolute remainder"
+	);
+
+	const weeklyLabel = rows[1].props.children[0].props.children;
+	assert.equal(weeklyLabel[1].props.children, "60,001 / 60,000");
+	assert.equal(weeklyLabel[1].props.text, 'window.credits.title: 60,001 / 60,000\nwindow.credits.left:{"remaining":"0"}');
+
+	const mcpLabel = rows[2].props.children[0].props.children;
+	assert.equal(mcpLabel[1].props.children, "123 / 1K");
+	assert.equal(
+		mcpLabel[1].props.text,
+		'window.calls.title: 123 / 1K\nwindow.mcp.detail:{"name":"联网搜索","usage":"2"}\nwindow.mcp.detail:{"name":"web-reader","usage":"1"}',
+		"the MCP tooltip lists the per-tool counts"
+	);
+});
+
+test("the GLM card shows the seven-day cache and off-peak summary", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			status: "ok",
+			account: null,
+			plan: { name: "pro" },
+			fallback: null,
+			balance: null,
+			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
+			meta: {
+				usage: {
+					rangeDays: 7,
+					cacheHitRate: 98.49,
+					offPeakUsageRate: 77.58,
+					totalTokens: 1179706638,
+					models: [
+						{ model: "GLM-5.4", tokensUsed: 783959194, share: 66.5 },
+						{ model: "GLM-5.3-Flash", tokensUsed: 395747444, share: 33.5 }
+					]
+				}
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	const widget = renderWidgetData(data, tt);
+	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+	const body = providers.props.children[0].props.children[1];
+	const stats = body.props.children.find((child) => child && child.props && child.props.className === "dpu-glm-stats");
+
+	assert.ok(stats, "the summary line renders in the GLM card");
+	assert.equal(
+		stats.props.children,
+		'glm.stats.range:{"days":7} glm.stats.cache:{"rate":"98.5"} · glm.stats.offPeak:{"rate":"77.6"}',
+		"the visible line carries the cache and off-peak rates"
+	);
+	assert.equal(
+		stats.props.text,
+		'glm.stats.range:{"days":7}\nwindow.tokens.cacheHit:{"rate":"98.5"}\nglm.stats.offPeakDetail:{"rate":"77.6"}\nglm.stats.tokens:{"tokens":"1.2B"}\nwindow.models.text:{"models":"GLM-5.4 66.5%"}\nGLM-5.3-Flash 33.5%',
+		"the popover adds total tokens and top models"
+	);
+});
+
+test("the GLM plan badge tooltip names the subscription and renewal", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			status: "ok",
+			account: null,
+			plan: { name: "pro" },
+			fallback: null,
+			balance: null,
+			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 0, status: "ok", resetsAt: null, windowMs: null }],
+			meta: {
+				subscription: {
+					productName: "GLM Coding Pro",
+					billingCycle: "monthly",
+					nextRenewTime: "2026-12-25",
+					autoRenew: false,
+					status: "VALID"
+				}
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	const widget = renderWidgetData(data, tt);
+	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+	const head = providers.props.children[0].props.children[0];
+	const planBadge = head.props.children.find((child) => child && child.props && child.props.className === "dpu-plan");
+
+	assert.ok(planBadge, "the plan badge stays visible");
+	assert.equal(planBadge.props.children, "pro");
+	assert.equal(
+		planBadge.props.title,
+		'GLM Coding Pro · plan.monthly · plan.renews:{"date":"2026-12-25"}',
+		"the tooltip names the product, cycle and next renewal"
+	);
+});
+
+test("the OpenCode GO monthly tooltip names cached tokens and the request count", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "opencode-go",
+			name: "OpenCode GO",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [
+				{ key: "monthly", labelKey: "window.monthly", percent: 27, status: "ok", resetsAt: null, windowMs: null, tokensUsed: 6836539703 }
+			],
+			meta: {
+				// The console reports cache reads and request counts but no
+				// success rate, so the tooltip ends at the request total.
+				totals: {
+					requests: 22512,
+					tokensIn: 106465814,
+					tokensOut: 14855457,
+					tokensCached: 6715218432,
+					cacheHitRate: 98.439
+				},
+				period: { start: "2026-11-26T08:29:24.000Z", end: "2026-12-26T08:29:24.000Z" },
+				models: [{ model: "deepseek-v4.1-flash", tokensUsed: 6836539703, requests: 22512, share: 100 }],
+				opencodeUsage: { ok: true, from: "2026-11-26", to: "2026-12-02", source: "opencode-db", orgName: "Default" }
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	react.reset();
+	react.seed(0, data);
+	react.seed(1, null);
+	react.seed(2, 0);
+	react.seed(3, new Set());
+	react.seed(4, {});
+
+	const widget = exports.Widget({ wide: true, t: tt });
+	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+	const rows = providers.props.children[0].props.children[1].props.children[0].props.children;
+	const label = rows[0].props.children[0].props.children;
+
+	assert.equal(label[1].props.children, "Token:6.8B");
+	assert.equal(
+		label[1].props.text,
+		'window.tokens.title: 6.8B\nwindow.period.text:{"start":"2026-11-26","end":"2026-12-26"}\nwindow.source.workspace:{"name":"Default"}\nwindow.tokens.breakdown.cached:{"in":"106.5M","out":"14.9M","cached":"6.7B"}\nwindow.tokens.cacheHit:{"rate":"98.4"}\nwindow.models.text:{"models":"deepseek-v4.1-flash 100%"}\nwindow.tokens.requests:{"requests":"22.5K"}',
+		"the tooltip carries the period, workspace, cache hit rate, top model and request count"
+	);
+});
+
+test("a metric tooltip opens on hover and pins on click", () => {
+	const exports = loadExports();
+	react.reset();
+	const props = { className: "dpu-row-tokens", text: "window.tokens.title: 1B\nin 2B · out 3B", children: "Token:1B" };
+
+	let node = exports.MetricTip(props);
+	assert.equal(node.props.role, "button", "the metric is keyboard reachable");
+	assert.equal(node.props.tabIndex, 0);
+	assert.equal(node.props["aria-expanded"], false);
+	assert.equal(node.props.children[0].props.className, "dpu-row-tokens-text");
+	assert.equal(node.props.children[0].props.children, "Token:1B");
+	assert.equal(node.props.children[1], null, "closed until hover or focus");
+
+	// Hover opens the popover immediately (no native-title delay).
+	node.props.onMouseEnter();
+	react.rewind();
+	node = exports.MetricTip(props);
+	assert.equal(node.props["aria-expanded"], true);
+	const tip = node.props.children[1];
+	assert.equal(tip.props.className, "dpu-tip");
+	assert.equal(tip.props.role, "tooltip");
+	assert.equal(tip.props.children, props.text);
+	assert.equal(tip.props.style.visibility, "hidden", "the first frame measures before it shows");
+
+	// A click pins it: leaving the row keeps the detail visible.
+	node.props.onClick();
+	node.props.onMouseLeave();
+	react.rewind();
+	node = exports.MetricTip(props);
+	assert.equal(node.props["aria-expanded"], true, "a pinned tooltip survives mouse-out");
+	assert.equal(node.props.children[1].props.className, "dpu-tip");
+
+	// Clicking again while not hovered closes it.
+	node.props.onClick();
+	react.rewind();
+	node = exports.MetricTip(props);
+	assert.equal(node.props.children[1], null, "unpinning with no hover closes the popover");
+});
+
+test("the Command Code monthly tooltip adds the period and remaining credits", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "command-code",
+			name: "Command Code",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [
+				{ key: "five-hour", labelKey: "window.five-hour", hintKey: "window.five-hour.hint", percent: 0.08913378, status: "ok", resetsAt: null, windowMs: null, used: 0.0124787292, cap: 14, unit: "credits" },
+				{ key: "weekly", labelKey: "window.weekly", percent: 35.625172272, status: "ok", resetsAt: null, windowMs: null, used: 12.4688102952, cap: 35, unit: "credits" },
+				{ key: "monthly", labelKey: "window.monthly", percent: 17.6, status: "ok", resetsAt: null, windowMs: null, tokensUsed: 716269706 }
+			],
+			meta: {
+				period: { start: "2026-11-30T16:48:56.000Z", end: "2026-12-31T16:48:56.000Z" },
+				totals: { requests: 7545, successRate: 100, tokensIn: 706325586, tokensOut: 9944120 },
+				monthly: { remaining: 57.638408737, cap: 70 }
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	const rows = firstProviderRows(renderWidgetData(data, tt));
+
+	const fiveHourLabel = rows[0].props.children[0].props.children;
+	assert.equal(fiveHourLabel[1].props.children, "0.012 / 14", "small fractional credit usage keeps its precision");
+	assert.equal(fiveHourLabel[1].props.text, "window.credits.title: 0.012 / 14", "the pair is labeled as plan credits");
+	const weeklyLabel = rows[1].props.children[0].props.children;
+	assert.equal(weeklyLabel[1].props.children, "12.5 / 35");
+
+	const label = rows[2].props.children[0].props.children;
+	assert.equal(label[1].props.children, "Token:716.3M");
+	assert.equal(
+		label[1].props.text,
+		'window.tokens.title: 716.3M\nwindow.period.text:{"start":"2026-11-30","end":"2026-12-31"}\nwindow.tokens.breakdown:{"in":"706.3M","out":"9.9M"}\nwindow.credits.remaining:{"remaining":"57.6","cap":"70"}\nwindow.totals.text:{"requests":"7.5K","rate":"100"}',
+		"the tooltip names the billing period and the plan credits left"
+	);
+});
+
+test("OpenCode GO shows per-window run-out projections", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "opencode-go",
+			name: "OpenCode GO",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [
+				{ key: "weekly", labelKey: "window.weekly", percent: 70, status: "ok", resetsAt: null, windowMs: null },
+				{ key: "monthly", labelKey: "window.monthly", percent: 50, status: "ok", resetsAt: null, windowMs: null, tokensUsed: 123456789 }
+			],
+			meta: {
+				projections: {
+					weekly: { runsOutInDays: 1.7 },
+					monthly: { runsOutInDays: 10 }
+				}
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	const rows = firstProviderRows(renderWidgetData(data, tt));
+
+	const weeklyLabel = rows[0].props.children[0].props.children;
+	assert.equal(weeklyLabel.length, 3, "the weekly row gains a projection span");
+	assert.equal(weeklyLabel[1].props.className, "dpu-row-projection");
+	assert.match(weeklyLabel[1].props.children, /^window\.projection\.short:/);
+	assert.equal(weeklyLabel[1].props.title, "window.projection.title");
+
+	const monthlyLabel = rows[1].props.children[0].props.children;
+	assert.equal(monthlyLabel.length, 4, "the monthly row keeps its token count and adds the projection");
+	assert.equal(monthlyLabel[2].props.className, "dpu-row-projection");
+});
+
+test("a servedStale payload shows the cached-data chip", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [],
+			meta: {}
+		}],
+		servedStale: true,
+		defaultProvider: "auto"
+	};
+	const widget = renderWidgetData(data, tt);
+	const head = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-head");
+	const headright = head.props.children[1];
+	const stale = headright.props.children.find((child) => child && child.props && child.props.className === "dpu-stale");
+	assert.ok(stale, "the header carries the cached-data chip");
+	assert.equal(stale.props.children, "widget.stale");
+	assert.equal(stale.props.title, 'widget.stale.title:{"time":"—"}', "the title points at the last fresh update");
 });
 
 test("an error line is a keyboard-reachable retry control", () => {

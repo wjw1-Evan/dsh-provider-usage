@@ -24,10 +24,18 @@ panel settings page — extended from one provider to three.
   locally, so any subset can stay folded.
 - **OpenCode GO** — 5-hour, weekly and monthly windows (the API calls the 5-hour field `rolling`). Prefers the live
   `dsh-opencode-go` plugin's active account through its `opencodeGoUsage`
-  host service, then falls back to the official `GET /v1/usage` endpoint.
+  host service, then falls back to the official `GET /v1/usage` endpoint. When
+  the OpenCode console sign-in is available, the monthly row also shows the
+  plan period's token consumption (`Token: …`, input + output + cache,
+  since 0.8.13) from the console's `/console/api/usage/models` breakdown, and
+  its tooltip adds the billing period, console workspace, cache hit rate, top
+  models and request count. When the current pace would exhaust a weekly or
+  monthly window before it resets, the row also shows a linear run-out date.
 - **Command Code** — monthly credit pool, 5-hour window and weekly window from
   the official billing/usage endpoints (`/alpha/billing/*`,
-  `/alpha/usage/summary`). Its card also names the DeepSeek peak windows
+  `/alpha/usage/summary`). The 5-hour and weekly rows carry their absolute
+  used/cap plan credits, and the monthly tooltip adds the billing period and
+  the plan credits left. Its card also names the DeepSeek peak windows
   (Mon–Fri 09:00–12:00 and 14:00–18:00, UTC+8; since 0.8.11) with a live
   **Peak** / **Off-peak** chip; DeepSeek costs full price at peak and half price otherwise
   (weekends are off-peak all day), so peak hours drain the credit-based windows
@@ -49,7 +57,13 @@ panel settings page — extended from one provider to three.
   card names the plan's peak hours (Mon–Fri 14:00–18:00, UTC+8; since 0.8.10)
   with a live **Peak** / **Off-peak** chip; hovering shows the Beijing clock and
   the countdown to the next switch. The hint explains the schedule only — it
-  never changes the reported percentages.
+  never changes the reported percentages. Credit-based plans (`CREDIT_LIMIT`)
+  show the absolute credits used / cap and the remaining pool per window, and
+  the card carries a seven-day summary line (cache hit rate and off-peak usage
+  share) whose popover names the total tokens and top models. The plan badge
+  tooltip adds the subscription product, billing cycle and next renewal, and
+  `TIME_LIMIT` plans list the per-tool MCP breakdown in the tool quota's
+  tooltip.
 - **Top-up balances** — OpenCode GO shows the OpenCode Zen prepaid balance and
   Command Code shows its purchased + free "Extra Credits" balance, both as a
   badge next to the account/plan and in the `/provider-usage` text. The OpenCode
@@ -60,6 +74,10 @@ panel settings page — extended from one provider to three.
   step-by-step setup guide, instead of silently showing nothing. Command
   Code's tooltip breaks its amount into purchased + free credits; a credits
   response without either pool renders a muted **No top-up** badge.
+- **Freshness indicator** — when the host answers with its last good document
+  while a refresh is still in flight, the widget header shows a small **Cached**
+  chip; the refresh button's tooltip names the last fresh update time, so stale
+  numbers are never mistaken for a fresh read.
 - **Auto-update** — on boot and every configured interval the host checks the
   npm registry, the npmmirror mirror and the GitHub release feed together and
   trusts the newest version any of them reports. A local `link:`/`file:` checkout
@@ -344,20 +362,50 @@ very thin green part, rather than a missing bar.
 the vendor's absolute token count for that window, and the widget renders it as
 `Token: <number>` right after the window label, with a compact unit (亿/万 with
 a Chinese locale, B/M/K otherwise; full grouped digits below the smallest unit).
-Only Command Code provides one today — its billing-period `summary.totalTokens` rides on the `monthly`
+Only Command Code and OpenCode GO provide one today, and each card shows the
+vendor's own monthly number rather than a metric normalized across providers.
+Command Code's billing-period `summary.totalTokens` rides on the `monthly`
 window (falling back to `totalTokensIn + totalTokensOut` when the vendor omits
-the combined field). No vendor reports tokens for the 5-hour or weekly windows
+the combined field); its API reports input + output and exposes no cache
+fields. OpenCode GO's monthly row sums the console's
+`/console/api/usage/models` breakdown for the current plan period
+(`provider: "opencode-go"` rows only, input + output + cache reads/writes;
+since 0.8.13), which is the console's own consumption total, not all-time
+usage. No vendor reports tokens for the 5-hour or weekly windows
 (Command Code's `windowLimits.used`/`cap` count credits, not tokens), so those
 rows show no token count.
 
 **Billing context (since 0.8.3)**: the monthly token count's tooltip carries
-the billing-period in/out split (`meta.totals.tokensIn` / `tokensOut`) and the
-request totals with success rate (`meta.totals.requests` / `successRate`); the
-projected exhaustion date (`meta.projection.runsOutInDays`, Command Code)
-renders right after the token count in the monthly row's label. **MCP tool calls (since 0.8.3)**: GLM's monthly `TIME_LIMIT`
+the billing period (`meta.period`), the billing-period in/out split
+(`meta.totals.tokensIn` / `tokensOut`) and the request totals with success rate
+(`meta.totals.requests` / `successRate`). OpenCode GO adds the console
+workspace (`meta.opencodeUsage.orgName`), the cache hit rate
+(`meta.totals.cacheHitRate` = cached / (cached + input)) and its top models
+with token shares (`meta.models`); its split also names cached tokens
+(`meta.totals.tokensCached`), which are part of the vendor's headline total.
+Command Code adds the plan credits left (`meta.monthly.remaining` / `cap`). The
+run-out projection renders right after the window's metric: OpenCode GO ships
+per-window projections (`meta.projections`) for the weekly and monthly rows
+when the current pace would exhaust the window before it resets; Command
+Code's legacy monthly projection (`meta.projection.runsOutInDays`) still
+applies. The count's detail opens on hover or keyboard focus immediately (no
+native-title delay); clicking it (or Enter/Space) pins the popover so it
+survives mouse-out, and Escape or a click outside closes it — touch and
+keyboard users get the same detail.
+**MCP tool calls (since 0.8.3)**: GLM's monthly `TIME_LIMIT`
 counts ride on the `mcp` window as `used`/`cap` and render as "123 / 1,000"
-after its label. **Recharge link (since 0.8.3)**: a low OpenCode prepaid
-balance that the console marks purchasable links straight to
+after its label; the tooltip lists each tool's count from `usageDetails`.
+**Rolling credit windows**: Command Code's 5-hour and weekly
+rows carry their used/cap credit pair with a "plan credits" tooltip instead of
+looking like token counts. **GLM credit plans and usage stats (since 0.8.13)**:
+`CREDIT_LIMIT` windows carry `used` / `cap` / `remaining` credits (unit
+`credits`), so the row shows the absolute pool and the tooltip adds the
+remainder. The card's `meta.usage` seven-day summary (cache hit rate, off-peak
+usage share, total tokens, top models) renders as a compact line with an
+instant popover, and `meta.subscription` (product, billing cycle, next
+renewal) enriches the plan badge tooltip.
+**Recharge link (since 0.8.3)**: a low OpenCode
+prepaid balance that the console marks purchasable links straight to
 [opencode.ai/console](https://opencode.ai/console) from the badge.
 
 A GLM account without a Coding Plan answers HTTP 200 with

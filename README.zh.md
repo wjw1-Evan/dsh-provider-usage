@@ -21,9 +21,14 @@
   额度条和时间条；折叠状态本地保存，可长期只展开需要看的几家。
 - **OpenCode GO** — 5 小时窗口、周窗口、月窗口（API 中 5 小时字段名为 `rolling`）。优先读取
   `dsh-opencode-go` 插件当前账号的 `opencodeGoUsage` 宿主服务，失败时回退到官方
-  `GET /v1/usage`。
+  `GET /v1/usage`。有 OpenCode 控制台登录时，月窗口行还会显示当前套餐周期的 token
+  消耗（`Token: …`，输入 + 输出 + 缓存，0.8.13 起），数据来自控制台的
+  `/console/api/usage/models` 明细；tooltip 还会带上账单周期、控制台工作区、缓存
+  命中率、主要模型及请求数。按当前速度会在重置前耗尽周/月窗口时，该行会显示线性
+  推算的用尽日期。
 - **Command Code** — 月度额度池、5 小时窗口、周窗口，数据来自官方
-  `/alpha/billing/*` 与 `/alpha/usage/summary`。卡片底部同样标出 DeepSeek 模型的
+  `/alpha/billing/*` 与 `/alpha/usage/summary`。5 小时/周窗口直接显示已用/上限积分，
+  月窗口 tooltip 带上账单周期与套餐剩余积分。卡片底部同样标出 DeepSeek 模型的
   峰谷时段（工作日 09:00–12:00、14:00–18:00，UTC+8；0.8.11 起），并用「高峰中 / 非高峰」小
   标签实时显示当前状态；DeepSeek 高峰全价、其余时间与周末半价，所以高峰跑 DeepSeek
   时同样多的额度大约只能买一半请求量，悬停可看到北京时间与距离下次切换的倒计时。
@@ -38,7 +43,10 @@
   两个版本都失败时，错误信息分别列出各自的返回，而不是只报最后一次探测。GLM 卡片
   底部还会标出 Z.ai 的高峰时段（周一至周五 14:00–18:00，UTC+8；0.8.10 起），并用「高峰中 /
   非高峰」小标签实时显示当前状态；悬停可看到北京时间与距离下次切换的倒计时。该提示
-  只解释时段，不改变接口返回的配额百分比。
+  只解释时段，不改变接口返回的配额百分比。Credit 制套餐（`CREDIT_LIMIT`）直接显示
+  已用/上限积分与剩余积分；卡片底部还有一行近 7 天摘要（缓存命中率与非高峰用量占比），
+  悬停/点击可看到总 token 与主要模型。套餐徽章的 tooltip 会带上订阅产品名、计费周期和
+  下次续费日；`TIME_LIMIT` 套餐的工具额度 tooltip 会列出各 MCP 工具的分项用量。
 - **订阅外充值余额** — OpenCode GO 显示 OpenCode Zen 预付费余额，Command Code 显示
   购买额度 + 免费额度的 “Extra Credits” 余额；两者都显示在账号/套餐旁，并出现在
   `/provider-usage` 文本中。OpenCode 控制台令牌依次从 `OPENCODE_CONSOLE_TOKEN`、
@@ -47,6 +55,8 @@
   设置页内为分步引导：可复制的登录命令、控制台网页链接与「重新检测」按钮。
   Command Code 的悬停提示会拆成「购买 + 免费」；credits 响应没有这两个池时显示
   灰色「无充值额度」。
+- **数据新鲜度** — 宿主在后台刷新、先用上次成功数据应答时，组件标题栏显示小的
+  「缓存」标签；刷新按钮的 tooltip 给出上次成功更新时间，避免把旧数字当成新读取。
 - **自动更新** — 宿主启动后以及按配置的间隔，同时向 npm registry、npmmirror 镜像与
   GitHub Release 查询，以其中报告的最新版本为准。本地 `link:`/`file:` 目录检出在
   「main 分支、无已跟踪改动（未跟踪文件不影响）、可严格 fast-forward」时直接 `git pull`；npm / 市场 / tarball
@@ -271,18 +281,36 @@ GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成
 
 **窗口行上的 token 用量（0.8.2 起）**：窗口对象可以携带 `tokensUsed`——供应商为该窗口
 报告的绝对 token 数——控件会在窗口名称后面以 `Token: <数字>` 显示,数字为带单位的
-紧凑格式(中文 万/亿,英文 K/M/B;低于最小单位时保留千分位)。目前只有 Command Code
-提供：账单周期 `summary.totalTokens` 挂在 `monthly` 窗口上（供应商省略合并字段时回退为
-`totalTokensIn + totalTokensOut`）。没有任何供应商为 5 小时/周窗口报告 token 数
+紧凑格式(中文 万/亿,英文 K/M/B;低于最小单位时保留千分位)。目前 Command Code 和
+OpenCode GO 提供，各自显示供应商原始口径的月窗口数据，不做跨服务商归一化：
+Command Code 的账单周期 `summary.totalTokens` 挂在 `monthly` 窗口上（供应商省略合并
+字段时回退为 `totalTokensIn + totalTokensOut`，其接口只有输入 + 输出，没有缓存字段）；
+OpenCode GO 则由控制台 `/console/api/usage/models` 按当前套餐周期汇总（只取
+`provider: "opencode-go"` 的行，取输入 + 输出 + 缓存读写；0.8.13 起），即控制台自己的
+消耗总量，而不是历史总量。没有任何供应商为 5 小时/周窗口报告 token 数
 （Command Code 的 `windowLimits.used`/`cap` 计的是积分而非 token），因此这两行不显示
 token 数。
 
-**账单上下文(0.8.3 起)**:月窗口 token 数的 tooltip 携带账单周期输入/输出细分
-(`meta.totals.tokensIn` / `tokensOut`)与请求数/成功率(`meta.totals.requests` /
-`successRate`);预测耗尽日(`meta.projection.runsOutInDays`,Command Code)在月窗口行
-中直接跟在 token 数后面。**MCP 工具调用(0.8.3 起)**:GLM 的
-月度 `TIME_LIMIT` 计数以 `used`/`cap` 挂在 `mcp` 窗口上,在名称后显示为「123 / 1,000」。
-**充值链接(0.8.3 起)**:OpenCode 预付余额偏低且控制台标记可充值时,徽章直接链接到
+**账单上下文(0.8.3 起)**:月窗口 token 数的 tooltip 携带账单周期(`meta.period`)、
+输入/输出细分(`meta.totals.tokensIn` / `tokensOut`)与请求数/成功率
+(`meta.totals.requests` / `successRate`)。OpenCode GO 还会带上控制台工作区
+(`meta.opencodeUsage.orgName`)、缓存命中率(`meta.totals.cacheHitRate` = 缓存 /
+(缓存 + 输入))与主要模型及占比(`meta.models`),其细分中的缓存 token
+(`meta.totals.tokensCached`)属于标题总量;Command Code 则带上套餐剩余积分
+(`meta.monthly.remaining` / `cap`)。用尽预测跟在窗口指标后面:OpenCode GO 在
+`meta.projections` 中为周/月窗口提供预测,仅在重置前会耗尽时显示;Command Code
+仍使用旧的 `meta.projection.runsOutInDays`。细节在悬停或键盘聚焦时立即弹出
+(不再有原生 title 的延迟);点击(或 Enter/空格)可固定浮层,移开鼠标也不会消失,
+Esc 或点击外部关闭,触屏与键盘用户同样可以查看。**MCP 工具调用(0.8.3 起)**:GLM 的
+月度 `TIME_LIMIT` 计数以 `used`/`cap` 挂在 `mcp` 窗口上,在名称后显示为「123 / 1,000」;
+tooltip 会按 `usageDetails` 列出各工具的分项调用数。**滚动积分窗口**:Command Code 的
+5 小时/周窗口显示已用/上限积分,并用「套餐额度（积分）」tooltip 说明单位,避免被误认为
+token。**GLM credit 套餐与用量统计(0.8.13 起)**:`CREDIT_LIMIT` 窗口携带
+`used` / `cap` / `remaining` 积分(unit 为 `credits`),行内显示绝对额度,tooltip 带剩余
+积分;卡片的 `meta.usage` 近 7 天摘要(缓存命中率、非高峰用量占比、总 token、主要模型)
+以紧凑一行显示,悬停/点击弹出详情;`meta.subscription`(产品名、计费周期、下次续费)
+用于丰富套餐徽章的 tooltip。**充值链接(0.8.3 起)**:OpenCode
+预付余额偏低且控制台标记可充值时,徽章直接链接到
 [opencode.ai/console](https://opencode.ai/console)。
 
 GLM 账号没有 Coding Plan 时，接口会返回 HTTP 200 +

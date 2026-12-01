@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	commandCodeFixture,
+	glmCreditFixture,
 	glmFixture,
 	installWire,
 	jsonResponse,
@@ -208,6 +209,89 @@ test("readGlm reads the host-ordered credential when both GLM keys exist", async
 	assert.ok(wire.requests.length > 0);
 });
 
+test("readGlm exposes credit pools, seven-day stats and subscription details", async () => {
+	installWire({ glm: { zai: glmCreditFixture(), bigmodel: null } });
+	const result = await providers.readGlm({
+		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
+	});
+
+	const fiveHour = result.windows.find((window) => window.key === "five-hour");
+	assert.equal(fiveHour.percent, 0);
+	assert.equal(fiveHour.used, 0, "the credit window carries the absolute used amount");
+	assert.equal(fiveHour.cap, 12000);
+	assert.equal(fiveHour.remaining, 12000, "and the absolute remainder");
+	assert.equal(fiveHour.unit, "credits");
+
+	const weekly = result.windows.find((window) => window.key === "weekly");
+	assert.equal(weekly.percent, 100);
+	assert.equal(weekly.used, 60001);
+	assert.equal(weekly.cap, 60000);
+	assert.equal(weekly.remaining, 0);
+	assert.equal(weekly.unit, "credits");
+
+	assert.equal(result.meta.usage.cacheHitRate, 98.5, "the monitor cache hit rate is a percentage");
+	assert.equal(result.meta.usage.offPeakUsageRate, 75);
+	assert.equal(result.meta.usage.totalTokens, 300000);
+	assert.deepEqual(result.meta.usage.models, [
+		{ model: "GLM-5.4", tokensUsed: 200000, credits: 8000, share: 66.66666666666666 },
+		{ model: "GLM-5.3-Flash", tokensUsed: 100000, credits: 4000, share: 33.33333333333333 }
+	]);
+	assert.deepEqual(result.meta.subscription, {
+		productName: "GLM Coding Pro",
+		billingCycle: "monthly",
+		nextRenewTime: "2026-12-25",
+		autoRenew: false,
+		status: "VALID"
+	});
+});
+
+test("readGlm carries the MCP per-tool breakdown", async () => {
+	installWire({
+		glm: {
+			zai: glmFixture({
+				limits: [{
+					type: "TIME_LIMIT",
+					percentage: 12.3,
+					currentValue: 123,
+					usage: 1000,
+					usageDetails: [
+						{ modelCode: "search-prime", displayName: "联网搜索", usage: 2 },
+						{ modelCode: "web-reader", usage: 1 }
+					]
+				}]
+			}),
+			bigmodel: null
+		}
+	});
+	const result = await providers.readGlm({
+		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
+	});
+
+	const mcp = result.windows.find((window) => window.key === "mcp");
+	assert.equal(mcp.used, 123);
+	assert.equal(mcp.cap, 1000);
+	assert.deepEqual(mcp.details, [
+		{ name: "联网搜索", usage: 2 },
+		{ name: "web-reader", usage: 1 }
+	]);
+});
+
+test("GLM quota survives a failing monitor and subscription plane", async () => {
+	installWire({ glm: { zai: glmFixture(), bigmodel: null }, glmMonitor: null });
+	const result = await providers.readGlm({
+		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
+	});
+
+	assert.equal(result.status, "ok");
+	assert.equal(result.meta.regionKind, "zai");
+	assert.equal(result.meta.usage, undefined);
+	assert.equal(result.meta.subscription, undefined);
+	assert.ok(result.windows.length > 0, "the quota itself still renders");
+});
+
 test("readCommandCode derives the monthly, 5-hour and weekly windows", async () => {
 	installWire({ commandCode: commandCodeFixture() });
 	const result = await providers.readCommandCode({
@@ -231,10 +315,20 @@ test("readCommandCode derives the monthly, 5-hour and weekly windows", async () 
 	assert.equal(monthly.tokensUsed, 1977073179, "the billing-period token count rides on the monthly window");
 	const fiveHour = result.windows.find((window) => window.key === "five-hour");
 	assert.equal("tokensUsed" in fiveHour, false, "no vendor reports 5h tokens; the field stays absent");
+	assert.equal(fiveHour.used, 0, "the 5h window carries its absolute credit usage");
+	assert.equal(fiveHour.cap, 14, "and its credit cap");
+	assert.equal(fiveHour.unit, "credits", "the pair is labeled as credits, not tokens");
 	const weekly = result.windows.find((window) => window.key === "weekly");
 	assert.equal(weekly.percent, 100);
 	assert.equal(weekly.status, "exceeded");
+	assert.equal(weekly.used, 35.0812761796);
+	assert.equal(weekly.cap, 35);
+	assert.equal(weekly.unit, "credits");
 	assert.equal(weekly.resetsAt, new Date(1794070179518).toISOString());
+	assert.deepEqual(result.meta.period, {
+		start: "2026-10-31T16:48:56.000Z",
+		end: "2026-11-30T16:48:56.000Z"
+	});
 	assert.equal(result.meta.monthly.purchased, 7.444241674);
 	assert.equal(result.balance.labelKey, "balance.extra");
 	assert.equal(result.balance.amount, 7.444241674);
@@ -762,6 +856,36 @@ test("readOpencodeGo prefers the dsh-opencode-go service and skips the gateway",
 	assert.equal(wire.requests.filter((request) => request.url.includes("/v1/usage")).length, 0);
 });
 
+test("the dsh-opencode-go service path also labels the monthly window with tokens", async () => {
+	installWire({});
+	const service = usageService(() => usagePayload());
+	const result = await providers.readOpencodeGo({
+		config: {
+			source: "opencode-go",
+			apiKeyEnv: "OPENCODE_GO_API_KEY",
+			baseUrl: "https://opencode.ai/zen/go",
+			console: { enabled: true, apiKeyEnv: "OPENCODE_CONSOLE_TOKEN", authFile: "/nonexistent/auth.json", dbFile: "/nonexistent/opencode.db" }
+		},
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "sk-console" }),
+		service,
+		entry: { found: true, enabled: true, account: { ref: "OPENCODE_API_KEY", name: "mekki" }, ref: "OPENCODE_API_KEY" }
+	});
+
+	assert.equal(result.source, "opencode-go");
+	assert.equal(result.windows.find((window) => window.key === "monthly").tokensUsed, 10_350_000);
+	assert.deepEqual(result.meta.totals, {
+		tokensIn: 1_000_000,
+		tokensOut: 250_000,
+		tokensCached: 9_100_000,
+		cacheHitRate: 90.0990099009901,
+		requests: 120
+	});
+	assert.deepEqual(result.meta.period, {
+		start: "2026-07-22T13:05:13.000Z",
+		end: "2026-08-21T13:05:13.000Z"
+	});
+});
+
 test("readOpencodeGo falls back to builtin when the service read throws", async () => {
 	const wire = installWire({ opencode: usagePayload({ monthly: { status: "ok", percent: 61, resetsAt: null } }) });
 	const service = usageService(() => { throw new Error("boom"); });
@@ -817,6 +941,136 @@ test("readOpencodeGo attaches the OpenCode console top-up balance", async () => 
 	const call = wire.requests.find((request) => request.url.includes("/console/api/billing/status"));
 	assert.equal(call.headers.get("authorization"), "Bearer sk-console");
 	assert.equal(call.headers.get("x-org-id"), "org-1");
+});
+
+test("readOpencodeGo attaches the console token total to the monthly window", async () => {
+	const wire = installWire();
+	const result = await providers.readOpencodeGo({
+		config: {
+			source: "builtin",
+			apiKeyEnv: "OPENCODE_GO_API_KEY",
+			baseUrl: "https://opencode.ai/zen/go",
+			console: {
+				enabled: true,
+				apiKeyEnv: "OPENCODE_CONSOLE_TOKEN",
+				orgId: "org-1",
+				authFile: "/nonexistent/auth.json",
+				dbFile: "/nonexistent/opencode.db",
+				baseUrl: "https://opencode.ai"
+			}
+		},
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "sk-console" }),
+		entry: null
+	});
+
+	const monthly = result.windows.find((window) => window.key === "monthly");
+	// Only the opencode-go row counts: 1,000,000 in + 250,000 out +
+	// 9,000,000 cache read + 100,000 cache write. The opencode row is Zen
+	// pay-as-you-go usage and must not inflate the GO total.
+	assert.equal(monthly.tokensUsed, 10_350_000);
+	assert.deepEqual(result.meta.totals, {
+		tokensIn: 1_000_000,
+		tokensOut: 250_000,
+		tokensCached: 9_100_000,
+		cacheHitRate: 90.0990099009901,
+		requests: 120
+	});
+	assert.deepEqual(result.meta.models, [{
+		model: "deepseek-v4.1-flash",
+		tokensUsed: 10_350_000,
+		requests: 120,
+		share: 100
+	}]);
+	assert.deepEqual(result.meta.period, {
+		start: "2026-07-22T13:05:13.000Z",
+		end: "2026-08-21T13:05:13.000Z"
+	});
+	assert.equal(result.meta.opencodeUsage.ok, true);
+	assert.equal("tokensUsed" in result.windows.find((window) => window.key === "weekly"), false, "only the monthly row carries tokens");
+
+	// The fixture's monthly window resets at 2026-08-21T13:05:13Z, so the
+	// console query spans its 30-day length through the following midnight.
+	const usageCall = wire.requests.find((request) => request.url.includes("/console/api/usage/models"));
+	assert.equal(
+		usageCall.url,
+		"https://opencode.ai/console/api/usage/models?from=2026-07-22&to=2026-08-22&page=1&pageSize=100"
+	);
+	assert.equal(usageCall.headers.get("authorization"), "Bearer sk-console");
+	assert.equal(usageCall.headers.get("x-org-id"), "org-1");
+});
+
+test("a failed console token read leaves the quota and balance intact", async () => {
+	installWire({ consoleUsage: null });
+	const result = await providers.readOpencodeGo({
+		config: opencodeGoConfig({ apiKeyEnv: "OPENCODE_CONSOLE_TOKEN", authFile: "/nonexistent/auth.json", dbFile: "/nonexistent/opencode.db" }),
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "sk-console" }),
+		entry: null
+	});
+
+	assert.equal(result.status, "ok");
+	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 56);
+	assert.equal("tokensUsed" in result.windows.find((window) => window.key === "monthly"), false, "no token label without a usable read");
+	assert.equal(result.meta.opencodeUsage.ok, false);
+	assert.equal(result.meta.opencodeUsage.reason, "console-unauthorized");
+	assert.equal(result.balance.amount, 5.01495352, "the balance read is independent");
+});
+
+test("a disabled console read does not request token usage", async () => {
+	const wire = installWire();
+	const result = await providers.readOpencodeGo({
+		config: opencodeGoConfig({ enabled: false }),
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
+		entry: null
+	});
+
+	assert.equal(result.balance, null);
+	assert.equal("tokensUsed" in result.windows.find((window) => window.key === "monthly"), false);
+	assert.equal(wire.requests.filter((request) => request.url.includes("/console/api/usage/models")).length, 0);
+});
+
+test("readOpencodeGo projects weekly and monthly run-out dates", async () => {
+	const now = Date.now();
+	const iso = (days) => new Date(now + days * 864e5).toISOString();
+	installWire({
+		opencode: usagePayload({
+			// 70% of the weekly cap in 4 elapsed days → runs out in ~1.7 days,
+			// before the 3-day reset; 50% of the monthly cap in 10 elapsed days
+			// → runs out in 10 days, before the 20-day reset.
+			weekly: { status: "ok", percent: 70, resetsAt: iso(3) },
+			monthly: { status: "ok", percent: 50, resetsAt: iso(20) }
+		})
+	});
+	const result = await providers.readOpencodeGo({
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
+		entry: null
+	});
+
+	const projections = result.meta.projections;
+	assert.ok(projections.weekly, "the weekly window gets a projection");
+	assert.ok(projections.weekly.runsOutInDays > 0 && projections.weekly.runsOutInDays < 3, "weekly run-out lands before its reset");
+	assert.ok(projections.monthly, "the monthly window gets a projection");
+	assert.ok(projections.monthly.runsOutInDays > 0 && projections.monthly.runsOutInDays < 20, "monthly run-out lands before its reset");
+	assert.equal(result.windows.find((window) => window.key === "monthly").tokensUsed, undefined, "a missing console read leaves tokens alone");
+});
+
+test("a window on pace to outlast its reset gets no run-out projection", async () => {
+	const now = Date.now();
+	const iso = (days) => new Date(now + days * 864e5).toISOString();
+	installWire({
+		opencode: usagePayload({
+			// Slow usage: both windows reset well before the linear run-out.
+			weekly: { status: "ok", percent: 5, resetsAt: iso(3) },
+			monthly: { status: "ok", percent: 5, resetsAt: iso(20) }
+		})
+	});
+	const result = await providers.readOpencodeGo({
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
+		entry: null
+	});
+
+	assert.equal(result.meta.projections, undefined, "no misleading date after the reset");
 });
 
 test("a failed balance read never hides the OpenCode GO quota", async () => {
