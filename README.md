@@ -1,8 +1,13 @@
 # dsh-multi-provider-usage
 
-A [DSH](https://github.com/deepseek-ai/deepseek-harness) plugin that shows the
-quotas of **OpenCode GO**, **Command Code** and **GLM Code Plan** in one sidebar
-widget. It is modelled on
+**OpenCode GO, Command Code and GLM Code Plan quotas in one view — as a
+[DSH](https://github.com/deepseek-ai/deepseek-harness) sidebar widget and as a
+standalone macOS panel that floats above other windows or sits on the desktop.**
+
+![DSH Provider Usage panel showing all three providers](docs/desktop.png)
+
+The DSH plugin stacks all three providers in one sidebar widget. It is modelled
+on
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
 — same dual-half package, same-origin proxy, same sidebar slot, same Plugins
 panel settings page — extended from one provider to three.
@@ -11,6 +16,12 @@ panel settings page — extended from one provider to three.
 > `dsh-provider-usage` name is already taken on npm by a different plugin. The
 > HTTP routes (`/provider-usage/*`) and chat command (`/provider-usage`) stay
 > short and stable.
+
+The package ships both surfaces: install the DSH plugin, the macOS app, or both.
+The macOS panel starts at login and keeps refreshing when DSH is closed; it
+reads the same credential store as the plugin (see
+[macOS desktop companion](#macos-desktop-companion)). The same numbers stay in
+the DSH sidebar:
 
 ![Sidebar widget with the three stacked providers](docs/widget.png)
 
@@ -237,6 +248,8 @@ are stored in `desktop.json` (mode 0600). Each quota window shows two bars: the
 upper one is actual usage, and the lower one is a time track with elapsed time
 in gray and expected remaining in blue based on the time left in that window;
 hover to compare them, and see the footer legend for the colors.
+
+<img src="docs/settings.png" alt="Desktop settings: providers, panel position, launch at login" width="420">
 
 **Credentials** — no DSH process is involved. The panel resolves each
 credential reference from its own environment first, then from the top-level

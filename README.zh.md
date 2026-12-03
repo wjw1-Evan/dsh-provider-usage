@@ -1,8 +1,12 @@
 # dsh-multi-provider-usage
 
-[DSH](https://github.com/deepseek-ai/deepseek-harness)（DeepSeek Harness）插件：
-在同一个侧边栏组件里查看 **OpenCode GO**、**Command Code** 和 **GLM Code Plan**
-三个服务商的套餐用量。它以
+**一屏查看 OpenCode GO、Command Code 与 GLM Code Plan 的套餐用量——既是
+[DSH](https://github.com/deepseek-ai/deepseek-harness) 侧边栏组件，也是独立的
+macOS 面板，可悬浮在窗口上方或贴在桌面。**
+
+![macOS 桌面面板:三家套餐一屏掌握](docs/desktop.png)
+
+这个 DSH 插件把三个服务商堆叠在同一个侧边栏组件里。它以
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
 为蓝本——同样的双端包结构、同源代理、侧边栏插槽和 Plugins 面板设置页——从单一
 服务商扩展到三个。
@@ -10,6 +14,10 @@
 > npm 上 `dsh-provider-usage` 已被另一个插件占用，所以包名使用
 > `dsh-multi-provider-usage`。HTTP 路由（`/provider-usage/*`）和聊天命令
 > （`/provider-usage`）仍保持简短。
+
+本包同时提供两种形态：可只装 DSH 插件、只装 macOS App，或两者都装。
+macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与插件相同的凭据
+（见 [macOS 桌面版](#macos-桌面版)）。同样的数字也留在 DSH 侧边栏：
 
 ![侧边栏组件:三个服务商堆叠显示](docs/widget.png)
 
@@ -181,6 +189,8 @@ npx dsh-provider-usage-desktop install
 （0600）里。每个配额窗口显示两条进度条：上方是实际用量，下方是时间轨道——
 灰色为已流逝，蓝色为按该窗口剩余时间计算的预计剩余；悬停可对比两者，
 页脚图例标明了颜色。
+
+<img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
 
 **凭据** — 不需要 DSH 进程。面板先读自身进程的环境变量，再读
 `$DSH_HOME/.credentials.yaml`（默认 `~/.dsh/.credentials.yaml`）顶层的

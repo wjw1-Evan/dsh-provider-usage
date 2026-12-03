@@ -1,7 +1,7 @@
 {
   "name": "dsh-multi-provider-usage",
   "version": "0.9.0",
-  "description": "DSH (DeepSeek Harness) plugin and standalone macOS desktop panel for OpenCode GO, Command Code and GLM Code Plan quotas plus top-up balances: floating/desktop window, launch at login, sidebar widget, balance-change animation, automatic checkout and updates, same-origin usage proxies, settings page and /provider-usage command (DSH 0.1.7+ compatible)",
+  "description": "OpenCode GO, Command Code and GLM Code Plan quotas and top-up balances in one view: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
