@@ -4,7 +4,7 @@
 [DSH](https://github.com/deepseek-ai/deepseek-harness) 侧边栏组件，也是独立的
 macOS 面板，可悬浮在窗口上方或贴在桌面。**
 
-![macOS 桌面面板:三家套餐一屏掌握](docs/desktop.png)
+![macOS 桌面面板：三家套餐一屏掌握](docs/desktop.png)
 
 这个 DSH 插件把三个服务商堆叠在同一个侧边栏组件里。它以
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
@@ -19,7 +19,7 @@ macOS 面板，可悬浮在窗口上方或贴在桌面。**
 macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与插件相同的凭据
 （见 [macOS 桌面版](#macos-桌面版)）。同样的数字也留在 DSH 侧边栏：
 
-![侧边栏组件:三个服务商堆叠显示](docs/widget.png)
+![侧边栏组件：三个服务商堆叠显示](docs/widget.png)
 
 ## 功能
 
@@ -180,7 +180,7 @@ npx dsh-provider-usage-desktop install
 设置…（`Cmd-,`）、在浏览器中打开、重启服务和退出。再次启动应用不会新开一份，
 而是显示已有面板。拖动顶部区域可移动面板，位置会被记住；拖动右下角握柄可调整
 面板宽高（最小 300×280，最大不超过当前屏幕），双击握柄或选择菜单「恢复默认大小」
-恢复 384×498，尺寸和位置都会保存。
+恢复默认的 384 px 宽、按内容自适应的高度，尺寸和位置都会保存。
 
 默认面板位置是「悬浮在窗口上方」：始终位于普通窗口之上，跟随切换 Space，也能
 显示在全屏应用的 Space 上。**设置 → 外观 → 面板位置 → 贴在桌面上**会把面板

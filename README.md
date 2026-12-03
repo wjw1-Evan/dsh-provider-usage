@@ -235,7 +235,8 @@ Server**, and **Quit**. Launching the app a second time reveals the existing
 panel instead of starting another copy. Drag the top strip to move the panel;
 its position is remembered. Drag the bottom-right grip to resize it (300×280
 minimum, capped to the visible screen), or double-click the grip / choose
-**Reset Window Size** to return to 384×498; size and position persist.
+**Reset Window Size** to return to the default 384 px width and a
+content-sized height; size and position persist.
 
 The default panel position is **Floating**: it stays above normal windows and
 follows you across Spaces, including alongside full-screen apps. **Settings →
