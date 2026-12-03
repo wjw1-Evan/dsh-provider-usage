@@ -36,6 +36,7 @@ function boot({ config = {}, entries = [], credentialMap = CREDS, settings, serv
 }
 
 const DEFAULTS = {
+	failoverEnabled: true,
 	opencodeGoEnabled: true,
 	commandCodeEnabled: true,
 	glmEnabled: true,
@@ -260,6 +261,47 @@ test("POST settings accepts the console balance fields", async () => {
 	});
 });
 
+test("POST settings persists only the failover master switch", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 5 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			patch: { failoverEnabled: false, failoverMaxAttempts: 9 },
+			expectedRevision: 5
+		})
+	});
+
+	assert.equal(res.status, 200);
+	assert.equal(settings.updates.length, 1);
+	assert.deepEqual(settings.updates[0].patch, { failoverEnabled: false }, "tuning fields stay internal");
+	assert.equal(settings.describe()[0].value.failoverEnabled, false);
+	assert.equal(res.body.revision, 6);
+});
+
+test("POST settings ignores legacy failover keys mixed into a valid patch", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 5 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			patch: {
+				glmRegion: "zai",
+				failoverEnabled: false,
+				failoverChain: [{ provider: "p2", model: "m2" }]
+			},
+			expectedRevision: 5
+		})
+	});
+
+	assert.equal(res.status, 200);
+	assert.equal(settings.updates.length, 1);
+	assert.deepEqual(settings.updates[0].patch, { glmRegion: "zai", failoverEnabled: false });
+	assert.equal(res.body.revision, 6);
+});
+
 test("POST settings accepts the GLM Code Plan version", async () => {
 	const config = { ...DEFAULTS, cacheMs: 0, updateCheck: false, commandCodeAuthFile: "/nonexistent/commandcode-auth.json" };
 	const settings = makeSettings({
@@ -331,7 +373,7 @@ test("both routes run the Host/Origin fence, reads included", async () => {
 		{ label: "localhost Origin", request: { host: "localhost:1234", origin: "http://localhost:1234" }, status: 200 }
 	];
 	for (const item of cases) {
-		for (const routePath of ["/provider-usage/settings", "/provider-usage/usage"]) {
+		for (const routePath of ["/provider-usage/settings", "/provider-usage/usage", "/provider-usage/failover"]) {
 			const res = await callRoute(routes, routePath, item.request);
 			assert.equal(res.status, item.status, `${routePath}: ${item.label}`);
 			if (item.status === 403) {

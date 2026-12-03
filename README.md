@@ -85,6 +85,17 @@ the DSH sidebar:
   step-by-step setup guide, instead of silently showing nothing. Command
   Code's tooltip breaks its amount into purchased + free credits; a credits
   response without either pool renders a muted **No top-up** badge.
+- **Zero-config failover** — when a subscription window is already exhausted, or a
+  provider returns a quota or credential error before any visible output, the
+  plugin retries on another provider/model discovered from the installed LLM
+  adapters. It excludes the same subscription, prefers the same model name on
+  another provider, and freezes the candidate order per request. The provider in
+  use carries a **Current** badge that moves with each automatic switch; failed
+  providers cool down with a single half-open probe. The settings page offers a
+  default-on master switch and shows the current route, automatic candidates and
+  health read-only. There is no chain to configure; turning the switch off keeps
+  every request on the model selected in Models.
+  See [docs/failover.md](docs/failover.md).
 - **Freshness indicator** — when the host answers with its last good document
   while a refresh is still in flight, the widget header shows a small **Cached**
   chip; the refresh button's tooltip names the last fresh update time, so stale
@@ -133,7 +144,9 @@ the DSH sidebar:
   and see non-network detection status. Save applies immediately.
   Each provider card embeds a **live usage** section — quota windows with
   percentages, time-to-reset and the top-up balance, from the same canonical
-  snapshot the widget renders. While the page is open it follows the widget:
+  snapshot the widget renders. Every window mirrors the sidebar widget:
+  actual usage above the gray/blue elapsed/remaining time track (when the
+  vendor reports a reset), and while the page is open it follows the widget:
   a 30-second poll (when the tab is visible) plus an "Updated HH:MM" stamp,
   a **Refresh usage** control forces a re-read, and every save re-reads with
   `refresh=1`, so a changed credential ref shows its own numbers immediately.
@@ -753,7 +766,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 244 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 272 tests, all offline.
 
 ## License
 

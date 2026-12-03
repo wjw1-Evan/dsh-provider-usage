@@ -1,0 +1,71 @@
+// The failover status route and the /provider-usage failover subcommand:
+// they expose the zero-config runtime state and reset it without a reload.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { boot, callRoute } from "./support/harness.mjs";
+
+async function booted() {
+	return boot();
+}
+
+test("GET /provider-usage/failover exposes automatic zero-config status", async () => {
+	const { routes } = await booted();
+	const res = await callRoute(routes, "/provider-usage/failover");
+	assert.equal(res.status, 200);
+	assert.equal(res.body.ok, true);
+	assert.equal(res.body.available, true);
+	assert.equal(res.body.status.enabled, true);
+	assert.equal(res.body.status.auto, true, "failover runs without a configured chain");
+	assert.deepEqual(res.body.status.chain, [], "no candidate is frozen before the first request");
+	assert.equal(res.body.status.current, null, "no foreground request has run yet");
+	assert.deepEqual(res.body.status.health, []);
+	assert.equal(Object.hasOwn(res.body, "catalog"), false, "the route no longer serves an editable catalog");
+});
+
+test("POST /provider-usage/failover resets health and rejects unknown actions", async () => {
+	const { routes } = await booted();
+	const reset = await callRoute(routes, "/provider-usage/failover", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ action: "reset" })
+	});
+	assert.equal(reset.status, 200);
+	assert.equal(reset.body.ok, true);
+	assert.equal(reset.body.available, true);
+	assert.equal(reset.body.status.enabled, true);
+
+	const unknown = await callRoute(routes, "/provider-usage/failover", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ action: "explode" })
+	});
+	assert.equal(unknown.status, 400);
+	assert.equal(unknown.body.ok, false);
+
+	const badJson = await callRoute(routes, "/provider-usage/failover", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: "{"
+	});
+	assert.equal(badJson.status, 400);
+
+	const badMethod = await callRoute(routes, "/provider-usage/failover", { method: "PUT" });
+	assert.equal(badMethod.status, 405);
+});
+
+test("the command reports and resets failover state", async () => {
+	const { commands } = await booted();
+	const command = commands.find((candidate) => candidate.name === "provider-usage");
+	assert.ok(command !== undefined);
+
+	const details = await command.handler({ rawInput: " failover " });
+	assert.equal(details.kind, "success");
+	assert.match(details.text, /自动切换: 已启用/);
+	assert.match(details.text, /余额回退策略: never/);
+	assert.match(details.text, /候选链:/);
+	assert.match(details.text, /（首次请求时自动发现）/, "the automatic chain is announced before the first request");
+
+	const reset = await command.handler({ rawInput: "failover   reset" });
+	assert.equal(reset.kind, "success");
+	assert.equal(reset.text, "自动切换健康状态已重置。");
+});

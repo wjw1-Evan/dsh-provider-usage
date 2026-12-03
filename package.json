@@ -1,7 +1,7 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.9.0",
-  "description": "OpenCode GO, Command Code and GLM Code Plan quotas and top-up balances in one view: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
+  "version": "0.10.0",
+  "description": "OpenCode GO, Command Code and GLM Code Plan quotas and top-up balances in one view, with automatic failover when a subscription is exhausted: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -45,6 +45,8 @@
     "balance",
     "usage",
     "quota",
+    "failover",
+    "fallback",
     "plugin",
     "cordis",
     "macos",

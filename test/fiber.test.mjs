@@ -21,10 +21,11 @@ function boot() {
 
 test("routes and commands are disposed with their fiber", () => {
 	const first = boot();
-	assert.deepEqual(first.routes.map((route) => route.path).sort(), ["/provider-usage/settings", "/provider-usage/usage"]);
+	assert.deepEqual(first.routes.map((route) => route.path).sort(), ["/provider-usage/failover", "/provider-usage/settings", "/provider-usage/usage"]);
 	assert.equal(first.commands.length, 1);
-	assert.equal(first.listeners.length, 1);
-	assert.equal(first.effects.length, 4);
+	// llm/stream (session header + failover), agent/request-error, agent/disposed.
+	assert.equal(first.listeners.length, 4);
+	assert.equal(first.effects.length, 5);
 
 	first.disposeAll();
 	assert.equal(first.routes.length, 0);
@@ -35,9 +36,15 @@ test("routes and commands are disposed with their fiber", () => {
 	const { ctx } = first;
 	const config = { ...first.config };
 	host.apply(ctx, config);
-	assert.equal(first.routes.length, 2);
+	assert.equal(first.routes.length, 3);
 	assert.equal(first.commands.length, 1);
-	assert.equal(first.listeners.length, 1);
+	assert.equal(first.listeners.length, 4);
+});
+
+test("the host declares every cordis service it reads", () => {
+	// Reading ctx.llm without declaring it makes the host throw
+	// `cannot get property "llm" without inject` at request time.
+	assert.deepEqual([...host.inject].sort(), ["commands", "credentials", "llm", "webServer"]);
 });
 
 test("a stale route leaked by an older build is repaired before registration", () => {
@@ -47,7 +54,7 @@ test("a stale route leaked by an older build is repaired before registration", (
 	// go through `webServer.register`, so no disposer owns it.
 	exact.set("/provider-usage/usage", { kind: "exact", path: "/provider-usage/usage", handler: () => {} });
 	assert.doesNotThrow(() => host.apply(ctx, { cacheMs: 0, updateCheck: false, autoUpdate: false, commandCodeAuthFile: "/nonexistent/auth.json" }));
-	assert.equal(routes.length, 2);
+	assert.equal(routes.length, 3);
 	assert.notEqual(exact.get("/provider-usage/usage").handler, undefined);
 });
 
@@ -56,6 +63,6 @@ test("a command leaked by an older instance only warns", () => {
 	const { ctx, routes, warns } = makeCtx({ credentialMap: CREDS, port: 1234 });
 	ctx.commands.register({ name: "provider-usage", description: "leaked", handler: async () => ({ kind: "success", text: "" }) });
 	assert.doesNotThrow(() => host.apply(ctx, { cacheMs: 0, updateCheck: false, autoUpdate: false, commandCodeAuthFile: "/nonexistent/auth.json" }));
-	assert.equal(routes.length, 2, "the widget routes still register");
+	assert.equal(routes.length, 3, "the widget routes still register");
 	assert.ok(warns.some((message) => /still owned/.test(message)), warns.join("\n"));
 });

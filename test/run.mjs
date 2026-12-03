@@ -10,6 +10,8 @@ import "./usage.test.mjs";
 import "./usage-swr.test.mjs";
 import "./settings.test.mjs";
 import "./fiber.test.mjs";
+import "./failover.test.mjs";
+import "./failover-route.test.mjs";
 import "./client.test.mjs";
 import "./client-min.test.mjs";
 import "./session.test.mjs";

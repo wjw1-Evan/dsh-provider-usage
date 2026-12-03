@@ -337,6 +337,11 @@ test("apply registers the sidebar widget and the Plugins-panel config page", () 
 	assert.equal(locales[0].tables.en["cfg.invite"], "Referral link");
 	assert.ok(locales[0].tables.zh["cfg.invite.copy"]);
 	assert.ok(locales[0].tables.en["cfg.invite.copy"]);
+	assert.ok(locales[0].tables.zh["widget.current"] && locales[0].tables.en["widget.current"], "the current-provider badge is localized");
+	assert.ok(locales[0].tables.zh["cfg.failover.currentNow"] && locales[0].tables.en["cfg.failover.currentNow"]);
+	assert.ok(locales[0].tables.zh["cfg.failover.chainEmpty"] && locales[0].tables.en["cfg.failover.chainEmpty"], "the empty-chain hint is localized");
+	assert.ok(locales[0].tables.zh["cfg.failover.partial"] && locales[0].tables.en["cfg.failover.partial"], "the stale-runtime hint is localized");
+	assert.ok(locales[0].tables.zh["cfg.failover.statusUnavailable"] && locales[0].tables.en["cfg.failover.statusUnavailable"], "the status-unavailable hint is localized");
 
 	const widget = registrations.find((entry) => entry.options.name === "sidebar.footer.action");
 	assert.ok(widget !== undefined, "sidebar.footer.action registered");
@@ -399,7 +404,11 @@ test("all providers render in one column and each header collapses independently
 			provider("glm", "GLM Code Plan", 12.3, 0)
 		],
 		defaultProvider: "auto",
-		autoUpdate: { status: "updated", restartRequired: true, version: "0.3.1" }
+		autoUpdate: { status: "updated", restartRequired: true, version: "0.3.1" },
+		failover: {
+			enabled: true,
+			current: { provider: "command-code", model: "deepseek/deepseek-v4.1-flash", usage: "command-code", at: "2026-12-03T14:00:00.000Z" }
+		}
 	};
 	data.providers[0].fallback = { from: "opencode-go", reason: "not-installed", message: "fixture" };
 	data.providers[1].account = { name: "Evan", ref: "REF", id: null };
@@ -425,6 +434,11 @@ test("all providers render in one column and each header collapses independently
 	assert.equal(head.props.className, "dpu-provider-head");
 	assert.equal(head.props["aria-expanded"], true);
 	assert.match(JSON.stringify(head), /dpu-badge/, "the fallback badge belongs in the header");
+	assert.equal(findClassName(head, "dpu-current"), null, "only the provider actually in use is marked");
+	const currentHead = providers.props.children[1].props.children[0];
+	assert.match(JSON.stringify(currentHead), /dpu-current/, "the current provider carries a badge");
+	assert.match(JSON.stringify(currentHead), /widget\.current/, "the badge is localized");
+	assert.match(providers.props.children[1].props.className, /dpu-current-provider/);
 	assert.match(JSON.stringify(head), /dpu-provider-balance dpu-hit/, "the balance value pulses");
 	assert.match(JSON.stringify(head), /dpu-balance-float dpu-down-text/, "the delta flies away in red");
 	assert.match(JSON.stringify(head), /-0\.26/, "the flying delta is compact");
@@ -441,6 +455,81 @@ test("all providers render in one column and each header collapses independently
 	assert.match(JSON.stringify(ccHead), /dpu-account/);
 	assert.match(JSON.stringify(ccHead), /dpu-plan/);
 	assert.match(JSON.stringify(ccHead), /GOAT/);
+});
+
+test("the widget footer reports blocked, active and recovered failover states", () => {
+	const exports = loadExports();
+	const health = [{ provider: "glm", code: "QUOTA", blocked: true, blockedUntil: "2026-12-04T00:00:00.000Z", strikes: 1, message: "quota" }];
+	const render = (failover) => {
+		react.reset();
+		react.seed(0, { providers: [], defaultProvider: "auto", failover });
+		react.seed(1, null);
+		react.seed(2, 0);
+		react.seed(3, new Set());
+		const tt = (key, params) => params ? key + JSON.stringify(params) : key;
+		const tree = exports.Widget({ wide: true, t: tt });
+		const footer = findClassName(tree, "dpu-failover");
+		assert.ok(footer !== null, "a footer is rendered when failover is enabled");
+		return footer;
+	};
+
+	const chain = [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }];
+	const blocked = render({ enabled: true, chain, health, active: [], lastDecision: null });
+	assert.match(JSON.stringify(blocked), /widget\.failover\.blocked/);
+	assert.match(blocked.props.title, /glm: QUOTA/);
+
+	// A live fallback wins over the block count: this session is already on it.
+	const active = render({
+		enabled: true,
+		chain,
+		health,
+		active: [{ sessionId: "s1", primary: chain[0], active: chain[1], reason: "quota", attempts: 1 }],
+		lastDecision: { from: chain[0], to: chain[1], reason: "quota" }
+	});
+	assert.match(JSON.stringify(active), /widget\.failover\.active/);
+	assert.match(JSON.stringify(active), /p3\/m3/);
+
+	// Recovery clears the live fallback; the footer must not keep saying "switched".
+	const recovered = render({
+		enabled: true,
+		chain,
+		health: [],
+		active: [],
+		lastDecision: { from: chain[1], to: chain[0], reason: "recovered" }
+	});
+	assert.match(JSON.stringify(recovered), /widget\.failover\.recovered/);
+	assert.match(JSON.stringify(recovered), /p2\/m2/);
+});
+
+test("the current-provider marker follows the failover status poll", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const initial = usageBody();
+	initial.failover = { enabled: true, current: null };
+	const status = (model, at) => ({
+		ok: true,
+		status: { enabled: true, current: { provider: "command-code", model, usage: "command-code", at } }
+	});
+	const net = installFetch([
+		{ status: 200, body: initial },
+		{ status: 200, body: status("model-one", "2026-12-03T14:00:00.000Z") },
+		{ status: 200, body: status("model-two", "2026-12-03T14:00:05.000Z") }
+	]);
+	try {
+		await engine.mount(exports.Widget, { wide: true, t: (key, params) => params ? key + JSON.stringify(params) : key });
+		assert.equal(net.requests[1].url, "/provider-usage/failover", "the widget reads the current route without re-reading quotas");
+		assert.equal(engine.peek(0).failover.current.model, "model-one", "the first status read seeds the marker");
+		assert.match(JSON.stringify(engine.tree), /widget\.current/);
+		assert.match(JSON.stringify(engine.tree), /model-one/);
+
+		await fireTimer(engine, timersWithDelay(5_000)[0]);
+		assert.equal(engine.peek(0).failover.current.model, "model-two", "the next status read follows an automatic switch");
+		assert.match(JSON.stringify(engine.tree), /model-two/);
+	} finally {
+		net.restore();
+		resetTimers();
+	}
 });
 
 test("a tiny non-zero window renders a sliver and a <0.1% label", () => {
@@ -718,6 +807,180 @@ test("the GLM card on the settings page carries the referral link", () => {
 	assert.match(tree, /"key":"invite"/, "the GLM card gets the invite row");
 });
 
+test("the settings page renders failover status with its master switch", () => {
+	const exports = loadExports();
+	const value = {
+		failoverEnabled: true,
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const status = {
+		enabled: true,
+		auto: true,
+		chain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3", usage: "glm" }],
+		balancePolicy: "never",
+		current: { provider: "p3", model: "m3", usage: "glm", at: "2026-12-03T10:00:00.000Z" },
+		health: [{ provider: "glm", code: "QUOTA", source: "error", strikes: 1, blocked: true, halfOpen: false, blockedUntil: "2026-12-04T00:00:00.000Z", probeUntil: null, lastFailureAt: "2026-12-03T10:00:00.000Z", message: "quota" }],
+		active: [],
+		lastDecision: null,
+		lastError: null
+	};
+	// Slots: state, form, busy, message, draggingId, usage, failover.
+	react.reset();
+	react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
+	react.seed(1, value);
+	react.seed(2, { save: false, reload: false, failover: false });
+	react.seed(3, null);
+	react.seed(4, null);
+	react.seed(5, { phase: "idle", data: null, error: null });
+	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
+
+	const tree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
+	assert.match(tree, /cfg\.failover\.title/);
+	assert.match(tree, /cfg\.failover\.autoBadge/);
+	assert.match(tree, /cfg\.failover\.turnOff/, "the switch can turn failover off");
+	assert.doesNotMatch(tree, /cfg\.failover\.runtimeOff/, "an enabled switch does not claim the runtime is missing");
+	assert.match(tree, /cfg\.failover\.chain/);
+	assert.match(tree, /1\. p2\/m2/, "automatic candidates are listed as text");
+	assert.match(tree, /2\. p3\/m3/);
+	assert.match(tree, /cfg\.failover\.currentNow/, "the provider currently in use is shown");
+	assert.match(tree, /p3\/m3/, "the current route names the provider and model");
+	assert.doesNotMatch(tree, /"value":"p2"/, "the chain is not an editable input");
+	assert.match(tree, /QUOTA/, "live health is shown next to the chain");
+	assert.match(tree, /cfg\.failover\.reset/, "the health reset control is available");
+
+	// Turning the switch off persists in the descriptor value and renders the
+	// off badge plus the explanation, not the misleading "runtime missing" line.
+	react.reset();
+	react.seed(0, { phase: "ready", revision: 4, value: { ...value, failoverEnabled: false }, detection: null, error: null });
+	react.seed(1, { ...value, failoverEnabled: false });
+	react.seed(2, { save: false, reload: false, failover: false });
+	react.seed(3, null);
+	react.seed(4, null);
+	react.seed(5, { phase: "idle", data: null, error: null });
+	react.seed(6, { phase: "ready", data: { ...status, enabled: false, current: null }, error: null, at: Date.now() });
+	const offTree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
+	assert.match(offTree, /cfg\.failover\.offBadge/, "the card shows the off state");
+	assert.match(offTree, /cfg\.failover\.turnOn/, "the switch can turn failover back on");
+	assert.match(offTree, /cfg\.failover\.disabledHint/, "the off state explains that requests stay put");
+	assert.doesNotMatch(offTree, /cfg\.failover\.runtimeOff/, "a user-off state is not reported as a missing runtime");
+});
+
+test("the settings page degrades gracefully when the host status route fails", () => {
+	const exports = loadExports();
+	const value = {
+		failoverEnabled: true,
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const render = (fallback) => {
+		react.reset();
+		react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
+		react.seed(1, value);
+		react.seed(2, { save: false, reload: false, failover: false });
+		react.seed(3, null);
+		react.seed(4, null);
+		react.seed(5, {
+			phase: "ready",
+			data: { providers: [], enabled: [], providerOrder: [], failover: fallback },
+			error: null
+		});
+		react.seed(6, { phase: "error", data: null, error: "cannot get property \"llm\" without inject", at: null });
+		return JSON.stringify(exports.SettingsPage({ t: (key) => key }));
+	};
+
+	// A new client talking to an older host half only receives the reduced
+	// usage snapshot. It must not surface the raw internal error, and it must
+	// not pretend the candidate chain is empty.
+	const staleTree = render({ enabled: false });
+	assert.match(staleTree, /cfg\.failover\.partial/, "a reduced snapshot asks for a restart");
+	assert.match(staleTree, /cfg\.failover\.turnOff/, "the master switch remains usable");
+	assert.doesNotMatch(staleTree, /cfg\.failover\.runtimeOff/, "a reduced snapshot is not misreported as off");
+	assert.doesNotMatch(staleTree, /cfg\.failover\.statusUnavailable/, "the fallback answers without the unavailable notice");
+	assert.doesNotMatch(staleTree, /cannot get property/, "no internal error text leaks into the UI");
+	assert.doesNotMatch(staleTree, /cfg\.failover\.chain/, "an incomplete snapshot does not render a misleading empty chain");
+	assert.doesNotMatch(staleTree, /cfg\.failover\.health/, "an incomplete snapshot does not render empty health");
+
+	const partialTree = render({ enabled: true });
+	assert.match(partialTree, /cfg\.failover\.partial/, "an incomplete but enabled snapshot asks for a restart");
+	assert.doesNotMatch(partialTree, /cfg\.failover\.runtimeOff/, "an enabled snapshot is not reported as off");
+	assert.doesNotMatch(partialTree, /cfg\.failover\.statusUnavailable/, "the fallback answers without the unavailable notice");
+	assert.doesNotMatch(partialTree, /cfg\.failover\.chain/, "the chain stays hidden until the full snapshot arrives");
+
+	// With no fallback either, the card still must not echo the host's internal
+	// inject error anywhere in the rendered tree.
+	const downTree = render(null);
+	assert.match(downTree, /cfg\.failover\.statusUnavailable/, "a total status failure shows the generic retry hint");
+	assert.doesNotMatch(downTree, /cannot get property/, "the internal error is never used as visible copy");
+	assert.doesNotMatch(downTree, /cfg\.failover\.partial/, "a missing fallback is not described as a partial snapshot");
+});
+
+test("the settings page toggles failover through the settings patch", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const value = {
+		failoverEnabled: true,
+		opencodeGoEnabled: true,
+		commandCodeEnabled: true,
+		glmEnabled: true,
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const status = (enabled) => ({
+		enabled,
+		auto: true,
+		chain: [],
+		health: [],
+		active: [],
+		lastDecision: null,
+		lastError: null
+	});
+	const net = installFetch([
+		{ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision: 3, value, detection: null } },
+		{ status: 200, body: { ok: true, providers: [], enabled: [], providerOrder: [] } },
+		{ status: 200, body: { ok: true, available: true, status: status(true) } },
+		{ status: 200, body: { ok: true, revision: 4 } },
+		{ status: 200, body: { ok: true, available: true, status: status(false) } }
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: (key) => key });
+		const toggle = findType(engine.tree, "button")
+			.find((button) => button.props.children === "cfg.failover.turnOff");
+		assert.ok(toggle, "the enabled card offers a switch to turn failover off");
+
+		await toggle.props.onClick();
+		await engine.paint();
+
+		assert.equal(net.requests.length, 5, "the toggle writes settings and re-reads failover status");
+		assert.equal(net.requests[3].url, "/provider-usage/settings");
+		assert.equal(net.requests[3].init.method, "POST");
+		const body = JSON.parse(net.requests[3].init.body);
+		assert.deepEqual(body.patch, { failoverEnabled: false }, "only the master switch is written");
+		assert.equal(body.expectedRevision, 3, "the current settings revision is sent");
+		assert.equal(engine.peek(0).value.failoverEnabled, false, "the descriptor value follows the write");
+		assert.equal(engine.peek(0).revision, 4, "the returned revision replaces the stale one");
+		assert.equal(engine.peek(6).data.enabled, false, "the card re-reads the host status");
+		const tree = JSON.stringify(engine.tree);
+		assert.match(tree, /cfg\.failover\.turnOn/, "the switch now offers to turn failover back on");
+		assert.match(tree, /cfg\.failover\.offBadge/, "the badge shows the off state");
+		assert.match(tree, /cfg\.failover\.disabledDone/, "the save confirmation is shown");
+	} finally {
+		net.restore();
+		resetTimers();
+		engine.unmount();
+	}
+});
+
 test("the settings page explains how to enable the balance when it is missing", () => {
 	const exports = loadExports();
 	const value = {
@@ -850,6 +1113,42 @@ test("the usage section renders quota windows, balance and a failed provider", (
 	}));
 	assert.match(noSub, /cfg\.usage\.no-subscription/, "a missing subscription is explained, not shown as a read failure");
 	assert.doesNotMatch(noSub, /cfg\.usage\.error/);
+});
+
+test("the settings live usage mirrors the widget's actual and expected tracks", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const provider = {
+		id: "opencode-go",
+		name: "OpenCode GO",
+		status: "ok",
+		balance: null,
+		windows: [{
+			key: "five-hour",
+			labelKey: "window.five-hour",
+			percent: 40,
+			status: "ok",
+			resetsAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+			windowMs: 5 * 60 * 60 * 1000
+		}],
+		meta: {}
+	};
+
+	react.reset();
+	const tree = exports.UsageSection({ t: tt, enabled: true, provider: provider, phase: "ready" });
+	const bars = findClassName(tree, "dpu-bars");
+	assert.ok(bars !== null, "the usage row carries the widget's bar stack");
+	const [actual, expected] = bars.props.children;
+	assert.equal(actual.props.className, "dpu-track", "the first bar is actual usage");
+	assert.equal(actual.props.children.props.className, "dpu-fill");
+	assert.equal(actual.props.children.props.style.width, "40%");
+	assert.equal(expected.props.className, "dpu-timetrack", "the second bar is the time track");
+	assert.match(expected.props.title, /time\.elapsed\.title/, "the time track explains elapsed vs expected");
+	const [elapsed, remaining] = expected.props.children;
+	const elapsedPct = parseFloat(elapsed.props.style.width);
+	const remainingPct = parseFloat(remaining.props.style.width);
+	assert.ok(Number.isFinite(elapsedPct) && Number.isFinite(remainingPct));
+	assert.ok(Math.abs(elapsedPct + remainingPct - 100) < 0.0001, "the two time segments fill the track");
 });
 
 test("the usage section falls back to placeholders, not blanks", () => {
@@ -2076,9 +2375,11 @@ test("the settings page follows up a servedStale usage answer", async () => {
 	};
 	const staleBody = { ok: true, providers: [], enabled: [], providerOrder: [], servedStale: true };
 	const freshBody = { ok: true, providers: [], enabled: [], providerOrder: [], servedStale: false };
+	const failoverBody = { ok: true, available: true, status: { enabled: false }, catalog: [] };
 	const net = installFetch([
 		{ status: 200, body: settingsBody },
 		{ status: 200, body: staleBody },
+		{ status: 200, body: failoverBody },
 		{ status: 200, body: staleBody },
 		{ status: 200, body: freshBody }
 	]);
