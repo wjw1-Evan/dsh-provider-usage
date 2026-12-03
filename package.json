@@ -1,7 +1,7 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.8.13",
-  "description": "DSH (DeepSeek Harness) plugin: one collapsible sidebar widget for OpenCode GO, Command Code and GLM Code Plan quotas plus top-up balances, a periodic balance-change animation, automatic checkout and installed-package updates, same-origin usage proxies, a Plugins-panel settings page and a /provider-usage chat command (DSH 0.1.7+ compatible)",
+  "version": "0.9.0",
+  "description": "DSH (DeepSeek Harness) plugin and standalone macOS desktop panel for OpenCode GO, Command Code and GLM Code Plan quotas plus top-up balances: floating/desktop window, launch at login, sidebar widget, balance-change animation, automatic checkout and updates, same-origin usage proxies, settings page and /provider-usage command (DSH 0.1.7+ compatible)",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -11,13 +11,26 @@
   },
   "files": [
     "lib",
+    "desktop/build.mjs",
+    "desktop/cli.mjs",
+    "desktop/install.mjs",
+    "desktop/server.mjs",
+    "desktop/lib",
+    "desktop/macos",
+    "desktop/ui",
     "cordis.patch.yml",
     "docs"
   ],
+  "bin": {
+    "dsh-provider-usage-desktop": "desktop/cli.mjs"
+  },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
     "prepublishOnly": "npm run build:client",
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs",
+    "desktop:build": "node desktop/build.mjs",
+    "desktop:install": "node desktop/cli.mjs install",
+    "desktop:uninstall": "node desktop/cli.mjs uninstall"
   },
   "keywords": [
     "dsh",
@@ -33,7 +46,11 @@
     "usage",
     "quota",
     "plugin",
-    "cordis"
+    "cordis",
+    "macos",
+    "desktop",
+    "menu-bar",
+    "status-bar"
   ],
   "engines": {
     "node": ">=18"

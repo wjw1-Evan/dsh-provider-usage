@@ -98,6 +98,7 @@
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
   不修改 DSH 安装文件。
 - **中英文 UI** — 通过 DSH locale 服务。
+- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。它读取与插件相同的凭据库；见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
 
@@ -126,6 +127,93 @@ dsh plugin --profile web add /path/to/dsh-provider-usage
 使用本地 `link:` 依赖时 pnpm 会提示 `@deepseek-ai/schemastery` /
 `@deepseek-ai/dsh` 的 peer 依赖警告。这是预期现象：开发时 checkout 从自己的
 `node_modules` 解析 schemastery；正式 npm 安装时 peer 由 DSH 运行时提供。
+
+## macOS 桌面版
+
+桌面版把同一份用量快照放进一个不依赖 DSH 进程的菜单栏应用。原生 AppKit 外壳
+承载无边框面板，并在随机回环端口启动一个本地 Node 服务；该服务提供面板 UI，
+并直接调用 `lib/providers.js` 里的服务商适配器。桌面版与 DSH 插件相互独立：
+安装其中一个不会安装另一个。
+
+**环境要求** — macOS 12 及以上、Node.js 18 及以上。只有从源码构建时才需要
+Xcode Command Line Tools。安装器优先选择独立的 Node（`PATH`、Homebrew、
+`/usr/local`、`/usr/bin`），都找不到时才回退到 DSH 内置的 Electron。可用
+`DSH_PROVIDER_USAGE_NODE=/path/to/node` 固定运行时。
+
+**安装**
+
+在源码目录：
+
+```bash
+npm run desktop:install
+```
+
+包发布到 npm 后也可以：
+
+```bash
+npx dsh-provider-usage-desktop install
+```
+
+安装器会编译并做 ad-hoc 签名，把应用装到
+`~/Applications/DSH Provider Usage.app`，启用登录项并打开。`--no-login` /
+`--no-open` 可跳过对应步骤。面板没有运行时 npm 依赖。
+
+| 路径 | 用途 |
+|---|---|
+| `~/Applications/DSH Provider Usage.app` | 应用本体 |
+| `~/.dsh-provider-usage/desktop.json` | 面板设置（0600） |
+| `~/.dsh-provider-usage/runtime.json` | 安装器记录的 Node / 服务 / 应用路径（0600） |
+| `~/.dsh-provider-usage/desktop.log` | 应用与服务输出 |
+| `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | 登录项 |
+
+**使用面板**
+
+菜单栏的仪表图标可打开面板，菜单包含显示/隐藏面板、刷新用量（`Cmd-R`）、
+设置…（`Cmd-,`）、在浏览器中打开、重启服务和退出。再次启动应用不会新开一份，
+而是显示已有面板。拖动顶部区域可移动面板，位置会被记住；拖动右下角握柄可调整
+面板宽高（最小 300×280，最大不超过当前屏幕），双击握柄或选择菜单「恢复默认大小」
+恢复 384×498，尺寸和位置都会保存。
+
+默认面板位置是「悬浮在窗口上方」：始终位于普通窗口之上，跟随切换 Space，也能
+显示在全屏应用的 Space 上。**设置 → 外观 → 面板位置 → 贴在桌面上**会把面板
+放到桌面图标层：位于普通窗口之后、壁纸之上。设置面板还可切换服务商、刷新频率、
+缓存时长、余额显示、语言和登录启动；改动立即生效，并保存在 `desktop.json`
+（0600）里。每个配额窗口显示两条进度条：上方是实际用量，下方是时间轨道——
+灰色为已流逝，蓝色为按该窗口剩余时间计算的预计剩余；悬停可对比两者，
+页脚图例标明了颜色。
+
+**凭据** — 不需要 DSH 进程。面板先读自身进程的环境变量，再读
+`$DSH_HOME/.credentials.yaml`（默认 `~/.dsh/.credentials.yaml`）顶层的
+`refs:` 映射。可用 `DSH_CREDENTIALS_FILE` 指向其他文件，或用
+`DSH_PROVIDER_USAGE_HOME` 迁移面板的设置与日志。登录项由 launchd 启动，不会
+继承终端环境变量；需要登录后可用时，请把密钥放进凭据文件。
+
+**本地接口与安全** — 服务只绑定 `127.0.0.1` 的随机端口，拒绝非回环
+`Host`，也拒绝跨源写入；修改类 `POST` 必须带 `X-DSH-Desktop: 1` 和匹配的
+`Origin`。接口永远不会返回凭据值。
+
+**CLI**
+
+```bash
+node desktop/cli.mjs status [--json]
+node desktop/cli.mjs login on|off
+node desktop/cli.mjs open
+node desktop/cli.mjs stop
+node desktop/cli.mjs uninstall [--purge]
+```
+
+`uninstall` 会删除应用和登录项，但保留 `~/.dsh-provider-usage`（设置、日志、
+运行时记录），除非传入 `--purge`。它不会卸载 DSH 插件。
+
+**从源码构建与运行**
+
+```bash
+npm run desktop:build          # 构建到 desktop/build
+node desktop/cli.mjs run       # 构建并用独立的设置目录启动
+```
+
+`desktop:build` 为当前架构生成 ad-hoc 签名的应用。桌面版测试可在任意平台运行，
+使用临时目录和注入的读取函数，不会调用 macOS API。
 
 ## 凭据
 
@@ -477,6 +565,13 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
 | 浏览器 | `lib/client.js` | 手写 `window.__ModuleLoader__.load({ id, factory })` bundle：组件、设置页、i18n |
 | bundle patch | `cordis.patch.yml` | 插入 profile 条目 |
+| 桌面外壳 | `desktop/macos/main.swift` | AppKit 状态栏、悬浮面板、WebKit 宿主；启动并守护本地服务 |
+| 桌面宿主 | `desktop/server.mjs` | 回环 JSON 接口与静态面板 UI；复用服务商适配器 |
+| 桌面辅助 | `desktop/lib/*.mjs` | 路径、设置、凭据、登录项、运行时、独立用量缓存 |
+| 桌面构建/安装 | `desktop/build.mjs`、`desktop/install.mjs`、`desktop/cli.mjs` | Swift 构建、应用安装、LaunchAgent、CLI |
+| 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板 |
+
+桌面服务只与插件共用 `lib/providers.js` 和凭据库；它的 UI、缓存与设置都是独立的。
 
 浏览器 bundle 由 DSH 官方 client-modules 扫描通过 `dsh.client` +
 `exports["./client"]` 组合，并注册到 `sidebar.footer.action` 和
@@ -493,6 +588,7 @@ base 开头时才添加 `x-opencode-session`。base 来自
 - Node.js ≥ 18（全局 `fetch`、`AbortSignal.timeout`）。
 - `dsh-opencode-go` 可选；未安装属于正常回退。
 - 设置 `COMMANDCODE_API_KEY` 时，Command Code CLI 登录文件可选。
+- macOS 桌面版需要 macOS 12+ 与 Node.js 18+；`desktop:build` 按运行它的 Mac 架构构建。
 - 宿主不提供 `plugins.bundle.config` 时只会失去设置页；侧边栏组件和
   `/provider-usage` 命令仍可用。此时可在 profile patch 或自动生成表单中改配置。
 
@@ -501,12 +597,16 @@ base 开头时才添加 `x-opencode-session`。base 来自
 ```bash
 npm install
 npm test
+npm run desktop:build          # 需要 macOS + Xcode Command Line Tools
+node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 ```
 
 测试是封闭的：伪造 `globalThis.fetch` + stub Cordis 上下文，不访问网络、不使用真实
 密钥。覆盖 schema、三个适配器、OpenCode GO 服务集成/回退、聚合与故障隔离、缓存、
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
-（凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退；共 164 个测试。
+（凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
+还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
+调用 macOS API。共 244 个测试。
 
 ## 许可证
 

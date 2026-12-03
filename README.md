@@ -139,6 +139,10 @@ panel settings page — extended from one provider to three.
 - **`x-opencode-session` fix** — injects the real per-conversation harness
   session id into OpenCode GO chat requests at runtime, without patching DSH.
 - **Chinese and English UI** through the DSH locale service.
+- **Standalone macOS panel** — the same numbers in a menu-bar app that floats
+  above other windows or sits on the desktop, can start at login, and keeps
+  refreshing when DSH is closed. It reads the same credential store as the
+  plugin; see [macOS desktop companion](#macos-desktop-companion).
 
 ## Install
 
@@ -170,6 +174,107 @@ For a local `link:` dependency pnpm prints a peer-dependency warning
 (`@deepseek-ai/schemastery`, `@deepseek-ai/dsh`). That is expected: the linked
 checkout resolves schemastery from its own `node_modules` in development; a
 normal npm install resolves the peers from the DSH runtime.
+
+## macOS desktop companion
+
+The desktop companion puts the same usage snapshot in a menu-bar app that does
+not need DSH to be running. A native AppKit shell hosts a borderless panel and
+starts a small local Node server on a random loopback port; that server serves
+the panel UI and calls the vendor adapters in `lib/providers.js` directly. The
+panel is separate from the DSH plugin: installing one does not install the other.
+
+**Requirements** — macOS 12 or newer and Node.js 18 or newer. Xcode Command
+Line Tools are needed only when building the app from source. The installer
+prefers a standalone Node (`PATH`, Homebrew, `/usr/local`, `/usr/bin`) and only
+falls back to the Electron binary inside DSH. Set
+`DSH_PROVIDER_USAGE_NODE=/path/to/node` to pin a specific runtime.
+
+**Install**
+
+From a checkout:
+
+```bash
+npm run desktop:install
+```
+
+or, once the package is available from npm:
+
+```bash
+npx dsh-provider-usage-desktop install
+```
+
+The installer compiles and ad-hoc signs the app, installs it to
+`~/Applications/DSH Provider Usage.app`, enables the login item, and opens it.
+Pass `--no-login` or `--no-open` to skip either step. The panel has no runtime
+npm dependencies.
+
+| Path | Purpose |
+|---|---|
+| `~/Applications/DSH Provider Usage.app` | the app bundle |
+| `~/.dsh-provider-usage/desktop.json` | panel settings (mode 0600) |
+| `~/.dsh-provider-usage/runtime.json` | Node/server/app paths recorded by the installer (0600) |
+| `~/.dsh-provider-usage/desktop.log` | app and server output |
+| `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | login item |
+
+**Using the panel**
+
+The menu-bar gauge opens the panel and exposes **Show/Hide Panel**, **Refresh
+Usage** (`Cmd-R`), **Settings…** (`Cmd-,`), **Open in Browser**, **Restart
+Server**, and **Quit**. Launching the app a second time reveals the existing
+panel instead of starting another copy. Drag the top strip to move the panel;
+its position is remembered. Drag the bottom-right grip to resize it (300×280
+minimum, capped to the visible screen), or double-click the grip / choose
+**Reset Window Size** to return to 384×498; size and position persist.
+
+The default panel position is **Floating**: it stays above normal windows and
+follows you across Spaces, including alongside full-screen apps. **Settings →
+Appearance → Panel position → On the desktop** puts the panel at the
+desktop-icon level instead — behind normal windows and above the wallpaper. The
+same settings
+surface controls provider visibility, refresh cadence, cache lifetime, balance
+display, language, and the launch-at-login item; changes apply immediately and
+are stored in `desktop.json` (mode 0600). Each quota window shows two bars: the
+upper one is actual usage, and the lower one is a time track with elapsed time
+in gray and expected remaining in blue based on the time left in that window;
+hover to compare them, and see the footer legend for the colors.
+
+**Credentials** — no DSH process is involved. The panel resolves each
+credential reference from its own environment first, then from the top-level
+`refs:` map in `$DSH_HOME/.credentials.yaml` (`~/.dsh/.credentials.yaml` by
+default). Set `DSH_CREDENTIALS_FILE` to point at another file, or
+`DSH_PROVIDER_USAGE_HOME` to relocate the app's settings and log. A login item
+is started by launchd and does not inherit your shell environment, so keep keys
+in the credentials file when you want them available at login.
+
+**Local API and security** — the server binds only to `127.0.0.1` on a random
+port. It rejects non-loopback `Host` headers and cross-origin mutations;
+mutating `POST` requests must carry `X-DSH-Desktop: 1` and a matching
+`Origin`. Credential values are never returned by the API.
+
+**CLI**
+
+```bash
+node desktop/cli.mjs status [--json]
+node desktop/cli.mjs login on|off
+node desktop/cli.mjs open
+node desktop/cli.mjs stop
+node desktop/cli.mjs uninstall [--purge]
+```
+
+`uninstall` removes the app and the login item but keeps
+`~/.dsh-provider-usage` (settings, log, runtime) unless `--purge` is given. It
+does not remove the DSH plugin.
+
+**Build and run from source**
+
+```bash
+npm run desktop:build          # staging bundle in desktop/build
+node desktop/cli.mjs run       # build and launch with an isolated app home
+```
+
+`desktop:build` produces an ad-hoc-signed bundle for the current architecture.
+The desktop tests run on any platform and use temporary homes and injected
+readers; they never call macOS APIs.
 
 ## Credentials
 
@@ -585,6 +690,14 @@ Cross-origin writes are refused with `403`. The usage route is read-only.
 | session fix | `lib/opencode-session.js` | `globalThis.fetch` wrapper + `llm/stream` ALS context |
 | browser | `lib/client.js` | Hand-authored `window.__ModuleLoader__.load({ id, factory })` bundle: widget, settings page, locale dictionaries |
 | bundle patch | `cordis.patch.yml` | Inserts the profile entry |
+| desktop shell | `desktop/macos/main.swift` | AppKit status item, floating panel, WebKit host; spawns and watches the local server |
+| desktop host | `desktop/server.mjs` | Loopback JSON API and static panel UI; reuses the provider adapters |
+| desktop helpers | `desktop/lib/*.mjs` | Paths, settings, credentials, login item, runtime, standalone usage cache |
+| desktop build/install | `desktop/build.mjs`, `desktop/install.mjs`, `desktop/cli.mjs` | Swift build, app bundle install, LaunchAgent, CLI |
+| desktop UI | `desktop/ui/*` | Framework-free HTML/CSS/JS panel |
+
+The desktop server shares only `lib/providers.js` and the credential store with
+the plugin; its UI, cache, and settings are standalone.
 
 The browser bundle is composed by DSH's official client-modules scan from
 `dsh.client` + `exports["./client"]`; it registers into
@@ -603,6 +716,8 @@ by the current `llm/stream` call. The base comes from
 - Node.js ≥ 18 (global `fetch`, `AbortSignal.timeout`).
 - `dsh-opencode-go` is optional; its absence is a normal fallback.
 - Command Code's CLI auth file is optional if `COMMANDCODE_API_KEY` is set.
+- The macOS desktop companion needs macOS 12+ and Node.js 18+; `desktop:build`
+  targets the architecture of the Mac that runs it.
 - A DSH runtime that does not expose `plugins.bundle.config` loses only the
   settings page; the sidebar widget and `/provider-usage` keep working. Set the
   config fields in the profile patch or the auto-generated form instead.
@@ -612,6 +727,8 @@ by the current `llm/stream` call. The base comes from
 ```bash
 npm install
 npm test
+npm run desktop:build          # macOS + Xcode Command Line Tools
+node desktop/cli.mjs run       # development launch with an isolated home
 ```
 
 The tests are hermetic: a fake `globalThis.fetch` and a stub Cordis context, no
@@ -620,7 +737,9 @@ GO service integration/fallback, aggregation and error isolation, caching,
 forced refresh, the transient-failure stale fallback and balance carry-over,
 settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
-session-header injection. 164 tests, all offline.
+session-header injection. The desktop suite adds settings/credential/login-item
+handling, the standalone cache, the loopback API guards, and Node resolution;
+it uses temporary homes and never calls macOS APIs. 244 tests, all offline.
 
 ## License
 

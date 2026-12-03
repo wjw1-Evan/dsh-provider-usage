@@ -1,0 +1,417 @@
+// @ts-check
+/**
+ * Usage collection for the desktop companion.
+ *
+ * The browser widget runs inside the DSH host, so it gets caching, credential
+ * resolution and transient-failure handling for free. The desktop panel is a
+ * separate process, so this module rebuilds that behaviour on top of the same
+ * provider adapters:
+ *
+ *   - one upstream read at a time per provider (a poll joins the in-flight read);
+ *   - fresh results are reused for config.cacheMs, then served stale while a
+ *     background read refreshes them;
+ *   - a forced refresh never serves stale data;
+ *   - a transport-level failure answers with the last good numbers (marked
+ *     servedStale) instead of replacing them with an error card;
+ *   - the cache is keyed by the whole relevant configuration, so switching an
+ *     account, key reference or region never resurrects the previous account.
+ *
+ * Everything is injectable (clock, fetch, readers, credential resolver) so the
+ * test suite runs offline.
+ */
+
+import { createHash } from "node:crypto";
+import { createCredentialResolver } from "./credentials.mjs";
+import { normalizeDesktopConfig } from "./config.mjs";
+import {
+	GLM_KNOWN_REFS,
+	PROVIDER_IDS,
+	PROVIDERS,
+	ProviderError,
+	isTransientProviderError,
+	providerInfo,
+	readCommandCode,
+	readGlm,
+	readOpencodeGo
+} from "../../lib/providers.js";
+import { isCredentialRefName, uniqueStrings } from "../../lib/util.js";
+
+/** Provider metadata, in the order the panel shows tabs by default. */
+export const DESKTOP_PROVIDERS = PROVIDERS;
+
+/** @typedef {{ ref: string, value: string, source?: string } | null} CredentialHit */
+/** @typedef {(refs: string[]) => Promise<CredentialHit>} CredentialResolver */
+
+/** @param {unknown} value */
+function isRecord(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * A cache key for the desktop credential overrides. The values are hashed so a
+ * changed key invalidates the cache without keeping a second plaintext copy in
+ * memory. The hash is only an identity, never parsed back.
+ * @param {Record<string, string> | undefined} credentials
+ */
+function credentialsSignature(credentials) {
+	if (!isRecord(credentials)) return "";
+	const entries = Object.keys(credentials)
+		.sort()
+		.map((key) => `${key}=${String(credentials[key])}`);
+	if (entries.length === 0) return "";
+	return createHash("sha256").update(entries.join("\u0000")).digest("hex").slice(0, 16);
+}
+
+/**
+ * Identity of one provider's data. Mirrors the host's `cacheKeyFor` for the
+ * fields the desktop settings own; the OpenCode loader-entry part is absent
+ * because the desktop process has no loader.
+ * @param {string} id
+ * @param {ReturnType<typeof normalizeDesktopConfig>} config
+ */
+function providerCacheKey(id, config) {
+	const credentials = credentialsSignature(config.credentials);
+	if (id === "opencode-go") {
+		return [
+			"opencode-go",
+			config.opencodeGoSource,
+			config.opencodeGoApiKeyEnv,
+			config.opencodeGoBaseUrl,
+			config.opencodeConsoleEnabled ? "console" : "no-console",
+			config.opencodeConsoleApiKeyEnv,
+			config.opencodeConsoleOrgId,
+			config.opencodeConsoleAuthFile,
+			config.opencodeConsoleDbFile,
+			config.opencodeConsoleBaseUrl,
+			credentials
+		].join("|");
+	}
+	if (id === "command-code") {
+		return [
+			"command-code",
+			config.commandCodeApiKeyEnv,
+			config.commandCodeBaseUrl,
+			config.commandCodeAuthFile,
+			credentials
+		].join("|");
+	}
+	return [
+		"glm",
+		config.glmApiKeyEnv,
+		config.glmBaseUrl,
+		config.glmRegion,
+		credentials
+	].join("|");
+}
+
+/**
+ * Error view of one provider. Kept shape-compatible with the host's
+ * `errorResult` so the desktop UI and any diagnostics can share renderers.
+ * @param {string} id
+ * @param {unknown} error
+ */
+function errorResult(id, error) {
+	const info = providerInfo(id);
+	/** @type {any} */
+	const failure = error;
+	return {
+		...info,
+		status: "error",
+		error: error instanceof Error ? error.message : String(error),
+		code: error instanceof ProviderError ? error.code : "read-failed",
+		...(isTransientProviderError(error) ? { transient: true } : {}),
+		account: failure?.account ?? null,
+		plan: failure?.plan ?? null,
+		source: null,
+		requested: null,
+		fallback: failure?.fallback ?? null,
+		balance: failure?.balance ?? null,
+		windows: [],
+		meta: failure?.meta ?? null
+	};
+}
+
+/** The data of a read, without the servedStale marker. */
+function settledValue(value) {
+	if (!isRecord(value)) return value;
+	const { servedStale: _servedStale, ...rest } = value;
+	return rest;
+}
+
+/**
+ * Keep the previously known balance when only the auxiliary balance request
+ * missed the network but the quota itself arrived.
+ */
+function carryBalance(value, lastGood) {
+	if (!isRecord(value) || value.status === "error") return value;
+	if (!isRecord(lastGood)) return value;
+	if (value.balance !== null && value.balance !== undefined) return value;
+	if (lastGood.balance === null || lastGood.balance === undefined) return value;
+	if (value.meta?.balanceTransient !== true) return value;
+	return { ...value, balance: lastGood.balance };
+}
+
+/**
+ * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
+ */
+function readOpencodeGoForDesktop({ config, resolveCredential, fetchImpl }) {
+	return readOpencodeGo({
+		config: {
+			source: config.opencodeGoSource,
+			apiKeyEnv: config.opencodeGoApiKeyEnv,
+			baseUrl: config.opencodeGoBaseUrl,
+			console: {
+				enabled: config.opencodeConsoleEnabled,
+				apiKeyEnv: config.opencodeConsoleApiKeyEnv,
+				orgId: config.opencodeConsoleOrgId,
+				authFile: config.opencodeConsoleAuthFile,
+				dbFile: config.opencodeConsoleDbFile,
+				baseUrl: config.opencodeConsoleBaseUrl
+			}
+		},
+		resolveCredential,
+		fetchImpl,
+		// No DSH loader in this process: the adapter falls back to the public API.
+		service: null,
+		entry: null
+	});
+}
+
+/**
+ * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
+ */
+function readCommandCodeForDesktop({ config, resolveCredential, fetchImpl }) {
+	return readCommandCode({
+		config: {
+			apiKeyEnv: config.commandCodeApiKeyEnv,
+			baseUrl: config.commandCodeBaseUrl,
+			authFile: config.commandCodeAuthFile
+		},
+		resolveCredential,
+		fetchImpl
+	});
+}
+
+/**
+ * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
+ */
+function readGlmForDesktop({ config, resolveCredential, fetchImpl }) {
+	const refs = uniqueStrings([
+		config.glmApiKeyEnv,
+		...GLM_KNOWN_REFS
+	]).filter(isCredentialRefName);
+	return readGlm({
+		config: {
+			apiKeyEnv: config.glmApiKeyEnv,
+			baseUrl: config.glmBaseUrl,
+			region: config.glmRegion,
+			locale: config.locale
+		},
+		refs,
+		resolveCredential,
+		fetchImpl
+	});
+}
+
+/** Adapters keyed by provider id; injectable for offline tests. */
+export const DEFAULT_DESKTOP_READERS = {
+	"opencode-go": readOpencodeGoForDesktop,
+	"command-code": readCommandCodeForDesktop,
+	glm: readGlmForDesktop
+};
+
+/**
+ * @param {string} id
+ * @param {ReturnType<typeof normalizeDesktopConfig>} config
+ */
+function isEnabled(id, config) {
+	if (id === "opencode-go") return config.opencodeGoEnabled === true;
+	if (id === "command-code") return config.commandCodeEnabled === true;
+	if (id === "glm") return config.glmEnabled === true;
+	return false;
+}
+
+/**
+ * @typedef {{
+ *   getConfig?: () => any,
+ *   createResolver?: (config: any) => CredentialResolver,
+ *   resolveCredential?: CredentialResolver,
+ *   fetchImpl?: typeof fetch,
+ *   now?: () => number,
+ *   readers?: Record<string, (input: { config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }) => Promise<any>>,
+ *   home?: string,
+ *   env?: NodeJS.ProcessEnv
+ * }} CollectorOptions
+ */
+
+/**
+ * Build a collector. `getConfig` is called for every read, so editing
+ * desktop.json takes effect on the next refresh without a restart.
+ * @param {CollectorOptions} [options]
+ */
+export function createUsageCollector(options = {}) {
+	const getConfig = options.getConfig ?? (() => ({}));
+	const now = options.now ?? Date.now;
+	const fetchImpl = options.fetchImpl;
+	const readers = { ...DEFAULT_DESKTOP_READERS, ...(options.readers ?? {}) };
+	const createResolver = options.createResolver ?? ((config) => createCredentialResolver({
+		home: options.home,
+		env: options.env,
+		overrides: config.credentials
+	}));
+
+	/** @type {Map<string, { key: string, at: number, pending: boolean, promise: Promise<any> | undefined, value: any, lastGood: any }>} */
+	const cache = new Map();
+
+	function configNow() {
+		return normalizeDesktopConfig(getConfig());
+	}
+
+	function resolverFor(config) {
+		if (typeof options.resolveCredential === "function") return options.resolveCredential;
+		return createResolver(config);
+	}
+
+	/**
+	 * @param {string} id
+	 * @param {ReturnType<typeof normalizeDesktopConfig>} config
+	 * @param {string} key
+	 * @param {CredentialResolver} resolver
+	 */
+	function startRead(id, config, key, resolver) {
+		const previous = cache.get(id);
+		// Only reuse last-good data under the same identity.
+		const lastGood = previous !== undefined && previous.key === key ? previous.lastGood : undefined;
+		const reader = readers[id];
+		const promise = (async () => {
+			try {
+				if (typeof reader !== "function") throw new Error(`unknown provider: ${id}`);
+				return await reader({ config, resolveCredential: resolver, fetchImpl });
+			} catch (error) {
+				return errorResult(id, error);
+			}
+		})();
+
+		/** @type {Promise<any> | undefined} */
+		let effective;
+		const stamp = (settled) => {
+			const failed = isRecord(settled) && settled.status === "error";
+			const fallback = failed && settled.transient === true && lastGood !== undefined;
+			const value = failed
+				? fallback ? { ...lastGood, servedStale: true } : settled
+				: carryBalance(settled, lastGood);
+			const current = cache.get(id);
+			if (current !== undefined && current.promise === effective) {
+				cache.set(id, {
+					key,
+					at: now(),
+					pending: false,
+					promise: effective,
+					value,
+					lastGood: failed ? (fallback ? lastGood : undefined) : settledValue(value)
+				});
+			}
+			return value;
+		};
+		effective = promise.then(stamp, stamp);
+		cache.set(id, { key, at: now(), pending: true, promise: effective, value: undefined, lastGood });
+		return effective;
+	}
+
+	/**
+	 * @param {string} id
+	 * @param {ReturnType<typeof normalizeDesktopConfig>} config
+	 * @param {boolean} force
+	 * @param {CredentialResolver} resolver
+	 */
+	function readProvider(id, config, force, resolver) {
+		const key = providerCacheKey(id, config);
+		const existing = cache.get(id);
+		const at = now();
+		if (existing !== undefined && existing.key === key) {
+			// A read for this identity is in flight: join it, forced or not.
+			if (existing.pending && existing.promise !== undefined) return existing.promise;
+			if (!force) {
+				// invalidate() clears value/promise but keeps the key for the
+				// last-good fallback; never hand an undefined promise to collect().
+				if (at - existing.at < config.cacheMs && existing.value !== undefined && existing.promise !== undefined) {
+					return existing.promise;
+				}
+				// Expired and settled: answer immediately and refresh behind the
+				// scenes. cacheMs 0 means "never cache", never "serve stale".
+				if (config.cacheMs > 0 && existing.value !== undefined) {
+					startRead(id, config, key, resolver);
+					return Promise.resolve({ ...existing.value, servedStale: true });
+				}
+			}
+		}
+		return startRead(id, config, key, resolver);
+	}
+
+	/**
+	 * Collect every enabled provider.
+	 * @param {boolean} [force]
+	 */
+	async function collect(force = false) {
+		const config = configNow();
+		const enabled = PROVIDER_IDS.filter((id) => isEnabled(id, config));
+		const fetchedAt = new Date(now()).toISOString();
+		if (enabled.length === 0) {
+			return {
+				ok: false,
+				providers: [],
+				enabled: [],
+				providerOrder: config.providerOrder,
+				servedStale: false,
+				errors: [],
+				fetchedAt
+			};
+		}
+		const resolver = resolverFor(config);
+		const providers = await Promise.all(enabled.map((id) => readProvider(id, config, force, resolver)));
+		const failures = providers.filter((provider) => provider.status === "error");
+		return {
+			ok: failures.length < providers.length,
+			providers,
+			enabled,
+			providerOrder: config.providerOrder,
+			servedStale: providers.some((provider) => provider.servedStale === true),
+			errors: failures.map((provider) => ({
+				id: provider.id,
+				code: provider.code ?? "read-failed",
+				error: provider.error,
+				transient: provider.transient === true
+			})),
+			fetchedAt
+		};
+	}
+
+	/**
+	 * Drop one provider's cached value (and let the next read start fresh) while
+	 * keeping the last good data for a transient failure. Mirrors the host's
+	 * invalidateProviderCache.
+	 * @param {string} [id]
+	 */
+	function invalidate(id) {
+		const ids = typeof id === "string" ? [id] : [...cache.keys()];
+		for (const providerId of ids) {
+			const entry = cache.get(providerId);
+			if (entry === undefined) continue;
+			cache.set(providerId, { ...entry, at: 0, pending: false, promise: undefined, value: undefined });
+		}
+	}
+
+	/** Exposed for tests and the settings route. */
+	function stats() {
+		return [...cache.entries()].map(([id, entry]) => ({
+			id,
+			key: entry.key,
+			at: entry.at,
+			pending: entry.pending,
+			hasValue: entry.value !== undefined,
+			hasLastGood: entry.lastGood !== undefined
+		}));
+	}
+
+	return { collect, invalidate, stats, getConfig: configNow };
+}

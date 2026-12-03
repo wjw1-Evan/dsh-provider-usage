@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="color-scheme" content="light dark">
+	<title>Provider Usage</title>
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<div class="panel" id="panel">
+		<div class="drag-strip" aria-hidden="true"><span class="drag-grip"></span></div>
+
+		<header class="topbar">
+			<div class="brand">
+				<div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+				<div class="brand-text">
+					<h1 data-i18n="app.title">Provider Usage</h1>
+					<p id="status-line" aria-live="polite">Loading…</p>
+				</div>
+			</div>
+			<div class="actions">
+				<button class="icon-button" id="refresh-button" type="button" aria-label="Refresh" data-i18n-aria="action.refresh" title="Refresh">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v6h-6"/></svg>
+				</button>
+				<button class="icon-button" id="settings-button" type="button" aria-label="Settings" data-i18n-aria="action.settings" title="Settings">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.86a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.97 4.5a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>
+				</button>
+				<button class="icon-button" id="hide-button" type="button" aria-label="Hide" data-i18n-aria="action.hide" title="Hide">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+				</button>
+			</div>
+		</header>
+
+		<main class="providers" id="providers" aria-live="polite">
+			<div class="skeleton-card"></div>
+			<div class="skeleton-card"></div>
+			<div class="skeleton-card"></div>
+		</main>
+
+		<footer class="footer">
+			<span class="footer-left">
+				<span id="updated">—</span>
+				<span class="footer-legend" id="expected-legend" hidden>
+					<span class="legend-item"><i class="legend-bar is-actual" aria-hidden="true"></i><span data-i18n="window.actual.legend">Actual</span></span>
+					<span class="legend-item"><i class="legend-bar is-expected" aria-hidden="true"></i><span data-i18n="window.expected.legend">Expected remaining</span></span>
+				</span>
+			</span>
+			<span class="footer-badges">
+				<span class="badge badge-stale" id="stale-badge" hidden data-i18n="status.cached">Cached</span>
+				<span class="status-dot" id="status-dot" aria-hidden="true"></span>
+				<span class="resize-grip" id="resize-grip" aria-hidden="true" data-i18n-aria="action.resize"></span>
+			</span>
+		</footer>
+
+		<section class="settings" id="settings" hidden aria-hidden="true" aria-labelledby="settings-title">
+			<form class="settings-form" id="settings-form" novalidate>
+				<header class="settings-head">
+					<div>
+						<h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+						<p class="settings-subtitle" id="settings-subtitle" data-i18n="settings.subtitle">Changes are saved on this Mac.</p>
+					</div>
+					<button class="icon-button" id="settings-close" type="button" aria-label="Close" data-i18n-aria="action.close" title="Close">
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+					</button>
+				</header>
+
+				<div class="settings-body">
+					<fieldset class="settings-group">
+						<legend data-i18n="settings.providers">Providers</legend>
+						<label class="switch-row">
+							<span class="switch-text"><strong>OpenCode GO</strong><small id="provider-note-opencode-go"></small></span>
+							<input class="switch" type="checkbox" id="provider-opencode-go">
+						</label>
+						<label class="switch-row">
+							<span class="switch-text"><strong>Command Code</strong><small id="provider-note-command-code"></small></span>
+							<input class="switch" type="checkbox" id="provider-command-code">
+						</label>
+						<label class="switch-row">
+							<span class="switch-text"><strong>GLM Code Plan</strong><small id="provider-note-glm"></small></span>
+							<input class="switch" type="checkbox" id="provider-glm">
+						</label>
+					</fieldset>
+
+					<fieldset class="settings-group">
+						<legend data-i18n="settings.refresh">Refresh</legend>
+						<label class="field-row">
+							<span data-i18n="settings.interval">Every</span>
+							<select id="refresh-select"></select>
+						</label>
+						<label class="field-row">
+							<span data-i18n="settings.cache">Reuse results for</span>
+							<select id="cache-select"></select>
+						</label>
+					</fieldset>
+
+					<fieldset class="settings-group">
+						<legend data-i18n="settings.appearance">Appearance</legend>
+						<div class="field-column">
+							<span class="field-label" data-i18n="settings.panelMode">Panel position</span>
+							<div class="segmented" role="radiogroup" aria-label="Panel position">
+								<label class="segment"><input type="radio" name="panelMode" value="floating"><span data-i18n="settings.mode.floating">Float above windows</span></label>
+								<label class="segment"><input type="radio" name="panelMode" value="desktop"><span data-i18n="settings.mode.desktop">On the desktop</span></label>
+							</div>
+						</div>
+						<label class="switch-row">
+							<span class="switch-text"><strong data-i18n="settings.showBalances">Show balances</strong></span>
+							<input class="switch" type="checkbox" id="show-balances">
+						</label>
+						<label class="field-row">
+							<span data-i18n="settings.language">Language</span>
+							<select id="locale-select"></select>
+						</label>
+					</fieldset>
+
+					<fieldset class="settings-group">
+						<legend data-i18n="settings.startup">Startup</legend>
+						<label class="switch-row">
+							<span class="switch-text"><strong data-i18n="settings.launchAtLogin">Open at login</strong><small id="launch-note"></small></span>
+							<input class="switch" type="checkbox" id="launch-toggle">
+						</label>
+					</fieldset>
+
+					<fieldset class="settings-group">
+						<legend data-i18n="settings.credentials">Credentials</legend>
+						<p class="settings-hint" data-i18n="settings.credentialsBody">Keys are read from DSH’s credential store or the environment. To override one, edit:</p>
+						<code class="path" id="config-path">~/.dsh-provider-usage/desktop.json</code>
+						<p class="settings-hint" id="credential-note"></p>
+					</fieldset>
+					<p class="settings-status" id="settings-status" role="alert"></p>
+				</div>
+
+				<footer class="settings-actions">
+					<button class="button button-ghost" id="settings-cancel" type="button" data-i18n="settings.cancel">Cancel</button>
+					<button class="button button-primary" id="settings-save" type="submit" data-i18n="settings.save">Save</button>
+				</footer>
+			</form>
+		</section>
+
+		<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+	</div>
+	<script src="app.js"></script>
+</body>
+</html>

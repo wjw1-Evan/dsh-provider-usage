@@ -414,8 +414,11 @@ test("all providers render in one column and each header collapses independently
 	const first = exports.Widget({ wide: true, t: (key) => key });
 	const providers = first.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
 	assert.equal(providers.props.children.length, 3);
-	const names = providers.props.children.map((section) => section.props.children[0].props.children[1].props.children);
+	const names = providers.props.children.map((section) => findClassName(section.props.children[0], "dpu-provider-name").props.children);
 	assert.deepEqual(names, ["OpenCode GO", "Command Code", "GLM Code Plan"]);
+	const logos = providers.props.children.map((section) => findClassName(section.props.children[0], "dpu-provider-logo"));
+	assert.deepEqual(logos.map((logo) => logo.props.children), ["GO", "CC", "GLM"]);
+	assert.match(logos[1].props.className, /dpu-logo-command-code/);
 	assert.match(JSON.stringify(first), /autoUpdate\.updated/);
 	const firstSection = providers.props.children[0];
 	const head = firstSection.props.children[0];
@@ -710,6 +713,8 @@ test("the GLM card on the settings page carries the referral link", () => {
 	const page = exports.SettingsPage({ t: (key) => key });
 	const tree = JSON.stringify(page);
 	assert.match(tree, /https:\/\/zcode\.z\.ai\/invite\/SMBZKGEF/, "the invitation URL is rendered in the GLM card");
+	assert.match(tree, /dpu-provider-logo/, "provider cards carry the colored mark");
+	assert.match(tree, /"children":"GLM"/, "the GLM mark uses the short label");
 	assert.match(tree, /"key":"invite"/, "the GLM card gets the invite row");
 });
 

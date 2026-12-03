@@ -1,0 +1,82 @@
+// @ts-check
+/**
+ * File-system locations used by the macOS desktop companion.
+ *
+ * All paths are derived from an explicit `home` (and `env`) so tests can use
+ * a temporary directory instead of the real profile, and so the installer and
+ * the server agree on one location.
+ */
+
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+export const DESKTOP_HOME_NAME = ".dsh-provider-usage";
+export const APP_BUNDLE_NAME = "DSH Provider Usage.app";
+export const APP_EXECUTABLE_NAME = "DSHProviderUsage";
+export const LAUNCH_AGENT_LABEL = "com.dsh.provider-usage.desktop";
+
+/** Read a non-empty string from an environment-like object. */
+function envString(env, key) {
+	const value = env?.[key];
+	return typeof value === "string" ? value.trim() : "";
+}
+
+/** The user's home directory, with an override for tests. */
+export function homeDirectory(home = homedir()) {
+	return home;
+}
+
+/**
+ * Root for desktop state (desktop.json, runtime.json, desktop.log).
+ * `DSH_PROVIDER_USAGE_HOME` may point somewhere else, which is useful for a
+ * portable install; a relative override is resolved against `home`.
+ */
+export function desktopHome({ home = homedir(), env = process.env } = {}) {
+	const override = envString(env, "DSH_PROVIDER_USAGE_HOME");
+	if (override !== "") return isAbsolute(override) ? override : resolve(home, override);
+	return join(home, DESKTOP_HOME_NAME);
+}
+
+export function desktopConfigPath(options = {}) {
+	return join(desktopHome(options), "desktop.json");
+}
+
+export function desktopRuntimePath(options = {}) {
+	return join(desktopHome(options), "runtime.json");
+}
+
+export function desktopLogPath(options = {}) {
+	return join(desktopHome(options), "desktop.log");
+}
+
+/** DSH's own profile directory (holds .credentials.yaml). */
+export function dshHome({ home = homedir(), env = process.env } = {}) {
+	const override = envString(env, "DSH_HOME");
+	if (override !== "") return isAbsolute(override) ? override : resolve(home, override);
+	return join(home, ".dsh");
+}
+
+/** The credential store DSH writes (a YAML file with a top-level refs: map). */
+export function dshCredentialsPath(options = {}) {
+	const explicit = envString(options.env, "DSH_CREDENTIALS_FILE");
+	if (explicit !== "") {
+		const expanded = explicit.startsWith("~/") ? join(options.home ?? homedir(), explicit.slice(2)) : explicit;
+		return isAbsolute(expanded) ? expanded : resolve(options.home ?? homedir(), expanded);
+	}
+	return join(dshHome(options), ".credentials.yaml");
+}
+
+/** Login item plist under the real (or injected) home. */
+export function launchAgentPath({ home = homedir() } = {}) {
+	return join(home, "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
+}
+
+/** Where install.mjs copies the built app. */
+export function appInstallPath({ home = homedir() } = {}) {
+	return join(home, "Applications", APP_BUNDLE_NAME);
+}
+
+/** The executable inside an app bundle. */
+export function appExecutablePath(appPath) {
+	return join(appPath, "Contents", "MacOS", APP_EXECUTABLE_NAME);
+}

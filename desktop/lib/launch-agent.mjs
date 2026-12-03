@@ -1,0 +1,115 @@
+// @ts-check
+/**
+ * Login-item management.
+ *
+ * The app is not signed with a Developer ID yet, so SMAppService's
+ * "register at login" path is not reliable. A per-user LaunchAgent with
+ * RunAtLoad is the smallest thing that works for an ad-hoc-signed app:
+ * launchd starts the app executable at login, and the app itself stays in the
+ * menu bar.
+ */
+
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { APP_EXECUTABLE_NAME, appExecutablePath, appInstallPath, desktopLogPath, launchAgentPath, LAUNCH_AGENT_LABEL } from "./paths.mjs";
+
+/** Escape text for an XML text node / attribute. */
+export function escapeXml(value) {
+	return String(value)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&apos;");
+}
+
+/**
+ * Build the LaunchAgent plist. Keeping this a pure function makes it easy to
+ * test without touching launchd.
+ * @param {{ appPath: string, logPath: string, label?: string }} input
+ */
+export function buildLaunchAgentPlist({ appPath, logPath, label = LAUNCH_AGENT_LABEL }) {
+	const executable = appExecutablePath(appPath);
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${escapeXml(label)}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>${escapeXml(executable)}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>${escapeXml(logPath)}</string>
+	<key>StandardErrorPath</key>
+	<string>${escapeXml(logPath)}</string>
+	<key>WorkingDirectory</key>
+	<string>${escapeXml(join(appPath, "Contents", "MacOS"))}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>DSH_PROVIDER_USAGE_DESKTOP</key>
+		<string>1</string>
+	</dict>
+</dict>
+</plist>
+`;
+}
+
+function statusFor({ home = process.env.HOME } = {}) {
+	const path = launchAgentPath({ home });
+	const appPath = appInstallPath({ home });
+	const executable = appExecutablePath(appPath);
+	return {
+		enabled: existsSync(path),
+		path,
+		appPath,
+		appInstalled: existsSync(appPath),
+		executable,
+		executableExists: existsSync(executable)
+	};
+}
+
+/** Enable the login item, writing the plist but not bootstrapping it. */
+export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstallPath({ home }), logPath = desktopLogPath({ home, env: process.env }) } = {}) {
+	const path = launchAgentPath({ home });
+	mkdirSync(dirname(path), { recursive: true });
+	mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+	const plist = buildLaunchAgentPlist({ appPath, logPath });
+	writeFileSync(path, plist, { mode: 0o600 });
+	chmodSync(path, 0o600);
+	return statusFor({ home });
+}
+
+/** Disable the login item by removing its plist. */
+export function disableLaunchAgent({ home = process.env.HOME } = {}) {
+	const path = launchAgentPath({ home });
+	rmSync(path, { force: true });
+	return statusFor({ home });
+}
+
+/** Read the current login-item state (no launchctl side effects). */
+export function launchAgentStatus({ home = process.env.HOME, appPath = appInstallPath({ home }) } = {}) {
+	const status = statusFor({ home });
+	return { ...status, appPath, appInstalled: existsSync(appPath), executable: appExecutablePath(appPath), executableExists: existsSync(appExecutablePath(appPath)) };
+}
+
+/** Expose the generated plist for diagnostics/tests. */
+export function readLaunchAgent({ home = process.env.HOME } = {}) {
+	const path = launchAgentPath({ home });
+	try {
+		return { path, text: readFileSync(path, "utf8") };
+	} catch {
+		return { path, text: null };
+	}
+}
+
+export { APP_EXECUTABLE_NAME };
