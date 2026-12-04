@@ -7,6 +7,7 @@
 //   flag scanner only accepted "--" prefixed tokens.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { main, parseArgv } from "../desktop/cli.mjs";
 
 function captureConsole() {
@@ -87,6 +88,21 @@ test("-h prints usage instead of failing with unknown command", async () => {
 
 test("unknown commands still fail with the usage text", async () => {
 	await assert.rejects(() => main(["frobnicate"]), /unknown command: frobnicate/);
+});
+
+test("importing the cli never runs a command or sets an exit code", () => {
+	// Regression: cli.mjs used to execute main(process.argv.slice(2)) at import
+	// time. Under the single-process test runner argv[2] is empty, so every
+	// `npm test` silently ran the default "install" command - and on
+	// non-macOS runners installDesktop threw, leaving process.exitCode = 1 and
+	// failing CI with 0 failing tests. The probe imports the module from a
+	// child process with an empty script argv, exactly the old failure shape.
+	const cliUrl = new URL("../desktop/cli.mjs", import.meta.url).href;
+	const script = "import(" + JSON.stringify(cliUrl) + ").then(() => { console.log(\"exitCode:\" + String(process.exitCode)); });"
+	const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 30000 });
+	assert.equal(result.status, 0, "import exited " + result.status + ": " + result.stderr);
+	assert.equal(result.stderr.trim(), "");
+	assert.equal(result.stdout.trim(), "exitCode:undefined");
 });
 
 test("--json status reports status instead of running install", { skip: process.platform !== "darwin" }, async () => {

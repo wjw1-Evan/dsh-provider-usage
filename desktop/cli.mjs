@@ -211,9 +211,26 @@ export async function main(argv) {
 	throw new Error("unknown command: " + command + "\n\n" + HELP);
 }
 
-try {
-	await main(process.argv.slice(2));
-} catch (error) {
-	console.error("[desktop] " + (error instanceof Error ? error.message : String(error)));
-	process.exitCode = 1;
+// Only execute when this file IS the process entry point. A bare import (the
+// test suite reads parseArgv from here) used to run main() with the host's
+// argv: an empty argv silently ran "install", and on non-macOS that failure
+// set process.exitCode = 1 and failed the whole test step with 0 failing
+// tests.
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+const invokedDirectly = (() => {
+	try {
+		const entry = process.argv[1];
+		return typeof entry === "string" && entry.length > 0 && realpathSync(entry) === fileURLToPath(import.meta.url);
+	} catch {
+		return false;
+	}
+})();
+if (invokedDirectly) {
+	try {
+		await main(process.argv.slice(2));
+	} catch (error) {
+		console.error("[desktop] " + (error instanceof Error ? error.message : String(error)));
+		process.exitCode = 1;
+	}
 }
