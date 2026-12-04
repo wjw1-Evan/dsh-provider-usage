@@ -53,6 +53,28 @@ test("POST /provider-usage/failover resets health and rejects unknown actions", 
 	assert.equal(badMethod.status, 405);
 });
 
+// Regression: the allowlist used to be re-normalized against the usage provider
+// ids only, so a model-route provider (zai-coding-cn bills the glm plan) was
+// dropped and the empty list silently allowed every provider instead.
+test("GET /provider-usage/failover keeps a model-route provider in the allowlist", async () => {
+	const { routes } = await boot({ config: { failoverAllowedProviders: ["zai-coding-cn"] } });
+	const res = await callRoute(routes, "/provider-usage/failover");
+	assert.equal(res.status, 200);
+	assert.deepEqual(
+		res.body.status.allowedProviders,
+		["zai-coding-cn"],
+		"a known model-route provider must survive the production config wiring"
+	);
+
+	const allowed = await boot({ config: { failoverAllowedProviders: [" glm "] } });
+	const allowedRes = await callRoute(allowed.routes, "/provider-usage/failover");
+	assert.deepEqual(allowedRes.body.status.allowedProviders, ["glm"], "usage ids are normalized and kept");
+
+	const typo = await boot({ config: { failoverAllowedProviders: [" not-a-provider "] } });
+	const typoRes = await callRoute(typo.routes, "/provider-usage/failover");
+	assert.deepEqual(typoRes.body.status.allowedProviders, [], "an unknown id still falls back to every provider");
+});
+
 test("the command reports and resets failover state", async () => {
 	const { commands } = await booted();
 	const command = commands.find((candidate) => candidate.name === "provider-usage");

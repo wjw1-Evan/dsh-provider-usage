@@ -97,7 +97,10 @@ the DSH sidebar:
   pins the detail. Failed providers cool down with a single half-open probe
   (credential failures for 30 minutes by default). The settings page offers a
   default-on master switch, and the optional `failoverAllowedProviders` config
-  field restricts which providers may take over (empty = all). The current route,
+  field restricts which providers may take over (empty = all). An entry may name
+  either a usage provider (`glm`, `opencode-go`, `command-code`) or one of its
+  model-route gateways (`zai`, `zai-coding-cn`, `bigmodel`), because quota and
+  credentials belong to the subscription either way. The current route,
   automatic candidates and health are read-only. There is no chain to configure;
   turning the switch off keeps every request on the model selected in Models.
   See [docs/failover.md](docs/failover.md).
@@ -593,7 +596,7 @@ the settings page and the auto-generated form hot-apply.
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | all three ids | Provider display order in the widget; drag the cards in the plugin settings to reorder |
 | `failoverEnabled` | `true` | Switch to another provider/model on quota or credential failure |
-| `failoverAllowedProviders` | `[]` | Provider ids that may take over; empty = every discovered provider |
+| `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`); empty = every discovered provider |
 
 `glmRegion: "custom"` requires `glmBaseUrl`; `auto` probes the version the
 GLM model route configured under Models targets (`zai-coding-cn` →

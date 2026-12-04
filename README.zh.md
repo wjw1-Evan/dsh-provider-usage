@@ -73,7 +73,9 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
   持久化到 profile，重启后不会重新撞已耗尽的服务商。设置页提供一枚默认开启的总
   开关，并只读展示当前路由、自动候选和健康状态；可选的
   `failoverAllowedProviders` 配置字段限定哪些服务商可以接管（留空 = 全部），
-  没有候选链需要配置；关闭后所有请求留在「模型」页选中的模型上。
+  条目可以写用量服务商（`glm`、`opencode-go`、`command-code`），也可以写它旗下的
+  模型线路（`zai`、`zai-coding-cn`、`bigmodel`）：额度与凭据都按订阅算，两种写法
+  等价。没有候选链需要配置；关闭后所有请求留在「模型」页选中的模型上。
   详见 [docs/failover.md](docs/failover.md)。
 - **数据新鲜度** — 宿主在后台刷新、先用上次成功数据应答时，组件标题栏显示小的
   「缓存」标签；刷新按钮的 tooltip 给出上次成功更新时间，避免把旧数字当成新读取。
@@ -467,7 +469,7 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |
 | `providerOrder` | 三个 id 全集 | 组件中的显示顺序；在插件设置里拖动卡片调整 |
 | `failoverEnabled` | `true` | 额度或凭据失败时切换到其他服务商/模型 |
-| `failoverAllowedProviders` | `[]` | 允许接管的服务商 id；空 = 所有发现的服务商 |
+| `failoverAllowedProviders` | `[]` | 允许接管的服务商：用量 id（`glm`、`opencode-go`、`command-code`）或该订阅的模型线路（`zai`、`zai-coding-cn`、`bigmodel`）；空 = 所有发现的服务商 |
 
 `glmRegion: "custom"` 必须提供 `glmBaseUrl`；`auto` 先探测 Models 中 GLM
 模型线路对应的版本（`zai-coding-cn` → `https://open.bigmodel.cn`，`zai` →

@@ -15,7 +15,8 @@
 - 请求已经发出，但服务商返回 `QUOTA` / `ACCOUNT_QUOTA` / 鉴权失败（`AUTH`、`MISSING_CREDENTIAL`、`INVALID_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`），且这一次尝试还没有产生任何可见输出，插件记录该订阅不可用，换下一个候选并重放请求；
 - 候选不是写死的：插件从已安装的 LLM adapter 枚举服务商和模型，按“与主模型最接近”自动排序，每个请求冻结一次顺序；
 - 失败的服务商进入冷却，冷却期内不再尝试；冷却结束后半开放行一个请求探测，成功即恢复；
-- 不弹出任何配置向导。设置页有一枚总开关和只读状态，可选的 `failoverAllowedProviders` 配置字段限定哪些服务商可以接管；诊断接口只支持重置健康和刷新用量。
+- 不弹出任何配置向导。设置页有一枚总开关和只读状态，可选的 `failoverAllowedProviders` 配置字段限定哪些服务商可以接管；诊断接口只支持重置健康和刷新用量；
+- 自动切换与恢复时，输入框的模型选择会同步跟随实际路由（`failoverSyncSelection`，默认开启）；用户在「模型」页手动选择的模型永远优先，不会被自动写回覆盖。
 - 关闭开关后，所有请求留在「模型」页选中的模型上；订阅窗口用尽时只报错，不换服务商。用量、历史和健康信息仍然可见。
 
 一句话：**规则负责“还能不能用”，自动排序负责“换哪个模型”，用户默认不需要配置；需要完全手动时，关掉一个开关即可；只想允许部分厂商时，填一个白名单。**
@@ -27,7 +28,7 @@
 | 开关 | `failoverEnabled`，默认 `false` | 默认开启；设置页可关闭；另有可选的 `failoverAllowedProviders` 白名单 |
 | 候选链 | 用户在设置页编辑固定链 | 自动发现、自动排序，每个请求冻结 |
 | 设置页 | 开关、链编辑器、阈值、别名、冷却 | 总开关 + 只读状态卡，无链编辑器 |
-| 插件配置 | 16 个 `failover*` 字段 | 插件 Config 暴露 `failoverEnabled` 与 `failoverAllowedProviders`；其余 14 个调优字段（含 `failoverChain`）只在直接调用 `installFailover` 的程序化/测试路径生效，生产配置读不到 |
+| 插件配置 | 16 个 `failover*` 字段 | 插件 Config 暴露 `failoverEnabled`、`failoverAllowedProviders` 与 `failoverSyncSelection`；其余 13 个调优字段（含 `failoverChain`）只在直接调用 `installFailover` 的程序化/测试路径生效，生产配置读不到 |
 | 切换层 | `agent/request`（旧方案） | `llm/stream` 传输层 |
 | 状态接口 | 返回候选目录，支持改配置 | 只返回状态，支持 reset / refresh |
 
@@ -126,6 +127,16 @@ llm/stream(request)
 
 因此“换服务商”是真的换订阅，而不是换一个同样会 429 的模型名。
 
+### 4.2.1 可选白名单
+
+插件 Config 里的 `failoverAllowedProviders` 在硬过滤之后再限定“谁能接管”：
+
+- 空数组 = 不限制，与历史行为一致；
+- 条目写**用量服务商**（`glm`、`opencode-go`、`command-code`）或该订阅下的**模型线路**（`zai`、`zai-coding-cn`、`bigmodel`）都算命中：额度与凭据按订阅计算，所以 `glm` 与 `zai-coding-cn` 是同一个订阅的两种写法，任写其一即放行同一订阅的所有线路；
+- 用户自己在「模型」页选中的路由不受白名单限制（否则关掉白名单反而连主路由都用不了）；
+- 两个命名空间都不认识的 id 会被丢弃；全被丢弃时列表为空，退回“不限制”，避免一个拼写错误让整个功能失效；
+- 归一化在 `readConfig` 和 `installFailover` 内部各做一次，两次都必须保留模型线路 id，否则白名单会在生产链路上被清空而失效（见 `test/failover-route.test.mjs` 的回归用例）。
+
 ### 4.3 相似度排序
 
 对主模型 `describeModel()`：去掉 provider 前缀、转小写、按 `-_.` 切词；`flash/mini/lite/light/turbo/fast/air/nano` 识别为快速档。
@@ -217,7 +228,7 @@ opencode-go / command-code / glm / <自定义 usage>
 `observeResolved(state, resolved)`：
 
 - 会话第一次请求：`primary = resolved`；
-- `resolved` 等于当前 `active`：**保持 sticky**，不把 active 提升为 primary。DSH 每个 step 在 `agent/request` 之前固定选型，fallback 路由不会写回会话的 `request/header`，因此这种情况实际只出现在用户手动选择 fallback 模型时；把它提升为 primary 会让主服务商恢复后回不去；
+- `resolved` 等于当前 `active`：**保持 sticky**，不把 active 提升为 primary。引擎自己的选型写回带 `autoRoute` 标记并被此处跳过（R8），因此这种情况实际只出现在用户手动选择 fallback 模型时；把它提升为 primary 会让主服务商恢复后回不去；
 - `resolved` 既不是 primary 也不是 active：视为用户换了模型，`primary = resolved`，清空 `active`；
 - `resolved` 等于 primary：保持 primary。
 
@@ -274,6 +285,18 @@ opencode-go / command-code / glm / <自定义 usage>
 
 内部仍保留 `when-all-blocked` 的实现：只有所有普通候选都不可用，才考虑余额；OpenCode GO 需要显式允许 Extra Usage，Command Code 的余额是 Extra Credits，GLM 没有现金余额兜底。该策略当前不通过设置页或插件 Config 暴露。
 
+### R8：写回会话选型
+
+自动切换与恢复会把实际路由写回该会话的模型选型，让输入框的模型选择与真实使用的模型保持一致：
+
+- 切换发生时（事前窗口耗尽或流内失败重试），引擎在派发请求前调用 `syncSelection(sessionId, route, effort)`，经 `agent.session.append("model/selection", …)` 写回；DSH 的选型投影立即生效：composer 的模型位实时更新，下一个 step 直接从 fallback 开始，不再浪费一次 primary 尝试；
+- 主服务商恢复时写回 primary；恢复判定仍走健康冷却（R1/R2），写回只是把结果同步给用户；
+- 只写前台请求（带 `purpose` 的后台请求不写回），且只在 `failoverSyncSelection`（插件 Config，默认 `true`）开启时；
+- 引擎记录自己写回的事件序号；用户在「模型」页手动选择产生的 `model/selection` 事件会清除会话的 `autoRoute` 标记，该选择从此 sticky（R1），不再被自动恢复覆盖；
+- 写回会触发 DSH 内建的换模型提示：下一个 step 前插入一条说明「此前的回复由 X 生成，会话继续使用 Y」；
+- 写回状态随健康持久化一起落盘并在重启后恢复，重启前的自动切换不会在重启后被误当成用户手选；
+- `syncSelection` 抛错只记日志，不影响请求本身；全局默认模型不受自动切换影响（不走全局保存逻辑）。
+
 ## 7. 用户体验
 
 ### 7.1 设置页
@@ -290,7 +313,7 @@ opencode-go / command-code / glm / <自定义 usage>
 - 最近一次切换：从哪到哪、原因（额度/凭证/余额/事前/恢复/耗尽）；
 - “重置健康”按钮。
 
-只有总开关；没有链编辑器、阈值、别名或冷却输入。用户不需要理解内部参数。
+只有总开关；没有链编辑器、阈值、别名或冷却输入。用户不需要理解内部参数。选型写回由插件 Config 的 `failoverSyncSelection` 控制（默认开启），不占用设置页控件；开启时输入框的模型选择会跟随自动切换与恢复（见 R8）。
 
 ### 7.2 侧栏组件
 
@@ -393,7 +416,7 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**443/443 通过**。
+`node test/run.mjs`：**476 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个）。
 
 覆盖：
 
@@ -414,7 +437,8 @@ opencode-go / command-code / glm / <自定义 usage>
 - 当前服务商：前台请求切换后更新，带 `purpose` 的后台请求不改变标记；
 - 侧栏徽标：只标记当前服务商，状态轮询能跟随自动切换；
 - 设置页：总开关 + 只读显示当前使用，没有链编辑器；关闭后不发切换请求；
-- 健康持久化：store 原子读写与无残留临时文件、损坏/缺失/写入失败、恢复校验与 64 条上限、重启后跳过阻断路由、成功与重置清空、空表重置不写文件、HTTP 路由写入/恢复 profile。
+- 健康持久化：store 原子读写与无残留临时文件、损坏/缺失/写入失败、恢复校验与 64 条上限、重启后跳过阻断路由、成功与重置清空、空表重置不写文件、HTTP 路由写入/恢复 profile；
+- 选型写回（`test/failover-sync.test.mjs`）：切换/恢复写回 `model/selection`、自家事件回放不清 `autoRoute`、手选同路由 sticky、手选其他模型重置 primary、带 `purpose` 的后台请求不写回、`failoverSyncSelection:false` 关闭、`syncSelection` 抛错不损坏请求、无 `agents` 服务安全跳过、写回落盘与重启恢复、dispose 解绑 session/event 监听。
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
@@ -529,11 +553,11 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 2. **同服务商内换模型不解决额度。**  
    健康键按订阅，自动链也排除同订阅；这是有意的，避免“看起来切了但还撞同一个窗口”。
 
-3. **自动切换不写回会话选型。**  
-   DSH 每个 step 在 `agent/request` 前固定选型，fallback 路由不会持久化；下一个 step 仍先解析 primary。切换的持续性与恢复靠健康冷却：冷却期内跳过失败路由，冷却到期先试 primary。手动重置健康会立即重试 primary；进程重启会恢复持久化健康，文件不可用时才退化为立即重试 primary，再按需切换。
+3. **自动切换写回会话选型，但全局默认模型不动。**  
+   切换/恢复会写回该会话的 `model/selection`（见 R8），输入框与下一个 step 随之更新；引擎不调用全局默认模型的保存逻辑，「模型」页的默认选型不受自动切换影响。切换的持续性仍靠健康冷却：冷却期内跳过失败路由，冷却到期先试 primary。手动重置健康会立即重试 primary；进程重启会恢复持久化健康与写回状态，文件不可用时才退化为立即重试 primary，再按需切换。
 
-4. **用户手选 fallback 与自动 active 不可区分。**  
-   `resolved === active` 会被当作 sticky（不提升为 primary），这是为了尊重用户选择；自动切换本身不会产生这种状态。
+4. **用户手选与自动写回靠事件序号区分。**  
+   引擎记录自己写回的事件序号（每会话上限 8 条，FIFO 淘汰）；来源不明的 `model/selection` 事件一律视为用户手选并清除 `autoRoute`，从此 sticky（不提升为 primary），以尊重用户选择。fork 出的会话继承事件历史但 failover 状态独立，`autoRoute` 不跨会话生效。
 
 5. **当前标记是全局最近前台路由。**  
    多个会话可能同时使用不同服务商；侧栏只有一个徽标，显示最近一次前台请求的服务商，而不是每个会话各一个。需要逐会话状态时用 `failover.active`。
@@ -555,7 +579,7 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 
 ## 12. 验收清单
 
-- [x] 默认开启，设置页可手工关闭；插件 Config 只暴露 `failoverEnabled` 与 `failoverAllowedProviders`；
+- [x] 默认开启，设置页可手工关闭；插件 Config 暴露 `failoverEnabled`、`failoverAllowedProviders` 与 `failoverSyncSelection`；
 - [x] 自动枚举 provider/model，30 秒缓存，失败回退内置链；
 - [x] 排除同 provider / 同用量服务商；
 - [x] 同名 > 同档位 > 同家族排序，最多 4 条；
@@ -570,7 +594,8 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 状态路由、命令、重置健康；
 - [x] 模型元数据 TTL 缓存、会话状态 LRU、冷却窗口内并发失败合并；
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
-- [x] 443/443 测试通过（含边界、健康状态、持久化、桌面构建与面板用例）；
+- [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
+- [x] 476 个用例通过（含边界、健康状态、持久化、选型写回、桌面构建与面板用例）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 
