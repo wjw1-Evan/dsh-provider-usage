@@ -2884,3 +2884,157 @@ test("the widget slot is registered behind the local error boundary", () => {
 	assert.equal(typeof exports.WidgetBoundary, "function");
 	assert.equal(exports.WidgetBoundary, exports.Widget);
 });
+
+test("null provider rows and windows render without crashing", () => {
+	// A host that races a settings save can answer a partially built document:
+	// null holes inside providers and windows must be skipped, never dereferenced.
+	const data = usageBody(42);
+	data.providers = [null, data.providers[0]];
+	data.providers[1].windows = [null, data.providers[1].windows[0]];
+	const tree = renderWidgetData(data, (key) => key);
+	assert.ok(firstProviderRows(tree).length >= 1, "the real window row still renders");
+	assert.match(JSON.stringify(tree), /42%/, "the surviving window keeps its numbers");
+
+	// The collapsed rail reads the primary window of every provider — the same
+	// null rows flow through primaryPercent there.
+	react.reset();
+	react.seed(0, data);
+	react.seed(1, null);
+	react.seed(2, 0);
+	react.seed(3, new Set());
+	react.seed(4, {});
+	const rail = loadExports().Widget({ wide: false, t: (key) => key });
+	assert.equal(rail.props.className, "dpu-rail", "the compact rail renders");
+	assert.equal(rail.props.children, "42%", "the rail keeps the surviving provider's percentage");
+});
+
+test("a failed usage refresh keeps the stale numbers, the stamp and the error line", () => {
+	// The page must degrade to "stale numbers + error line + old stamp", never
+	// to a blank card that hides the last known percentages.
+	const exports = loadExports();
+	const value = {
+		failoverEnabled: true,
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const t = (key) => key;
+	const provider = usageBody(42).providers[0];
+
+	// UsageSection: the error line renders above the stale rows.
+	react.reset();
+	const section = JSON.stringify(exports.UsageSection({ t, enabled: true, phase: "error", error: "network gone", provider }));
+	assert.match(section, /cfg\.usage\.loadFailed/, "the error line renders above the stale rows");
+	assert.match(section, /42%/, "the stale rows stay visible");
+
+	// A failed refresh over stale-but-unusable data: the error is all that is
+	// left, and it must not read as plain "no data".
+	react.reset();
+	const empty = JSON.stringify(exports.UsageSection({ t, enabled: true, phase: "error", error: "boom", provider: { ...provider, windows: [null] } }));
+	assert.match(empty, /cfg\.usage\.loadFailed/, "unusable stale data still shows the failure");
+	assert.doesNotMatch(empty, /cfg\.usage\.noData/, "a failed read is not reported as plain no-data");
+
+	react.reset();
+	react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
+	react.seed(1, value);
+	react.seed(2, { save: false, reload: false, failover: false });
+	react.seed(3, null);
+	react.seed(4, null);
+	react.seed(5, { phase: "error", data: usageBody(42), error: "network gone", at: 1234567890000 });
+	react.seed(6, { phase: "error", data: { enabled: true, chain: [], health: [] }, error: "HTTP 503", at: 9 });
+	const flat = JSON.stringify(exports.SettingsPage({ t }));
+	assert.match(flat, /cfg\.usage\.updatedAt/, "the updated stamp survives a failed refresh");
+	assert.match(flat, /"phase":"error","error":"network gone"/, "the cards receive the error phase with the stale snapshot");
+	assert.match(flat, /"percent":42/, "the stale snapshot travels into the cards");
+	assert.match(flat, /cfg\.failover\.statusUnavailable/, "a dead status route still shows the retry hint over a stale status");
+});
+
+test("a failed usage refresh keeps the previous snapshot and its stamp", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const net = installFetch([
+		{ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision: 1, value: { providerOrder: ["command-code"] }, detection: null } },
+		{ status: 200, body: usageBody(42) },
+		{ status: 200, body: { ok: true, available: true, status: { enabled: false }, catalog: [] } },
+		{ throw: "network gone" }
+	]);
+	const findKey = (node, key, found = []) => {
+		if (!node || typeof node !== "object") return found;
+		if (Array.isArray(node)) {
+			for (const child of node) findKey(child, key, found);
+			return found;
+		}
+		if (node.key === key) found.push(node);
+		if (node.props && node.props.children !== undefined) findKey(node.props.children, key, found);
+		return found;
+	};
+	try {
+		await engine.mount(exports.SettingsPage, {});
+		const usage = engine.peek(5);
+		assert.equal(usage.phase, "ready", "the mount read settles ready");
+		assert.ok(typeof usage.at === "number" && usage.at > 0, "a successful read stamps the snapshot");
+
+		const [refresh] = findKey(engine.tree, "usage-refresh");
+		assert.ok(refresh !== undefined, "the usage refresh control is rendered");
+		refresh.props.onClick();
+		await engine.paint();
+
+		const failed = engine.peek(5);
+		assert.equal(failed.phase, "error", "the failed refresh surfaces the error");
+		assert.equal(failed.error, "network gone");
+		assert.equal(failed.at, usage.at, "the stamp keeps its original time");
+		assert.equal(failed.data.providers[0].windows[0].percent, 42, "the previous snapshot stays for rendering");
+	} finally {
+		net.restore();
+		resetTimers();
+	}
+});
+
+test("a slow overlapping poll cannot overwrite a newer snapshot", async () => {
+	// The poll tick hangs upstream while a visibility catch-up answers fast:
+	// the late stale answer must be discarded instead of settling last-wins.
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const original = globalThis.fetch;
+	const calls = [];
+	let releaseHeld;
+	const held = new Promise((resolve) => { releaseHeld = resolve; });
+	const answer = (body) => ({
+		status: 200,
+		headers: { get: () => null },
+		json: async () => JSON.parse(JSON.stringify(body))
+	});
+	globalThis.fetch = async (url, init) => {
+		calls.push({ url: String(url), init: init ?? {} });
+		if (calls.length === 2) {
+			await held;
+			return answer(usageBody(30));
+		}
+		return answer(calls.length === 1 ? usageBody(42) : usageBody(50));
+	};
+	try {
+		await engine.mount(exports.Widget, { wide: true, t: (key) => key });
+		assert.equal(engine.peek(0).providers[0].windows[0].percent, 42, "the boot read renders");
+
+		await fireTimer(engine, timersWithDelay(30_000)[0]);
+		for (const listener of documentListeners.get("visibilitychange") ?? []) listener();
+		await engine.paint();
+		assert.equal(engine.peek(0).providers[0].windows[0].percent, 50, "the newer catch-up read renders first");
+
+		releaseHeld();
+		await engine.paint();
+		assert.equal(engine.peek(0).providers[0].windows[0].percent, 50, "the stale late answer does not overwrite the screen");
+		assert.equal(engine.peek(1), null, "the discarded read raises no error");
+		assert.equal(timersWithDelay(30_000).length, 1, "exactly one poll chain stays armed");
+	} finally {
+		globalThis.fetch = original;
+		resetTimers();
+	}
+});
+

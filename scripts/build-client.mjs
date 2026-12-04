@@ -6,10 +6,14 @@
 // stale. DSH serves the file the `./client` export points to verbatim, so
 // minifying here cuts every client boot's transfer and parse cost.
 import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
 
+// fileURLToPath, not .pathname: a URL pathname stays percent-encoded, so a
+// checkout living under a path with a space (or any other reserved char)
+// would hand esbuild a path it cannot resolve.
 await build({
-	entryPoints: [new URL("../lib/client.js", import.meta.url).pathname],
-	outfile: new URL("../lib/client.min.js", import.meta.url).pathname,
+	entryPoints: [fileURLToPath(new URL("../lib/client.js", import.meta.url))],
+	outfile: fileURLToPath(new URL("../lib/client.min.js", import.meta.url)),
 	minify: true,
 	legalComments: "none",
 	logLevel: "warning"
