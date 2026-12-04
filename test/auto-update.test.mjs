@@ -15,7 +15,7 @@ import {
 	writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
 	applyCheckoutUpdate,
@@ -916,4 +916,270 @@ test("resolvePackageRelease ignores a dist.tarball that leaves the registry host
 	});
 	assert.equal(release.confirmed, true);
 	assert.deepEqual(release.tarballUrls, [NPM_TARBALL, MIRROR_TARBALL], "the canonical registry URL replaces a foreign tarball URL");
+});
+
+// --- regressions found by the v0.12.0 hardening audit ---
+
+/** A fetch shim for a registry redirect response. */
+function redirectResponse(location, status = 302) {
+	return { ok: false, status, headers: { get: (name) => (String(name).toLowerCase() === "location" ? location : null) } };
+}
+
+const MIRROR_CDN_TARBALL = "https://cdn.npmmirror.com/packages/dsh-multi-provider-usage/0.3.0/dsh-multi-provider-usage-0.3.0.tgz";
+
+test("applyPackageUpdate survives a package directory with a trailing separator", async () => {
+	// Production derives packageDir from fileURLToPath(new URL("..", import.meta.url)),
+	// which always ends with a separator. A stale sweep that measures that prefix
+	// by length then treats every freshly written file as stale and deletes it.
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	try {
+		mkdirSync(join(dir, "lib", "legacy"));
+		writeFileSync(join(dir, "lib", "legacy", "old-module.js"), "stale");
+		const result = await applyPackageUpdate({
+			packageDir: dir + sep,
+			tarballUrl: NPM_TARBALL,
+			integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }],
+			fetchImpl: async () => tarballResponse(tarball),
+			packageName: "dsh-multi-provider-usage",
+			expectVersion: "0.3.0"
+		});
+		assert.equal(result.files, 5);
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "new index", "the files just written are not swept as stale");
+		assert.equal(readFileSync(join(dir, "lib", "client.js"), "utf8"), "new client");
+		assert.equal(readFileSync(join(dir, "package.json"), "utf8").includes("\"0.3.0\""), true);
+		assert.equal(readFileSync(join(dir, "docs", "widget.png"), "utf8"), "png");
+		assert.equal(existsSync(join(dir, "lib", "legacy")), false, "a genuinely stale module is still removed");
+		assert.equal(readFileSync(join(dir, "extras.txt"), "utf8"), "keep me", "unrelated files survive");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("applyPackageUpdate follows a registry redirect to its own CDN", async () => {
+	// registry.npmmirror.com answers a .tgz request with a 302 to cdn.npmmirror.com;
+	// refusing every redirect made every mirror download fail.
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	const seen = [];
+	try {
+		const result = await applyPackageUpdate({
+			packageDir: dir,
+			tarballUrl: MIRROR_TARBALL,
+			integrityChecks: [{ label: "npmmirror", integrity: integrityOf(tarball) }],
+			fetchImpl: async (url) => {
+				seen.push(String(url));
+				if (String(url) === MIRROR_TARBALL) return redirectResponse(MIRROR_CDN_TARBALL);
+				return tarballResponse(tarball);
+			},
+			packageName: "dsh-multi-provider-usage",
+			expectVersion: "0.3.0"
+		});
+		assert.deepEqual(seen, [MIRROR_TARBALL, MIRROR_CDN_TARBALL], "the redirect target is fetched instead of failing");
+		assert.equal(result.version, "0.3.0");
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "new index");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("applyPackageUpdate refuses a redirect that leaves the registry hosts", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	const seen = [];
+	try {
+		await assert.rejects(
+			applyPackageUpdate({
+				packageDir: dir,
+				tarballUrl: MIRROR_TARBALL,
+				integrityChecks: [{ label: "npmmirror", integrity: integrityOf(tarball) }],
+				fetchImpl: async (url) => {
+					seen.push(String(url));
+					return redirectResponse("https://evil.example/dsh.tgz");
+				},
+				packageName: "dsh-multi-provider-usage",
+				expectVersion: "0.3.0"
+			}),
+			/redirected off the registry hosts/
+		);
+		assert.deepEqual(seen, [MIRROR_TARBALL], "the hostile location is never fetched");
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index", "nothing is written");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a v-prefixed registry version installs instead of failing the version match", async () => {
+	// isReleaseVersion("v0.3.0") is true and registries may publish the tag verbatim,
+	// so the manifest check must compare parsed versions rather than raw strings.
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	try {
+		const result = await applyPackageUpdate({
+			packageDir: dir,
+			tarballUrl: NPM_TARBALL,
+			integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }],
+			fetchImpl: async () => tarballResponse(tarball),
+			packageName: "dsh-multi-provider-usage",
+			expectVersion: "v0.3.0"
+		});
+		assert.equal(result.version, "0.3.0");
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "new index");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a single-source answer after an apply keeps the restart notice", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	let mirrorUp = true;
+	let githubUp = true;
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: async (url) => {
+			const u = String(url);
+			if (u === LATEST.npm) return npmManifest("0.3.0", NPM_TARBALL, tarball);
+			if (u === LATEST.mirror) return mirrorUp ? npmManifest("0.3.0", MIRROR_TARBALL, tarball) : failed();
+			if (u === LATEST.github) return githubUp ? githubRelease("0.3.0") : failed();
+			return tarballResponse(tarball);
+		},
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => 4_000_000
+	});
+	try {
+		const first = await updater.checkNow(true);
+		assert.equal(first.status, "updated");
+		assert.equal(first.restartRequired, true);
+		// Two of the three sources go quiet: the release is still the one already
+		// installed, so the pending restart must not be downgraded to "unconfirmed".
+		mirrorUp = false;
+		githubUp = false;
+		const later = await updater.checkNow(true);
+		assert.equal(later.status, "updated");
+		assert.equal(later.restartRequired, true, "the restart notice survives a single-source answer");
+		assert.equal(later.message, null);
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a release the install already has is up-to-date even when one source reports it", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.3.0",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: releaseSources({ npm: npmManifest("0.3.0", NPM_TARBALL, tarball), mirror: failed(), github: failed(), tarball }),
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => 2_000_000
+	});
+	try {
+		const state = await updater.checkNow(true);
+		assert.equal(state.status, "up-to-date", "a single opinion about the installed version is not a pending install");
+		assert.equal(state.message, null, "no waiting-for-a-second-source notice");
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+test("an unconfirmed release is retried on the next hourly tick, not the one after", async () => {
+	// The first check runs 15s after start (FIRST_CHECK_DELAY_MS) while the tick
+	// fires on an exact 1h interval, so the retry gate must open slightly early
+	// or the drift pushes the retry past the tick and into the second hour.
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	let clock = 15_000;
+	let checks = 0;
+	const sources = releaseSources({ npm: npmManifest("0.3.0", NPM_TARBALL, tarball), mirror: failed(), github: failed(), tarball });
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: async (url) => {
+			checks += 1;
+			return sources(url);
+		},
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => clock
+	});
+	try {
+		const first = await updater.checkNow(true);
+		assert.equal(first.status, "unconfirmed");
+		assert.equal(checks, 3);
+		// The scheduler tick fires 1h after start, i.e. 59m45s after this check.
+		clock = 3_600_000;
+		const ticked = await updater.checkNow(false);
+		assert.equal(checks, 6, "the first hourly tick after an unconfirmed answer retries");
+		assert.equal(ticked.status, "unconfirmed");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("an unconfirmed newer release does not clear a pending restart", async () => {
+	const dir = packageDir();
+	const first = releaseTarball("0.3.0");
+	const second = releaseTarball("0.4.0");
+	let newest = "0.3.0";
+	const tarballFor = () => (newest === "0.3.0" ? first : second);
+	const integrityFor = () => integrityOf(tarballFor());
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: async (url) => {
+			const u = String(url);
+			if (u === LATEST.npm) {
+				const bytes = Buffer.from(JSON.stringify({ version: newest, dist: { tarball: NPM_TARBALL, integrity: integrityFor() } }));
+				return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => bytes };
+			}
+			if (u === LATEST.mirror) {
+				// The mirror lags one release behind, so it never confirms a newer tip.
+				const bytes = Buffer.from(JSON.stringify({ version: "0.3.0", dist: { tarball: MIRROR_TARBALL, integrity: integrityOf(first) } }));
+				return { ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => bytes };
+			}
+			if (u === LATEST.github) return failed();
+			return tarballResponse(tarballFor());
+		},
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => 5_000_000
+	});
+	try {
+		const applied = await updater.checkNow(true);
+		assert.equal(applied.status, "updated");
+		assert.equal(applied.restartRequired, true);
+		// npmmirror lags, so v0.4.0 is reported by npm only: it cannot be installed
+		// yet, but the restart DSH already asked for must stay on screen.
+		newest = "0.4.0";
+		const held = await updater.checkNow(true);
+		assert.equal(held.status, "unconfirmed");
+		assert.equal(held.latestVersion, "0.4.0");
+		assert.equal(held.restartRequired, true, "the pending restart survives an unconfirmed newer release");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
