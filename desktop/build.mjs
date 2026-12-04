@@ -151,12 +151,14 @@ function copyFile(from, to) {
  * @param {{ root?: string, output?: string, version?: string, quiet?: boolean }} [options]
  */
 export function buildDesktopApp(options = {}) {
-	if (process.platform !== "darwin") {
-		throw new Error("The macOS desktop companion can only be built on macOS.");
-	}
+	// Validate the destination before anything else: a dangerous --output must be
+	// refused with the same message on every platform, and the check is pure.
 	const root = resolve(options.root ?? PACKAGE_DIR);
 	const version = options.version ?? readPackageVersion(root);
 	const output = validateOutputPath(options.output ?? defaultAppPath(root), { root });
+	if (process.platform !== "darwin") {
+		throw new Error("The macOS desktop companion can only be built on macOS.");
+	}
 	const resourceDir = join(output, "Contents", "Resources");
 	const macosDir = join(output, "Contents", "MacOS");
 	const executablePath = join(macosDir, APP_EXECUTABLE_NAME);
