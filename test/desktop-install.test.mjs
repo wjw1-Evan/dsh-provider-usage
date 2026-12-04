@@ -13,6 +13,7 @@ import {
 	installStatus,
 	isExecutableFile,
 	listAppProcesses,
+	nodeBundleFor,
 	parseNodeVersion,
 	parseProcessList,
 	parseWhichOutput,
@@ -23,7 +24,7 @@ import {
 	uninstallDesktop
 } from "../desktop/install.mjs";
 import { appInstallPath, desktopConfigPath, desktopHome } from "../desktop/lib/paths.mjs";
-import { writeRuntime } from "../desktop/lib/runtime.mjs";
+import { readRuntime, writeRuntime } from "../desktop/lib/runtime.mjs";
 
 test("parseNodeVersion reads major versions and rejects junk", () => {
 	assert.equal(parseNodeVersion("v20.11.1"), 20);
@@ -367,6 +368,55 @@ test("uninstallDesktop vets every target before stopping or deleting anything", 
 		);
 		assert.deepEqual(calls, [], "no side effect before every target passed");
 		assert.equal(existsSync(join(appPath, "Contents", "MacOS")), true, "the app is left in place when a target is refused");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("nodeBundleFor names the app bundle that owns an app-bundled Node", () => {
+	assert.equal(nodeBundleFor("/Applications/DSH.app/Contents/MacOS/DSH"), "/Applications/DSH.app");
+	assert.equal(nodeBundleFor("/Users/me/My Tools.app/Contents/MacOS/tool"), "/Users/me/My Tools.app");
+	assert.equal(nodeBundleFor("/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"), "/Applications/DeepSeek Harness.app");
+	assert.equal(nodeBundleFor("/opt/homebrew/bin/node"), "", "a standalone Node belongs to no bundle");
+	assert.equal(nodeBundleFor("/opt/homebrew/Cellar/node/26.0.0/bin/node"), "");
+	assert.equal(nodeBundleFor("/Applications/Notes.app"), "");
+	assert.equal(nodeBundleFor("relative/Thing.app/Contents/MacOS/thing"), "", "only absolute paths are recorded");
+	assert.equal(nodeBundleFor(""), "");
+});
+
+test("the installer records the owning bundle so the shell can trust exactly it", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-install-record-"));
+	try {
+		// What installDesktop writes for an Electron fallback: the executable path
+		// plus the bundle that owns it. The native shell reads this back; without
+		// it a legitimately recorded /Applications runtime is rejected by the
+		// trust gate and the app fails with "Node.js was not found".
+		const execPath = "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness";
+		const written = writeRuntime({
+			nodePath: execPath,
+			nodeKind: "electron",
+			nodeBundle: nodeBundleFor(execPath),
+			serverPath: join(home, "app", "Contents", "Resources", "desktop", "server.mjs"),
+			packageDir: join(home, "app", "Contents", "Resources"),
+			appPath: join(home, "app"),
+			version: "1.0.0",
+			installedAt: "2026-01-01T00:00:00.000Z"
+		}, { home, env: {} });
+		assert.equal(written.nodeBundle, "/Applications/DeepSeek Harness.app");
+		const read = readRuntime({ home, env: {} });
+		assert.equal(read.nodeBundle, "/Applications/DeepSeek Harness.app");
+		assert.equal(read.nodeKind, "electron");
+
+		// A standalone Node records no bundle, so the prefix rules keep deciding.
+		const plain = writeRuntime({
+			nodePath: "/opt/homebrew/bin/node",
+			nodeKind: "node",
+			nodeBundle: nodeBundleFor("/opt/homebrew/bin/node"),
+			serverPath: join(home, "app", "Contents", "Resources", "desktop", "server.mjs"),
+			packageDir: join(home, "app", "Contents", "Resources")
+		}, { home, env: {} });
+		assert.equal(plain.nodeBundle, "");
+		assert.equal(readRuntime({ home, env: {} }).nodeBundle, "");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

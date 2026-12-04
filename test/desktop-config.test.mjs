@@ -306,6 +306,7 @@ test("runtime.json round-trips at 0600 and rejects incomplete files", async () =
 		assert.equal(read.nodePath, "/opt/homebrew/bin/node");
 		assert.equal(read.nodeKind, "node");
 		assert.equal(read.version, "9.9.9");
+		assert.equal(read.nodeBundle, "", "a standalone Node records no owning app bundle");
 
 		writeFileSync(file, JSON.stringify({ nodePath: "/node" }));
 		assert.equal(readRuntime({ home, env: {} }), null);

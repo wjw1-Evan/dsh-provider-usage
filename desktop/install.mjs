@@ -59,6 +59,20 @@ function looksLikeElectron(path) {
 }
 
 /**
+ * The .app bundle that owns an app-bundled runtime (DSH's Electron binary), or
+ * "" for a standalone Node. runtime.json records it so the native shell can
+ * trust exactly that bundle instead of all of /Applications.
+ * @param {string} nodePath
+ */
+export function nodeBundleFor(nodePath) {
+	const resolved = typeof nodePath === "string" ? nodePath.trim() : "";
+	if (!resolved.startsWith("/")) return "";
+	const marker = resolved.indexOf(".app/Contents/");
+	if (marker <= 0) return "";
+	return resolved.slice(0, marker + 4);
+}
+
+/**
  * Pick the first candidate that exists, is executable, and reports Node 18+.
  * The hooks make this testable without spawning processes.
  * @param {{ path: string, kind?: "node" | "electron" }[]} candidates
@@ -330,6 +344,7 @@ export function installDesktop(options = {}) {
 	const runtime = writeRuntime({
 		nodePath: node.nodePath,
 		nodeKind: node.nodeKind,
+		nodeBundle: nodeBundleFor(node.nodePath),
 		serverPath: join(appPath, "Contents", "Resources", "desktop", "server.mjs"),
 		packageDir: join(appPath, "Contents", "Resources"),
 		appPath,

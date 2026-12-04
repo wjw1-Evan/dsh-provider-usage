@@ -25,6 +25,7 @@ private func localized(_ chinese: String, _ english: String) -> String {
 private let logRotationBytes = 5 * 1024 * 1024
 private let sIfmt: mode_t = 0o170000
 private let sIfreg: mode_t = 0o100000
+private let sIfdir: mode_t = 0o040000
 
 private func logLine(_ message: String) {
 	let stamp = ISO8601DateFormatter().string(from: Date())
@@ -129,9 +130,42 @@ private func isTrustedExecutable(_ path: String) -> Bool {
 	return isUnderTrustedPrefix(info.path)
 }
 
+/// The .app bundle that owns an app-bundled runtime recorded by the installer.
+/// runtime.json records it at install time; older files derive it from the
+/// executable path (`…/X.app/Contents/MacOS/X`). Returns "" for a standalone
+/// Node, which the prefix rules above already cover.
+private func recordedNodeBundle(_ runtime: RuntimeInfo?) -> String {
+	guard let runtime else { return "" }
+	let explicit = runtime.nodeBundle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+	if !explicit.isEmpty {
+		let expanded = (explicit as NSString).expandingTildeInPath
+		guard expanded.hasPrefix("/"), expanded.hasSuffix(".app") else { return "" }
+		return URL(fileURLWithPath: expanded).resolvingSymlinksInPath().path
+	}
+	// Older runtime.json files record only the executable; derive the bundle.
+	let text = (runtime.nodePath as NSString).expandingTildeInPath
+	guard text.hasPrefix("/"), let range = text.range(of: ".app/Contents/"), range.lowerBound != text.startIndex else { return "" }
+	let bundle = String(text[text.startIndex..<range.upperBound]).replacingOccurrences(of: "/Contents/", with: "")
+	return URL(fileURLWithPath: bundle).resolvingSymlinksInPath().path
+}
+
+/// An app-bundled runtime is trusted only when the bundle that runtime.json
+/// recorded, and the executable inside it, are owned by this user (or root) and
+/// neither group nor others can write them. Bundles are never trusted by
+/// location alone, so recording one does not whitelist /Applications at large.
+private func isTrustedBundledExecutable(_ path: String, bundle: String) -> Bool {
+	guard !path.isEmpty, !bundle.isEmpty, bundle.hasSuffix(".app"), isExecutableFile(path), let info = trustedFileInfo(path) else { return false }
+	let root = URL(fileURLWithPath: bundle).resolvingSymlinksInPath().path
+	guard root != "/", info.path == root || info.path.hasPrefix(root + "/") else { return false }
+	var rootInfo = stat()
+	guard stat(root, &rootInfo) == 0, rootInfo.st_mode & sIfmt == sIfdir, rootInfo.st_mode & 0o022 == 0, rootInfo.st_uid == getuid() || rootInfo.st_uid == 0 else { return false }
+	return true
+}
+
 private struct RuntimeInfo: Decodable {
 	let nodePath: String
 	let nodeKind: String?
+	let nodeBundle: String?
 	let serverPath: String
 	let packageDir: String?
 	let appPath: String?
@@ -198,8 +232,12 @@ private func resolveLaunchPlan() throws -> LaunchPlan {
 		))
 	}
 
+	// The installer may record an app-bundled runtime (DSH's own Electron
+	// binary, possibly under /Applications). Trust exactly the bundle
+	// runtime.json recorded for it, never /Applications at large.
+	let recordedBundle = recordedNodeBundle(runtime)
 	var nodePath = runtime?.nodePath ?? ""
-	if !isTrustedExecutable(nodePath) {
+	if !isTrustedExecutable(nodePath), !isTrustedBundledExecutable(nodePath, bundle: recordedBundle) {
 		let candidates = [
 			ProcessInfo.processInfo.environment["DSH_NODE_EXECUTABLE"] ?? "",
 			"/opt/homebrew/bin/node",
@@ -760,7 +798,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 		let controller = webView.configuration.userContentController
 		controller.removeAllUserScripts()
 		controller.addUserScript(WKUserScript(
-			source: "window.__DSH_DESKTOP_TOKEN__ = \(literal);\"",
+			source: "window.__DSH_DESKTOP_TOKEN__ = \(literal);",
 			injectionTime: .atDocumentStart,
 			forMainFrameOnly: true
 		))

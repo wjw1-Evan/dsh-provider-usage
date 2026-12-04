@@ -194,6 +194,29 @@ test("request bodies are decoded after the chunks are joined", async (t) => {
 	assert.equal(saved.json.config.opencodeConsoleOrgId, "org-日本語-テスト");
 });
 
+test("every route answers a HEAD request instead of leaving it hanging", async (t) => {
+	const { port } = await startServer(t);
+	// handle() accepts HEAD for the whole server, so a route that only acts on
+	// GET/POST must still end the response: otherwise the request hangs until
+	// the socket times out.
+	const expectations = [
+		["/api/health", 200],
+		["/api/settings", 405],
+		["/api/launch-at-login", 405],
+		["/api/usage", 405],
+		["/api/not-here", 404],
+		["/", 200],
+		["/app.js", 200]
+	];
+	for (const [path, status] of expectations) {
+		const response = await Promise.race([
+			request(port, path, { method: "HEAD" }),
+			new Promise((_, rejectPromise) => setTimeout(() => rejectPromise(new Error("HEAD " + path + " hung")), 2000))
+		]);
+		assert.equal(response.status, status, "HEAD " + path);
+	}
+});
+
 test("stop() closes keep-alive sockets instead of waiting on them", async (t) => {
 	const { instance, port } = await startServer(t);
 	const agent = new Agent({ keepAlive: true });

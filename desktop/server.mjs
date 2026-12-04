@@ -374,7 +374,12 @@ export function createDesktopServer(options = {}) {
 				sendJson(response, 200, settingsPayload());
 				return;
 			}
-			if (request.method !== "POST" || !postGuard()) return;
+			// HEAD reaches here too: answer instead of leaving the request hanging.
+			if (request.method !== "POST") {
+				sendJson(response, 405, { error: "method-not-allowed" });
+				return;
+			}
+			if (!postGuard()) return;
 			const body = await readJsonBody(request);
 			if (body.error !== undefined) {
 				sendJson(response, body.status ?? 400, { error: body.error });
@@ -397,7 +402,12 @@ export function createDesktopServer(options = {}) {
 		}
 
 		if (pathname === "/api/launch-at-login") {
-			if (request.method !== "POST" || !postGuard()) return;
+			// HEAD reaches here too: answer instead of leaving the request hanging.
+			if (request.method !== "POST") {
+				sendJson(response, 405, { error: "method-not-allowed" });
+				return;
+			}
+			if (!postGuard()) return;
 			const body = await readJsonBody(request);
 			if (body.error !== undefined) {
 				sendJson(response, body.status ?? 400, { error: body.error });

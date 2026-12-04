@@ -33,6 +33,10 @@ export function readRuntime(options = {}) {
 	return {
 		nodePath,
 		nodeKind: parsed.nodeKind === "electron" ? "electron" : "node",
+		// The .app bundle that owns nodePath when the installer fell back to an
+		// app-bundled runtime (DSH's own Electron binary). Older runtime.json
+		// files have no such field; the shell then derives it from nodePath.
+		nodeBundle: text(parsed.nodeBundle),
 		serverPath,
 		packageDir,
 		appPath: text(parsed.appPath),
@@ -50,6 +54,7 @@ export function writeRuntime(runtime, options = {}) {
 	const value = {
 		nodePath: runtime.nodePath,
 		nodeKind: runtime.nodeKind === "electron" ? "electron" : "node",
+		nodeBundle: text(runtime.nodeBundle),
 		serverPath: runtime.serverPath,
 		packageDir: runtime.packageDir,
 		appPath: runtime.appPath ?? "",
