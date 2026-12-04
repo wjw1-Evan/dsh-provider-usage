@@ -34,7 +34,8 @@ test("the exported Config schema carries every provider knob", () => {
 		"autoUpdate",
 		"autoUpdateCheckHours",
 		"injectSessionHeader",
-		"providerOrder"
+		"providerOrder",
+		"failoverAllowedProviders"
 	]) {
 		assert.ok(Object.hasOwn(dict, key), `Config has ${key}`);
 	}
@@ -46,7 +47,6 @@ test("the exported Config schema carries every provider knob", () => {
 		"failoverCooldownMs",
 		"failoverAuthCooldownMs",
 		"failoverMaxAttempts",
-		"failoverRequireEmptyAttempt",
 		"failoverOnCodes",
 		"failoverUsageAliases",
 		"failoverProactive",

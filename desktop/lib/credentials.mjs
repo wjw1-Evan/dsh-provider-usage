@@ -109,6 +109,8 @@ export function parseCredentialRefs(text) {
 	/** @type {Record<string, string>} */
 	const refs = {};
 	let inside = false;
+	/** Indentation of the first key under `refs:`; deeper lines are nested children, not refs. */
+	let refsIndent = null;
 	for (const line of lines) {
 		const trimmedLine = line.trim();
 		if (trimmedLine === "" || trimmedLine.startsWith("#")) continue;
@@ -117,7 +119,13 @@ export function parseCredentialRefs(text) {
 			continue;
 		}
 		// A non-indented line starts the next top-level key.
-		if (indentation(line) === 0) break;
+		const indent = indentation(line);
+		if (indent === 0) break;
+		if (refsIndent === null) refsIndent = indent;
+		// Shallower: the refs mapping ended. Deeper: a nested value (a list or a
+		// child mapping), never a credential of its own.
+		if (indent < refsIndent) break;
+		if (indent > refsIndent) continue;
 		const match = line.match(/^\s+(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_-]*))\s*:\s*(.*)$/);
 		if (match === null) continue;
 		const key = match[1] ?? match[2] ?? match[3] ?? "";

@@ -22,3 +22,5 @@ import "./desktop-config.test.mjs";
 import "./desktop-usage.test.mjs";
 import "./desktop-server.test.mjs";
 import "./desktop-install.test.mjs";
+import "./desktop-build.test.mjs";
+import "./desktop-ui.test.mjs";

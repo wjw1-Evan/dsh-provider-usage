@@ -430,7 +430,13 @@ test("all providers render in one column and each header collapses independently
 	assert.match(logos[1].props.className, /dpu-logo-command-code/);
 	assert.match(JSON.stringify(first), /autoUpdate\.updated/);
 	const firstSection = providers.props.children[0];
-	const head = firstSection.props.children[0];
+	// The header is a row: the collapse button plus a side slot for the balance
+	// controls, so no interactive content ever sits inside a <button>.
+	const row = firstSection.props.children[0];
+	assert.equal(row.props.className, "dpu-provider-row");
+	const head = row.props.children[0];
+	const side = row.props.children[1];
+	assert.equal(side.props.className, "dpu-provider-side");
 	assert.equal(head.props.className, "dpu-provider-head");
 	assert.equal(head.props["aria-expanded"], true);
 	assert.match(JSON.stringify(head), /dpu-badge/, "the fallback badge belongs in the header");
@@ -439,9 +445,10 @@ test("all providers render in one column and each header collapses independently
 	assert.match(JSON.stringify(currentHead), /dpu-current/, "the current provider carries a badge");
 	assert.match(JSON.stringify(currentHead), /widget\.current/, "the badge is localized");
 	assert.match(providers.props.children[1].props.className, /dpu-current-provider/);
-	assert.match(JSON.stringify(head), /dpu-provider-balance dpu-hit/, "the balance value pulses");
-	assert.match(JSON.stringify(head), /dpu-balance-float dpu-down-text/, "the delta flies away in red");
-	assert.match(JSON.stringify(head), /-0\.26/, "the flying delta is compact");
+	assert.match(JSON.stringify(side), /dpu-provider-balance dpu-hit/, "the balance value pulses");
+	assert.doesNotMatch(JSON.stringify(head), /dpu-provider-balance|dpu-balance-float/, "the balance controls live beside the collapse button");
+	assert.match(JSON.stringify(side), /dpu-balance-float dpu-down-text/, "the delta flies away in red");
+	assert.match(JSON.stringify(side), /-0\.26/, "the flying delta is compact");
 	assert.doesNotMatch(JSON.stringify(firstSection.props.children[1]), /dpu-sub/, "metadata must not wrap to a second line");
 	assert.ok(firstSection.props.children[1] !== null, "expanded by default");
 
@@ -525,7 +532,9 @@ test("the widget header line reports blocked, active and recovered failover stat
 	const chain = [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }];
 	const blocked = render({ enabled: true, chain, health, active: [], lastDecision: null });
 	assert.match(JSON.stringify(blocked), /widget\.failover\.blocked/);
-	assert.match(blocked.props.title, /glm: QUOTA/);
+	assert.match(blocked.props.text, /widget\.failover\.blocked/, "the one-line status stays on the header");
+	assert.match(blocked.props.detail, /glm · QUOTA/, "the popover explains the blocked candidate");
+	assert.match(blocked.props.detail, /widget\.failover\.detail\.chain\{"n":2\}/, "every candidate is listed");
 
 	// A live fallback wins over the block count: this session is already on it.
 	const active = render({
@@ -548,6 +557,82 @@ test("the widget header line reports blocked, active and recovered failover stat
 	});
 	assert.match(JSON.stringify(recovered), /widget\.failover\.recovered/);
 	assert.match(JSON.stringify(recovered), /p2\/m2/);
+});
+
+test("the failover detail lists the chain, health, current route and last decision", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
+	const chain = [
+		{ provider: "p1", model: "m1", usage: "opus" },
+		{ provider: "p2", model: "m2" },
+		{ provider: "p3", model: "m3" },
+		{ provider: "p4", model: "m4" }
+	];
+	const failover = {
+		enabled: true,
+		chain,
+		health: [
+			{ provider: "p2", code: "QUOTA", blocked: true, blockedUntil: "2026-12-05T00:00:00.000Z", strikes: 2 },
+			{ provider: "p3", code: "AUTH", halfOpen: true, strikes: 1 }
+		],
+		current: { provider: "p1", model: "m1", usage: "opus" },
+		active: [{ sessionId: "s1", primary: chain[1], active: chain[2], reason: "quota", attempts: 1 }],
+		lastDecision: { from: chain[1], to: chain[2], reason: "quota", at: "2026-12-04T00:00:00.000Z" },
+		lastError: { provider: "p2", code: "QUOTA", message: "boom" }
+	};
+	const detail = exports.failoverDetail(tt, failover);
+	const lines = detail.split("\n");
+	assert.equal(lines.length, 12, "chain, health, current, active, decision and error lines");
+	assert.equal(lines[0], "widget.failover.detail.chain{\"n\":4}");
+	assert.equal(lines[1], "1. p1/m1widget.failover.detail.usage{\"usage\":\"opus\"}");
+	assert.equal(lines[2], "2. p2/m2");
+	assert.equal(lines[4], "4. p4/m4");
+	assert.equal(lines[5], "widget.failover.detail.health");
+	assert.match(lines[6], /^  p2 · QUOTA · cfg\.failover\.blockedUntil\{/);
+	assert.match(lines[6], /cfg\.failover\.strikes\{"n":2\}$/);
+	assert.match(lines[7], /^  p3 · AUTH · cfg\.failover\.halfOpen/);
+	assert.equal(lines[8], "cfg.failover.currentNow{\"to\":\"p1/m1\"}");
+	assert.equal(lines[9], "cfg.failover.activeNow{\"to\":\"p3/m3\"}");
+	assert.equal(lines[10], "cfg.failover.lastDecision{\"from\":\"p2/m2\",\"to\":\"p3/m3\",\"reason\":\"quota\"}", "an untranslated reason falls back to the machine value");
+	assert.equal(lines[11], "cfg.failover.lastError{\"error\":\"boom\"}");
+	// Ready states still explain themselves, and disabled/reduced snapshots stay quiet.
+	assert.match(exports.failoverDetail(tt, { enabled: true, chain, health: [] }), /widget\.failover\.detail\.healthy/);
+	assert.equal(exports.failoverDetail(tt, { enabled: false, chain }), "");
+	assert.equal(exports.failoverDetail(tt, { enabled: true }), "widget.failover.detail.unavailable");
+	assert.equal(exports.failoverReasonLabel(tt, "weird"), "weird", "unknown reasons stay readable");
+});
+
+test("the failover badge opens its detail on hover and pins on click", () => {
+	const exports = loadExports();
+	react.reset();
+	const props = { className: "dpu-failover", text: "widget.failover.ready{\"n\":4}", detail: "Candidates (4)\n· p1/m1" };
+
+	let node = exports.FailoverBadge(props);
+	assert.equal(node.props.role, "button", "the badge is keyboard reachable");
+	assert.equal(node.props.tabIndex, 0);
+	assert.equal(node.props["aria-expanded"], false);
+	assert.equal(node.props.children[0].props.className, "dpu-failover-text");
+	assert.equal(node.props.children[0].props.children, props.text, "the one-line notice stays visible");
+	assert.equal(node.props.children[1], null, "closed until hover or focus");
+
+	// Hover opens the detail immediately (no native-title delay).
+	node.props.onMouseEnter();
+	react.rewind();
+	node = exports.FailoverBadge(props);
+	assert.equal(node.props["aria-expanded"], true);
+	const tip = node.props.children[1];
+	assert.equal(tip.props.className, "dpu-tip");
+	assert.equal(tip.props.role, "tooltip");
+	assert.equal(tip.props.children, props.detail);
+	assert.equal(tip.props.style.visibility, "hidden", "the first frame measures before it shows");
+
+	// Clicking pins it: leaving the badge keeps the detail visible.
+	node.props.onClick();
+	node.props.onMouseLeave();
+	react.rewind();
+	node = exports.FailoverBadge(props);
+	assert.equal(node.props["aria-expanded"], true, "a pinned detail survives mouse-out");
+	assert.equal(node.props.children[1].props.className, "dpu-tip");
 });
 
 test("the current-provider marker follows the failover status poll", async () => {
@@ -664,8 +749,9 @@ test("a missing console credential renders a clickable balance setup chip", () =
 
 	const widget = exports.Widget({ wide: true, t: (key) => key });
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
-	const goHead = providers.props.children[0].props.children[0];
-	const chip = goHead.props.children.find((child) => child && child.props && child.props.className === "dpu-balance-setup");
+	const goRow = providers.props.children[0].props.children[0];
+	const chip = goRow.props.children[1].props.children.find((child) => child && child.props && child.props.className === "dpu-balance-setup");
+	assert.equal(goRow.props.children[0].type, "button", "the collapse control is a plain button");
 	assert.ok(chip !== undefined, "the missing credential is visible as an action, not hidden");
 	assert.equal(chip.props.role, "button", "the chip is exposed as a button");
 	assert.equal(chip.props.tabIndex, 0, "the chip is keyboard reachable");
@@ -730,7 +816,7 @@ test("the host balanceSetup marker renders the setup chip for an API-key login",
 	const widget = exports.Widget({ wide: true, t: (key) => key });
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
 	const head = providers.props.children[0].props.children[0];
-	const chip = head.props.children.find((child) => child && child.props && child.props.className === "dpu-balance-setup");
+	const chip = head.props.children[1].props.children.find((child) => child && child.props && child.props.className === "dpu-balance-setup");
 	assert.ok(chip !== undefined, "an API-key-only login is actionable, not a mute dash");
 	assert.equal(chip.props.children, "balance.setup");
 	assert.match(chip.props.title, /API key/, "the tooltip carries the host explanation");
@@ -762,7 +848,7 @@ test("a credits response without top-up pools renders a no-top-up badge", () => 
 	const widget = exports.Widget({ wide: true, t: (key) => key });
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
 	const head = providers.props.children[0].props.children[0];
-	const badge = head.props.children.find((child) => child && child.props && child.props.className === "dpu-provider-balance dpu-muted");
+	const badge = head.props.children[1].props.children.find((child) => child && child.props && child.props.className === "dpu-provider-balance dpu-muted");
 	assert.ok(badge !== undefined, "the missing pools are visible instead of blank");
 	assert.equal(badge.props.children, "balance.missing");
 	assert.equal(badge.props.title, "balance.missing.title");
@@ -801,11 +887,12 @@ test("partial endpoint failures are named in the tooltip and the balance breakdo
 	const widget = exports.Widget({ wide: true, t: tt });
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
 	const head = providers.props.children[0].props.children[0];
+	const headButton = head.props.children[0];
 	assert.doesNotMatch(JSON.stringify(head), /dpu-dot|dpu-usage/, "the header carries no separate status icon");
-	assert.match(head.props.title, /widget\.partial\.title/, "the tooltip names the failed endpoints");
-	assert.match(head.props.title, /whoami 500/);
+	assert.match(headButton.props.title, /widget\.partial\.title/, "the tooltip names the failed endpoints");
+	assert.match(headButton.props.title, /whoami 500/);
 
-	const badge = head.props.children.find((child) => child && child.props && child.props.className === "dpu-provider-balance");
+	const badge = head.props.children[1].props.children.find((child) => child && child.props && child.props.className === "dpu-provider-balance");
 	assert.ok(badge !== undefined);
 	assert.match(badge.props.title, /balance\.details\.extra/, "the tooltip explains purchased + free");
 	assert.match(badge.props.title, /\$7\.44/, "purchased credits are named");
@@ -1391,7 +1478,7 @@ test("a window with tokensUsed shows its unit-suffixed count after the label", (
 
 	const monthlyLabel = rows[0].props.children[0].props.children;
 	assert.equal(monthlyLabel[1].props.className, "dpu-row-tokens", "the token count sits between the label and the percentage");
-	assert.equal(monthlyLabel[1].props.children, "Token:2B", "the token count renders with a unit");
+	assert.equal(monthlyLabel[1].props.children, 'widget.tokens.metric:{"v":"2B"}', "the token count renders with a unit through the locale table");
 	assert.equal(monthlyLabel[1].props.text, "window.tokens.title: 2B", "the tooltip names the metric");
 	assert.equal(monthlyLabel[2].props.className, "dpu-row-value", "the percentage slot follows the token count");
 
@@ -1451,7 +1538,7 @@ test("the monthly tooltip carries billing context and the mcp row shows its used
 	const glmRows = sections[1].props.children[1].props.children[0].props.children;
 
 	const ccLabel = ccRows[0].props.children[0].props.children;
-	assert.equal(ccLabel[1].props.children, "Token:2B");
+	assert.equal(ccLabel[1].props.children, 'widget.tokens.metric:{"v":"2B"}');
 	assert.equal(
 		ccLabel[1].props.text,
 		'window.tokens.title: 2B\nwindow.tokens.breakdown:{"in":"2B","out":"7.5M"}\nwindow.totals.text:{"requests":"9.9K","rate":"100"}',
@@ -1586,7 +1673,7 @@ test("the GLM plan badge tooltip names the subscription and renewal", () => {
 	const widget = renderWidgetData(data, tt);
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
 	const head = providers.props.children[0].props.children[0];
-	const planBadge = head.props.children.find((child) => child && child.props && child.props.className === "dpu-plan");
+	const planBadge = head.props.children[0].props.children.find((child) => child && child.props && child.props.className === "dpu-plan");
 
 	assert.ok(planBadge, "the plan badge stays visible");
 	assert.equal(planBadge.props.children, "pro");
@@ -1641,7 +1728,7 @@ test("the OpenCode GO monthly tooltip names cached tokens and the request count"
 	const rows = providers.props.children[0].props.children[1].props.children[0].props.children;
 	const label = rows[0].props.children[0].props.children;
 
-	assert.equal(label[1].props.children, "Token:6.8B");
+	assert.equal(label[1].props.children, 'widget.tokens.metric:{"v":"6.8B"}');
 	assert.equal(
 		label[1].props.text,
 		'window.tokens.title: 6.8B\nwindow.period.text:{"start":"2026-11-26","end":"2026-12-26"}\nwindow.source.workspace:{"name":"Default"}\nwindow.tokens.breakdown.cached:{"in":"106.5M","out":"14.9M","cached":"6.7B"}\nwindow.tokens.cacheHit:{"rate":"98.4"}\nwindow.models.text:{"models":"deepseek-v4.1-flash 100%"}\nwindow.tokens.requests:{"requests":"22.5K"}',
@@ -1652,14 +1739,14 @@ test("the OpenCode GO monthly tooltip names cached tokens and the request count"
 test("a metric tooltip opens on hover and pins on click", () => {
 	const exports = loadExports();
 	react.reset();
-	const props = { className: "dpu-row-tokens", text: "window.tokens.title: 1B\nin 2B · out 3B", children: "Token:1B" };
+	const props = { className: "dpu-row-tokens", text: "window.tokens.title: 1B\nin 2B · out 3B", children: "widget.tokens.metric{\"v\":\"1B\"}" };
 
 	let node = exports.MetricTip(props);
 	assert.equal(node.props.role, "button", "the metric is keyboard reachable");
 	assert.equal(node.props.tabIndex, 0);
 	assert.equal(node.props["aria-expanded"], false);
 	assert.equal(node.props.children[0].props.className, "dpu-row-tokens-text");
-	assert.equal(node.props.children[0].props.children, "Token:1B");
+	assert.equal(node.props.children[0].props.children, "widget.tokens.metric{\"v\":\"1B\"}");
 	assert.equal(node.props.children[1], null, "closed until hover or focus");
 
 	// Hover opens the popover immediately (no native-title delay).
@@ -1721,7 +1808,7 @@ test("the Command Code monthly tooltip adds the period and remaining credits", (
 	assert.equal(weeklyLabel[1].props.children, "12.5 / 35");
 
 	const label = rows[2].props.children[0].props.children;
-	assert.equal(label[1].props.children, "Token:716.3M");
+	assert.equal(label[1].props.children, 'widget.tokens.metric:{"v":"716.3M"}');
 	assert.equal(
 		label[1].props.text,
 		'window.tokens.title: 716.3M\nwindow.period.text:{"start":"2026-11-30","end":"2026-12-31"}\nwindow.tokens.breakdown:{"in":"706.3M","out":"9.9M"}\nwindow.credits.remaining:{"remaining":"57.6","cap":"70"}\nwindow.totals.text:{"requests":"7.5K","rate":"100"}',
@@ -2358,12 +2445,12 @@ test("tokensUsed keeps its unit after rounding", () => {
 		return rows[0].props.children[0].props.children[1].props.children;
 	};
 
-	assert.equal(tokens(999_499, "en"), "Token:999.5K", "a value that stays below the next unit keeps one decimal");
-	assert.equal(tokens(999_999, "en"), "Token:1M", "999,999 rounds into M, not 1000K");
-	assert.equal(tokens(999_999_999, "en"), "Token:1B", "999,999,999 rounds into B, not 1000M");
-	assert.equal(tokens(1e12, "en"), "Token:1T", "1e12 promotes into T");
-	assert.equal(tokens(99_999_999, "zh"), "Token:1亿", "中文 99,999,999 进位到 1亿，而不是 10000万");
-	assert.equal(tokens(9999, "zh"), "Token:9,999", "低于万的值保留分组数字");
+	assert.equal(tokens(999_499, "en"), "widget.tokens.metric{\"v\":\"999.5K\"}", "a value that stays below the next unit keeps one decimal");
+	assert.equal(tokens(999_999, "en"), "widget.tokens.metric{\"v\":\"1M\"}", "999,999 rounds into M, not 1000K");
+	assert.equal(tokens(999_999_999, "en"), "widget.tokens.metric{\"v\":\"1B\"}", "999,999,999 rounds into B, not 1000M");
+	assert.equal(tokens(1e12, "en"), "widget.tokens.metric{\"v\":\"1T\"}", "1e12 promotes into T");
+	assert.equal(tokens(99_999_999, "zh"), "widget.tokens.metric{\"v\":\"1亿\"}", "中文 99,999,999 进位到 1亿，而不是 10000万");
+	assert.equal(tokens(9999, "zh"), "widget.tokens.metric{\"v\":\"9,999\"}", "低于万的值保留分组数字");
 });
 
 test("the settings-page registration hands its disposer back to the host", () => {
@@ -2705,4 +2792,95 @@ test("the settings live-usage inset carries the peak-hours line", () => {
 	} finally {
 		Date.now = realNow;
 	}
+});
+
+test("malformed failover records never crash the widget notices", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
+	const dirty = {
+		enabled: true,
+		chain: [null, { provider: "glm" }, { provider: "glm", model: "glm-5" }, "text"],
+		health: [null, "x", { provider: "glm", code: "QUOTA", blocked: true, blockedUntil: "2026-12-05T00:00:00.000Z" }],
+		active: [null, { active: { provider: "glm", model: "glm-5" } }],
+		current: { provider: "glm", model: "glm-5", usage: "glm" },
+		lastDecision: { reason: "recovered", from: null, to: null },
+		lastError: { at: 1, message: "boom" }
+	};
+	const clean = exports.normalizeFailover(dirty);
+	assert.equal(clean.enabled, true);
+	assert.deepEqual(clean.chain, [{ provider: "glm", model: "glm-5" }]);
+	assert.deepEqual(clean.health.map((record) => record.provider), ["glm"]);
+	assert.deepEqual(clean.active, [{ sessionId: "", primary: null, active: { provider: "glm", model: "glm-5" }, reason: "", attempts: 0 }]);
+	assert.equal(clean.current.model, "glm-5");
+	assert.equal(clean.lastDecision.to, null);
+	assert.equal(clean.lastError.message, "boom");
+	assert.equal(exports.normalizeFailover(null), null);
+	assert.equal(exports.normalizeFailover([]), null);
+	assert.equal(exports.normalizeFailover({ enabled: "yes" }).enabled, false);
+	// Reduced snapshots (older host) stay partial: no chain/health arrays appear.
+	const partial = exports.normalizeFailover({ enabled: true, current: { provider: "a", model: "b" } });
+	assert.equal("chain" in partial, false);
+	assert.equal("health" in partial, false);
+	assert.match(exports.failoverNotice(tt, dirty), /^widget\.failover\./);
+	assert.match(exports.failoverDetail(tt, dirty), /glm · QUOTA/);
+	assert.equal(exports.failoverDetail(tt, null), "");
+	assert.equal(exports.failoverNotice(tt, null), "");
+	// The widget itself renders such a document without throwing.
+	const glm = { id: "glm", name: "GLM Code Plan", short: "GLM", status: "ok", account: null, plan: null, fallback: null, balance: null, windows: [], meta: {} };
+	const widget = renderWidgetData({ providers: [glm], providerOrder: ["glm"], failover: dirty }, tt);
+	assert.match(JSON.stringify(widget), /widget\.failover\./);
+});
+
+test("an unconfirmed update is announced instead of silently withheld", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
+	const state = { status: "unconfirmed", latestVersion: "0.4.0", message: "release v0.4.0 is reported only by npm" };
+	assert.equal(exports.autoUpdateNotice(tt, state), 'autoUpdate.unconfirmed{"message":"release v0.4.0 is reported only by npm"}');
+	assert.equal(exports.autoUpdateTitle(state), "release v0.4.0 is reported only by npm");
+	assert.equal(exports.autoUpdateNotice(tt, { status: "unconfirmed" }), "");
+	assert.equal(exports.autoUpdateNotice(tt, { status: "up-to-date" }), "");
+});
+
+test("window labels only accept plugin-shaped translation keys", () => {
+	const exports = loadExports();
+	const t = (key) => (key === "window.weekly" ? "Weekly" : key);
+	// A host-supplied key that is not a plugin key falls back to the window id,
+	// never to an inherited object member such as "constructor".
+	assert.equal(exports.windowLabel(t, { key: "monthly", labelKey: "constructor" }), "monthly");
+	assert.equal(exports.windowLabel(t, { key: "monthly", labelKey: "__proto__" }), "monthly");
+	assert.equal(exports.windowLabel(t, { key: "monthly", labelKey: "cfg.title" }), "monthly");
+	assert.equal(exports.windowLabel(t, { key: "weekly", labelKey: "window.weekly" }), "Weekly", "a plugin-shaped key is translated");
+	assert.equal(exports.windowLabel(t, { key: "weekly", labelKey: "balance.extra" }), "weekly", "an untranslated key falls back to the window id");
+});
+
+test("formFromValue keeps only values of the default type", () => {
+	const exports = loadExports();
+	const form = exports.formFromValue({
+		opencodeGoEnabled: "false",
+		commandCodeEnabled: 0,
+		glmApiKeyEnv: 5,
+		providerOrder: "glm",
+		glmRegion: "zai"
+	});
+	assert.equal(form.opencodeGoEnabled, true, "a string \"false\" never reads as an explicit choice");
+	assert.equal(form.commandCodeEnabled, true);
+	assert.equal(form.glmApiKeyEnv, "");
+	assert.deepEqual(form.providerOrder, ["opencode-go", "command-code", "glm"]);
+	assert.equal(form.glmRegion, "zai", "a well-typed value is kept");
+	assert.deepEqual(exports.formFromValue({ providerOrder: ["glm", 3, "glm", "nope"] }).providerOrder, ["glm", "opencode-go", "command-code"], "the order is canonicalised like the form does on save");
+});
+
+test("formatMoney never renders an object currency", () => {
+	const exports = loadExports();
+	assert.equal(exports.formatMoney({ amount: 1.5, currency: {} }), "$1.50");
+	assert.equal(exports.formatMoney({ amount: 1.5, currency: "CNY" }), "1.50 CNY");
+	assert.equal(exports.formatMoney({ amount: Number.NaN }), "");
+});
+
+test("the widget slot is registered behind the local error boundary", () => {
+	const exports = loadExports();
+	// The test harness has no React.Component, so the boundary degrades to the
+	// bare widget; with a real React it is a class with the lifecycle hooks.
+	assert.equal(typeof exports.WidgetBoundary, "function");
+	assert.equal(exports.WidgetBoundary, exports.Widget);
 });

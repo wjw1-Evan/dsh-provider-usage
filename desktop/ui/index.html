@@ -2,6 +2,11 @@
 <html lang="zh-CN">
 <head>
 	<meta charset="utf-8">
+	<!-- Mirrors the Content-Security-Policy header set by desktop/server.mjs so the
+	     document carries the same policy when opened without it (file copies,
+	     archived pages). frame-ancestors is ignored in a meta element and is
+	     enforced by the header alone. Keep both in sync. -->
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<meta name="color-scheme" content="light dark">
 	<title>Provider Usage</title>

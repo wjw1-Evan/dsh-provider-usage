@@ -2,19 +2,27 @@
 // UI, launchd, or network access. Hooks replace every process spawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
 	MIN_NODE_MAJOR,
+	assertSafeRemoval,
+	hasExecutableBit,
 	installStatus,
+	isExecutableFile,
+	listAppProcesses,
 	parseNodeVersion,
+	parseProcessList,
+	parseWhichOutput,
 	pickNodeRuntime,
 	readBundleVersion,
-	resolveNodeRuntime
+	resolveNodeRuntime,
+	stopRunningApp,
+	uninstallDesktop
 } from "../desktop/install.mjs";
-import { appInstallPath, desktopConfigPath } from "../desktop/lib/paths.mjs";
+import { appInstallPath, desktopConfigPath, desktopHome } from "../desktop/lib/paths.mjs";
 import { writeRuntime } from "../desktop/lib/runtime.mjs";
 
 test("parseNodeVersion reads major versions and rejects junk", () => {
@@ -169,6 +177,196 @@ test("installStatus reports the app, runtime, settings, and login state", () => 
 		assert.equal(status.configPath, desktopConfigPath({ home, env: {} }));
 		assert.equal(status.launchAtLogin.enabled, false);
 		assert.equal(status.launchAtLogin.appInstalled, true);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("isExecutableFile requires a regular file with an executable mode bit", () => {
+	const dir = mkdtempSync(join(tmpdir(), "dsh-desktop-exec-"));
+	try {
+		const plain = join(dir, "plain");
+		const exec = join(dir, "exec");
+		const groupExec = join(dir, "group-exec");
+		writeFileSync(plain, "#!/bin/sh\n");
+		writeFileSync(exec, "#!/bin/sh\n");
+		writeFileSync(groupExec, "#!/bin/sh\n");
+		chmodSync(plain, 0o644);
+		chmodSync(exec, 0o755);
+		chmodSync(groupExec, 0o740);
+		assert.equal(isExecutableFile(plain), false, "a file without any exec bit is not executable");
+		assert.equal(isExecutableFile(exec), true);
+		assert.equal(isExecutableFile(groupExec), true, "a group-only exec bit counts");
+		assert.equal(isExecutableFile(dir), false, "directories are never executable files");
+		assert.equal(isExecutableFile(join(dir, "missing")), false);
+		assert.equal(hasExecutableBit(0o100644), false);
+		assert.equal(hasExecutableBit(0o100755), true);
+		assert.equal(hasExecutableBit(0o100710), true);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("pickNodeRuntime's default isExecutable hook honours the mode bits", () => {
+	const dir = mkdtempSync(join(tmpdir(), "dsh-desktop-pick-"));
+	try {
+		const plain = join(dir, "plain-node");
+		const exec = join(dir, "real-node");
+		writeFileSync(plain, "");
+		writeFileSync(exec, "");
+		chmodSync(plain, 0o644);
+		chmodSync(exec, 0o755);
+		const picked = pickNodeRuntime([{ path: plain }, { path: exec }], { probe: () => "v20.0.0" });
+		assert.equal(picked.nodePath, exec);
+		assert.throws(() => pickNodeRuntime([{ path: plain }], { probe: () => "v20.0.0" }), /missing or not executable/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("parseWhichOutput keeps only the first PATH hit", () => {
+	assert.equal(parseWhichOutput("/opt/homebrew/bin/node\n/usr/local/bin/node\n"), "/opt/homebrew/bin/node");
+	assert.equal(parseWhichOutput("  /usr/local/bin/node  \n"), "/usr/local/bin/node");
+	assert.equal(parseWhichOutput(""), "");
+	assert.equal(parseWhichOutput("\n \n"), "");
+});
+
+test("parseProcessList reads pid and full executable path from ps output", () => {
+	const rows = parseProcessList([
+		"  656 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow",
+		"42713 /opt/homebrew/bin/node",
+		"  501 /Users/me/Applications/DSH Provider Usage.app/Contents/MacOS/DSHProviderUsage",
+		"  502 (not a path)",
+		""
+	].join("\n"));
+	assert.deepEqual(rows, [
+		{ pid: 656, path: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow" },
+		{ pid: 42713, path: "/opt/homebrew/bin/node" },
+		{ pid: 501, path: "/Users/me/Applications/DSH Provider Usage.app/Contents/MacOS/DSHProviderUsage" }
+	]);
+});
+
+test("listAppProcesses matches the exact executable path, never the process name", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-proc-"));
+	try {
+		const ours = join(appInstallPath({ home }), "Contents", "MacOS", "DSHProviderUsage");
+		const customApp = join(home, "Custom", "DSH Provider Usage.app");
+		const recorded = join(customApp, "Contents", "MacOS", "DSHProviderUsage");
+		writeRuntime({
+			nodePath: "/opt/homebrew/bin/node",
+			nodeKind: "node",
+			serverPath: "server.mjs",
+			packageDir: "Resources",
+			appPath: customApp,
+			version: "1.0.0",
+			installedAt: "2026-01-01T00:00:00.000Z"
+		}, { home, env: {} });
+		const ps = [
+			"  501 " + ours,
+			"  502 /Users/someone-else/Applications/DSH Provider Usage.app/Contents/MacOS/DSHProviderUsage",
+			"  503 /tmp/DSHProviderUsage",
+			"  504 /Applications/DSH Provider Usage.app/Contents/MacOS/DSHProviderUsage",
+			"  505 " + recorded
+		].join("\n");
+		assert.deepEqual(listAppProcesses({ home, env: {}, listProcesses: () => ps }).map((row) => row.pid), [501, 504, 505]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("stopRunningApp signals only listed pids: SIGTERM, wait, then SIGKILL", () => {
+	const signals = [];
+	let sleeps = 0;
+	let polls = 0;
+	const result = stopRunningApp({
+		waitMs: 15,
+		listProcesses: () => [{ pid: 7 }, { pid: 8 }, { pid: 0 }, { pid: 1 }, { pid: process.pid }],
+		isAlive: (pid) => {
+			if (pid === 8) return true;
+			polls += 1;
+			return polls < 2;
+		},
+		kill: (pid, signal) => signals.push([pid, signal]),
+		sleep: () => {
+			sleeps += 1;
+		}
+	});
+	assert.equal(result, true);
+	assert.deepEqual(signals, [[7, "SIGTERM"], [8, "SIGTERM"], [8, "SIGKILL"]]);
+	assert.ok(sleeps >= 1);
+});
+
+test("stopRunningApp returns false and signals nothing when no copy is running", () => {
+	const signals = [];
+	assert.equal(stopRunningApp({ listProcesses: () => [], kill: (pid, signal) => signals.push([pid, signal]) }), false);
+	assert.deepEqual(signals, []);
+});
+
+test("assertSafeRemoval refuses root, home, its ancestors, and foreign locations", () => {
+	const home = join(tmpdir(), "dsh-home-" + process.pid);
+	assert.throws(() => assertSafeRemoval("/", { home, allowedParents: ["/"] }), /home directory or one of its ancestors/);
+	assert.throws(() => assertSafeRemoval(home, { home, allowedParents: [home] }), /home directory or one of its ancestors/);
+	assert.throws(() => assertSafeRemoval(tmpdir(), { home, allowedParents: [tmpdir()] }), /ancestors/);
+	assert.throws(() => assertSafeRemoval("/Applications/Other.app", { home, allowedParents: [join(home, "Applications")] }), /not inside/);
+	assert.throws(() => assertSafeRemoval(join(home, "Applications"), { home, allowedParents: [join(home, "Applications")] }), /not inside/);
+	assert.throws(() => assertSafeRemoval(join(home, "Applications", "X.app"), { home, allowedParents: [] }), /no allowed location/);
+	assert.equal(assertSafeRemoval(join(home, "Applications", "X.app"), { home, allowedParents: [join(home, "Applications")] }), join(home, "Applications", "X.app"));
+});
+
+test("uninstallDesktop removes the app and, with purge, the settings dir via its hooks", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-uninstall-"));
+	try {
+		const appPath = appInstallPath({ home });
+		mkdirSync(join(appPath, "Contents", "MacOS"), { recursive: true });
+		const settingsDir = desktopHome({ home, env: {} });
+		mkdirSync(settingsDir, { recursive: true });
+		writeFileSync(join(settingsDir, "settings.json"), "{}");
+		const calls = [];
+		const result = uninstallDesktop({
+			home,
+			env: {},
+			quiet: true,
+			purge: true,
+			stopApp: () => {
+				calls.push("stop");
+				return true;
+			},
+			bootout: () => calls.push("bootout"),
+			disableLaunchAgent: (settings) => calls.push("disable:" + settings.home)
+		});
+		assert.deepEqual(calls, ["stop", "bootout", "disable:" + home]);
+		assert.equal(result.removed, true);
+		assert.equal(result.purged, true);
+		assert.equal(existsSync(appPath), false);
+		assert.equal(existsSync(settingsDir), false);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("uninstallDesktop vets every target before stopping or deleting anything", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-uninstall-"));
+	try {
+		const appPath = appInstallPath({ home });
+		mkdirSync(join(appPath, "Contents", "MacOS"), { recursive: true });
+		const calls = [];
+		const hooks = {
+			quiet: true,
+			purge: true,
+			stopApp: () => calls.push("stop"),
+			bootout: () => calls.push("bootout"),
+			disableLaunchAgent: () => calls.push("disable")
+		};
+		assert.throws(
+			() => uninstallDesktop({ ...hooks, home, env: { DSH_PROVIDER_USAGE_HOME: "/" } }),
+			/refusing to remove settings .*ancestors/
+		);
+		assert.throws(
+			() => uninstallDesktop({ ...hooks, home, env: { DSH_PROVIDER_USAGE_HOME: "/opt" } }),
+			/refusing to remove settings .*not inside/
+		);
+		assert.deepEqual(calls, [], "no side effect before every target passed");
+		assert.equal(existsSync(join(appPath, "Contents", "MacOS")), true, "the app is left in place when a target is refused");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

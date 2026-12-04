@@ -3,6 +3,7 @@
 // real git process is touched.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
@@ -21,8 +22,11 @@ import {
 	applyPackageUpdate,
 	detectInstall,
 	isNewerVersion,
+	isReleaseVersion,
 	parseTarball,
-	startAutoUpdate
+	resolvePackageRelease,
+	startAutoUpdate,
+	verifyIntegrity
 } from "../lib/auto-update.js";
 
 function tempDir() {
@@ -117,9 +121,39 @@ function releaseTarball(version = "0.3.0") {
 	});
 }
 
-/** A fake npm registry "latest" manifest response. */
-function npmManifest(version, tarballUrl) {
-	return { ok: true, json: async () => ({ version, dist: { tarball: tarballUrl } }) };
+/** The npm Subresource Integrity string for a tarball. */
+function integrityOf(bytes) {
+	return `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+}
+
+/** A fake npm registry "latest" manifest response carrying the tarball's integrity. */
+function npmManifest(version, tarballUrl, tarball) {
+	return jsonResponse({ version, dist: { tarball: tarballUrl, integrity: integrityOf(tarball) } });
+}
+
+/** A fake JSON response; the updater reads the body itself under a size cap. */
+function jsonResponse(document) {
+	const bytes = Buffer.from(JSON.stringify(document));
+	return { ok: true, arrayBuffer: async () => bytes };
+}
+
+const failed = () => ({ ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) });
+const tarballResponse = (bytes) => ({ ok: true, arrayBuffer: async () => bytes });
+const githubRelease = (version) => jsonResponse({ tag_name: `v${version}`, html_url: `https://example.test/v${version}`, published_at: "2026-11-05T00:00:00Z" });
+
+const NPM_TARBALL = "https://registry.npmjs.org/dsh-multi-provider-usage/-/dsh-multi-provider-usage-0.3.0.tgz";
+const MIRROR_TARBALL = "https://registry.npmmirror.com/dsh-multi-provider-usage/-/dsh-multi-provider-usage-0.3.0.tgz";
+
+/** Route the three "latest" checks; every other URL downloads `tarball`. */
+function releaseSources({ npm, mirror, github, tarball, onDownload }) {
+	return async (url) => {
+		const u = String(url);
+		if (u === LATEST.npm) return npm;
+		if (u === LATEST.mirror) return mirror;
+		if (u === LATEST.github) return github;
+		onDownload?.(u);
+		return tarballResponse(tarball);
+	};
 }
 
 const LATEST = {
@@ -253,8 +287,9 @@ test("applyPackageUpdate replaces the packaged files and keeps unrelated ones", 
 		const tarball = releaseTarball("0.3.0");
 		const result = await applyPackageUpdate({
 			packageDir: dir,
-			tarballUrl: "https://example.test/release.tar.gz",
-			fetchImpl: async () => ({ ok: true, arrayBuffer: async () => tarball }),
+			tarballUrl: NPM_TARBALL,
+			integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }],
+			fetchImpl: async () => tarballResponse(tarball),
 			packageName: "dsh-multi-provider-usage",
 			expectVersion: "0.3.0"
 		});
@@ -274,12 +309,14 @@ test("applyPackageUpdate replaces the packaged files and keeps unrelated ones", 
 
 test("applyPackageUpdate refuses a tarball that is not the expected version", async () => {
 	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
 	try {
 		await assert.rejects(
 			applyPackageUpdate({
 				packageDir: dir,
-				tarballUrl: "https://example.test/release.tar.gz",
-				fetchImpl: async () => ({ ok: true, arrayBuffer: async () => releaseTarball("0.3.0") }),
+				tarballUrl: NPM_TARBALL,
+				integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }],
+				fetchImpl: async () => tarballResponse(tarball),
 				packageName: "dsh-multi-provider-usage",
 				expectVersion: "0.4.0"
 			}),
@@ -300,10 +337,7 @@ test("the updater fast-forwards a link checkout and reports restartRequired", as
 		packageName: "dsh-multi-provider-usage",
 		currentVersion: "0.2.5",
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
-		fetchImpl: async () => ({
-			ok: true,
-			json: async () => ({ tag_name: "v0.3.0", html_url: "https://example.test/v0.3.0", published_at: "2026-11-05T00:00:00Z" })
-		}),
+		fetchImpl: async () => githubRelease("0.3.0"),
 		execImpl: git.execImpl,
 		timers,
 		detect: () => ({ kind: "checkout", checkout }),
@@ -330,15 +364,13 @@ test("a market-installed copy updates itself from the release tarball", async ()
 		packageName: "dsh-multi-provider-usage",
 		currentVersion: "0.2.5",
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
-		fetchImpl: async (url) => {
-			fetched.push(String(url));
-			if (String(url) === LATEST.npm) return npmManifest("0.3.0", "https://example.test/npm.tgz");
-			if (String(url) === LATEST.mirror) return npmManifest("0.3.0", "https://example.test/mirror.tgz");
-			if (String(url) === LATEST.github) {
-				return { ok: true, json: async () => ({ tag_name: "v0.3.0", tarball_url: "https://example.test/tarball.tar.gz" }) };
-			}
-			return { ok: true, arrayBuffer: async () => tarball };
-		},
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.3.0", NPM_TARBALL, tarball),
+			mirror: npmManifest("0.3.0", MIRROR_TARBALL, tarball),
+			github: githubRelease("0.3.0"),
+			tarball,
+			onDownload: (url) => fetched.push(url)
+		}),
 		execImpl: async () => { throw new Error("must not run git"); },
 		timers,
 		detect: () => ({ kind: "package", checkout: null }),
@@ -349,12 +381,7 @@ test("a market-installed copy updates itself from the release tarball", async ()
 		assert.equal(state.status, "updated");
 		assert.equal(state.version, "0.3.0");
 		assert.equal(state.restartRequired, true);
-		assert.deepEqual(fetched, [
-			LATEST.npm,
-			LATEST.mirror,
-			LATEST.github,
-			"https://example.test/npm.tgz"
-		], "the registry is checked before GitHub and its tarball wins the download");
+		assert.deepEqual(fetched, [NPM_TARBALL], "the npm registry tarball is downloaded first; the mirror is only a fallback");
 		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "new index");
 	} finally {
 		updater.dispose();
@@ -372,17 +399,13 @@ test("a release this session already applied is not re-downloaded until restart"
 		packageName: "dsh-multi-provider-usage",
 		currentVersion: "0.2.5",
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
-		fetchImpl: async (url) => {
-			const u = String(url);
-			if (u === LATEST.npm || u === LATEST.mirror) {
-				return npmManifest("0.3.0", "https://example.test/tarball.tar.gz");
-			}
-			if (u === LATEST.github) {
-				return { ok: true, json: async () => ({ tag_name: "v0.3.0", tarball_url: "https://example.test/tarball.tar.gz" }) };
-			}
-			tarballDownloads.push(u);
-			return { ok: true, arrayBuffer: async () => tarball };
-		},
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.3.0", NPM_TARBALL, tarball),
+			mirror: npmManifest("0.3.0", MIRROR_TARBALL, tarball),
+			github: failed(),
+			tarball,
+			onDownload: (url) => tarballDownloads.push(url)
+		}),
 		execImpl: async () => { throw new Error("must not run git"); },
 		timers,
 		detect: () => ({ kind: "package", checkout: null }),
@@ -405,6 +428,7 @@ test("a release this session already applied is not re-downloaded until restart"
 
 test("a failed self-update leaves an actionable notice instead of a broken install", async () => {
 	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
 	const updater = startAutoUpdate({
 		packageDir: dir,
 		profileDir: "/tmp/profile",
@@ -412,10 +436,10 @@ test("a failed self-update leaves an actionable notice instead of a broken insta
 		currentVersion: "0.2.5",
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
 		fetchImpl: async (url) => {
-			if (String(url).includes("releases/latest")) {
-				return { ok: true, json: async () => ({ tag_name: "v0.3.0", tarball_url: "https://example.test/tarball.tar.gz" }) };
-			}
-			return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) };
+			const u = String(url);
+			if (u === LATEST.npm) return npmManifest("0.3.0", NPM_TARBALL, tarball);
+			if (u === LATEST.mirror) return npmManifest("0.3.0", MIRROR_TARBALL, tarball);
+			return failed();
 		},
 		timers,
 		detect: () => ({ kind: "package", checkout: null }),
@@ -464,16 +488,13 @@ test("a package install falls back to the registry when GitHub is unreachable", 
 		packageName: "dsh-multi-provider-usage",
 		currentVersion: "0.2.5",
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
-		fetchImpl: async (url) => {
-			const u = String(url);
-			if (u === LATEST.npm) return npmManifest("0.3.0", "https://example.test/npm.tgz");
-			if (u === LATEST.mirror || u === LATEST.github) return { ok: false, status: 500, text: async () => "" };
-			if (u === "https://example.test/npm.tgz") {
-				tarballDownloads.push(u);
-				return { ok: true, arrayBuffer: async () => tarball };
-			}
-			throw new Error(`unexpected fetch: ${u}`);
-		},
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.3.0", NPM_TARBALL, tarball),
+			mirror: npmManifest("0.3.0", MIRROR_TARBALL, tarball),
+			github: failed(),
+			tarball,
+			onDownload: (url) => tarballDownloads.push(url)
+		}),
 		execImpl: async () => { throw new Error("must not run git"); },
 		timers,
 		detect: () => ({ kind: "package", checkout: null }),
@@ -483,7 +504,7 @@ test("a package install falls back to the registry when GitHub is unreachable", 
 		const state = await updater.checkNow(true);
 		assert.equal(state.status, "updated");
 		assert.equal(state.version, "0.3.0");
-		assert.deepEqual(tarballDownloads, ["https://example.test/npm.tgz"]);
+		assert.deepEqual(tarballDownloads, [NPM_TARBALL]);
 		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "new index");
 	} finally {
 		updater.dispose();
@@ -503,18 +524,11 @@ test("the download falls back to the next source when the first fails", async ()
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
 		fetchImpl: async (url) => {
 			const u = String(url);
-			if (u === LATEST.npm) return npmManifest("0.3.0", "https://example.test/npm.tgz");
-			if (u === LATEST.mirror) return npmManifest("0.3.0", "https://example.test/mirror.tgz");
-			if (u === LATEST.github) return { ok: false, status: 500, text: async () => "" };
-			if (u === "https://example.test/npm.tgz") {
-				downloads.push(u);
-				return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) };
-			}
-			if (u === "https://example.test/mirror.tgz") {
-				downloads.push(u);
-				return { ok: true, arrayBuffer: async () => tarball };
-			}
-			throw new Error(`unexpected fetch: ${u}`);
+			if (u === LATEST.npm) return npmManifest("0.3.0", NPM_TARBALL, tarball);
+			if (u === LATEST.mirror) return npmManifest("0.3.0", MIRROR_TARBALL, tarball);
+			if (u === LATEST.github) return failed();
+			downloads.push(u);
+			return u === NPM_TARBALL ? failed() : tarballResponse(tarball);
 		},
 		execImpl: async () => { throw new Error("must not run git"); },
 		timers,
@@ -525,7 +539,7 @@ test("the download falls back to the next source when the first fails", async ()
 		const state = await updater.checkNow(true);
 		assert.equal(state.status, "updated");
 		assert.equal(state.version, "0.3.0");
-		assert.deepEqual(downloads, ["https://example.test/npm.tgz", "https://example.test/mirror.tgz"]);
+		assert.deepEqual(downloads, [NPM_TARBALL, MIRROR_TARBALL]);
 		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "new index");
 	} finally {
 		updater.dispose();
@@ -541,7 +555,7 @@ test("every source failing the check reports an error instead of an update", asy
 		packageName: "dsh-multi-provider-usage",
 		currentVersion: "0.2.5",
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
-		fetchImpl: async () => ({ ok: false, status: 500, text: async () => "" }),
+		fetchImpl: async () => failed(),
 		execImpl: async () => { throw new Error("must not run git"); },
 		timers,
 		detect: () => ({ kind: "package", checkout: null }),
@@ -572,10 +586,11 @@ test("a local write failure stops the source chain instead of retrying", { skip:
 		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
 		fetchImpl: async (url) => {
 			const u = String(url);
-			if (u === LATEST.npm) return npmManifest("0.3.0", "https://example.test/npm.tgz");
-			if (u === LATEST.mirror || u === LATEST.github) return { ok: false, status: 500, text: async () => "" };
+			if (u === LATEST.npm) return npmManifest("0.3.0", NPM_TARBALL, tarball);
+			if (u === LATEST.mirror) return npmManifest("0.3.0", MIRROR_TARBALL, tarball);
+			if (u === LATEST.github) return failed();
 			downloads.push(u);
-			return { ok: true, arrayBuffer: async () => tarball };
+			return tarballResponse(tarball);
 		},
 		execImpl: async () => { throw new Error("must not run git"); },
 		timers,
@@ -595,4 +610,310 @@ test("a local write failure stops the source chain instead of retrying", { skip:
 		updater.dispose();
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("only plain X.Y.Z strings count as installable releases", () => {
+	assert.equal(isReleaseVersion("1.2.3"), true);
+	assert.equal(isReleaseVersion("v1.2.3"), true);
+	assert.equal(isReleaseVersion("1.2.3-rc.1"), false, "prereleases are never auto-installed");
+	assert.equal(isReleaseVersion("1.2.3+build.1"), false);
+	assert.equal(isReleaseVersion("1.2"), false);
+	assert.equal(isReleaseVersion(""), false);
+	assert.equal(isReleaseVersion(null), false);
+});
+
+test("verifyIntegrity accepts sha512 and sha1 metadata and rejects other bytes", () => {
+	const body = Buffer.from("release bytes");
+	assert.equal(verifyIntegrity(body, { integrity: integrityOf(body) }), true);
+	assert.equal(verifyIntegrity(body, { shasum: createHash("sha1").update(body).digest("hex") }), true);
+	assert.equal(verifyIntegrity(body, { integrity: integrityOf(Buffer.from("other bytes")) }), false);
+	assert.equal(verifyIntegrity(body, { integrity: "sha512-not-base64!" }), false);
+	assert.equal(verifyIntegrity(body, {}), false, "no metadata never passes");
+});
+
+test("parseTarball refuses a header whose body runs past the buffer", () => {
+	const header = tarEntry("repo-1.0.0/lib/index.js", "content").subarray(0, 512);
+	assert.throws(() => parseTarball(header), /truncated/);
+});
+
+test("applyPackageUpdate removes packaged files the release no longer ships", async () => {
+	const dir = packageDir();
+	mkdirSync(join(dir, "lib", "legacy"));
+	writeFileSync(join(dir, "lib", "legacy", "old-module.js"), "stale");
+	mkdirSync(join(dir, "docs"));
+	writeFileSync(join(dir, "docs", "old.png"), "stale");
+	try {
+		const tarball = releaseTarball("0.3.0");
+		await applyPackageUpdate({
+					packageDir: dir,
+					tarballUrl: NPM_TARBALL,
+					integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }],
+					fetchImpl: async () => tarballResponse(tarball),
+					packageName: "dsh-multi-provider-usage",
+					expectVersion: "0.3.0"
+				})
+		assert.equal(existsSync(join(dir, "lib", "legacy")), false, "modules dropped by the release are deleted");
+		assert.equal(existsSync(join(dir, "docs", "old.png")), false);
+		assert.equal(readFileSync(join(dir, "docs", "widget.png"), "utf8"), "png");
+		assert.equal(readFileSync(join(dir, "extras.txt"), "utf8"), "keep me", "unrelated files survive");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("applyPackageUpdate refuses to install without integrity metadata or over HTTP", async () => {
+	const dir = packageDir();
+	try {
+		const tarball = releaseTarball("0.3.0");
+		const base = { packageDir: dir, fetchImpl: async () => tarballResponse(tarball), expectVersion: "0.3.0" };
+		await assert.rejects(applyPackageUpdate({ ...base, tarballUrl: NPM_TARBALL }), /integrity metadata/);
+		await assert.rejects(
+			applyPackageUpdate({ ...base, tarballUrl: "http://registry.npmjs.org/x.tgz", integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }] }),
+			/HTTPS/
+		);
+		await assert.rejects(
+			applyPackageUpdate({ ...base, tarballUrl: NPM_TARBALL, integrityChecks: [{ label: "npm", integrity: integrityOf(tarball) }], expectVersion: "0.4.0-rc.1" }),
+			/plain X\.Y\.Z/
+		);
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index", "nothing is written");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("applyPackageUpdate rejects bytes that fail the published integrity", async () => {
+	const dir = packageDir();
+	try {
+		const tarball = releaseTarball("0.3.0");
+		await assert.rejects(
+			applyPackageUpdate({
+				packageDir: dir,
+				tarballUrl: NPM_TARBALL,
+				integrityChecks: [{ label: "npm", integrity: integrityOf(Buffer.from("a different tarball")) }],
+				fetchImpl: async () => tarballResponse(tarball),
+				packageName: "dsh-multi-provider-usage",
+				expectVersion: "0.3.0"
+			}),
+			/failed the npm integrity check/
+		);
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index", "tampered bytes never reach the package");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("applyPackageUpdate stops streaming as soon as the size cap is exceeded", async () => {
+	const dir = packageDir();
+	let cancelled = false;
+	const chunks = [Buffer.alloc(700), Buffer.alloc(700), Buffer.alloc(700)];
+	const streaming = {
+		ok: true,
+		headers: { get: () => null },
+		body: {
+			getReader: () => ({
+				read: async () => (chunks.length > 0 ? { done: false, value: chunks.shift() } : { done: true, value: undefined }),
+				cancel: async () => {
+					cancelled = true;
+				},
+				releaseLock() {}
+			})
+		}
+	};
+	try {
+		await assert.rejects(
+			applyPackageUpdate({
+				packageDir: dir,
+				tarballUrl: NPM_TARBALL,
+				integrityChecks: [{ label: "npm", integrity: "sha512-AAAA" }],
+				fetchImpl: async () => streaming,
+				expectVersion: "0.3.0",
+				maxBytes: 1024
+			}),
+			/larger than 1024 bytes/
+		);
+		assert.equal(cancelled, true, "the download is cancelled, not just discarded");
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a release only one source reports is held back until a second source confirms it", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	const downloads = [];
+	let clock = 2_000_000;
+	let checks = 0;
+	const sources = releaseSources({ npm: npmManifest("0.3.0", NPM_TARBALL, tarball), mirror: failed(), github: failed(), tarball, onDownload: (url) => downloads.push(url) });
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: async (url) => {
+			checks += 1;
+			return sources(url);
+		},
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => clock
+	});
+	try {
+		const state = await updater.checkNow(true);
+		assert.equal(state.status, "unconfirmed");
+		assert.equal(state.latestVersion, "0.3.0");
+		assert.match(state.message, /only by npm/);
+		assert.equal(state.restartRequired, false);
+		assert.deepEqual(downloads, [], "nothing is downloaded on a single opinion");
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index");
+		assert.equal(checks, 3);
+
+		// Asked again after an hour rather than after the full interval.
+		clock += 30 * 60_000;
+		await updater.checkNow(false);
+		assert.equal(checks, 3, "inside the hour: no network call");
+		clock += 31 * 60_000;
+		const later = await updater.checkNow(false);
+		assert.equal(checks, 6, "the retry happened");
+		assert.equal(later.status, "unconfirmed", "the mirror still answers with an error");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+
+test("a source reporting a version nobody else has cannot push it", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("9.9.9");
+	const downloads = [];
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.2.5", "https://registry.npmjs.org/dsh-multi-provider-usage/-/dsh-multi-provider-usage-0.2.5.tgz", tarball),
+			mirror: npmManifest("9.9.9", MIRROR_TARBALL, tarball),
+			github: githubRelease("0.2.5"),
+			tarball,
+			onDownload: (url) => downloads.push(url)
+		}),
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => 2_000_000
+	});
+	try {
+		const state = await updater.checkNow(true);
+		assert.equal(state.status, "unconfirmed");
+		assert.equal(state.latestVersion, "9.9.9");
+		assert.match(state.message, /only by npmmirror/);
+		assert.deepEqual(downloads, []);
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+
+test("two registries that disagree about the bytes for the same version block the install", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("0.3.0");
+	const otherBuild = jsonResponse({ version: "0.3.0", dist: { tarball: MIRROR_TARBALL, integrity: integrityOf(Buffer.from("a different build")) } });
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.3.0", NPM_TARBALL, tarball),
+			mirror: otherBuild,
+			github: githubRelease("0.3.0"),
+			tarball
+		}),
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => 2_000_000
+	});
+	try {
+		const state = await updater.checkNow(true);
+		assert.equal(state.status, "available");
+		assert.match(state.message, /failed the (npm|npmmirror) integrity check/);
+		assert.match(state.message, /all sources/);
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+
+test("a prerelease is never auto-installed even when every source offers it", async () => {
+	const dir = packageDir();
+	const tarball = releaseTarball("0.4.0-rc.1");
+	const downloads = [];
+	const updater = startAutoUpdate({
+		packageDir: dir,
+		profileDir: "/tmp/profile",
+		packageName: "dsh-multi-provider-usage",
+		currentVersion: "0.2.5",
+		getConfig: () => ({ autoUpdate: true, autoUpdateCheckHours: 6 }),
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.4.0-rc.1", NPM_TARBALL, tarball),
+			mirror: npmManifest("0.4.0-rc.1", MIRROR_TARBALL, tarball),
+			github: jsonResponse({ tag_name: "v0.4.0-rc.1" }),
+			tarball,
+			onDownload: (url) => downloads.push(url)
+		}),
+		execImpl: async () => { throw new Error("must not run git"); },
+		timers,
+		detect: () => ({ kind: "package", checkout: null }),
+		now: () => 2_000_000
+	});
+	try {
+		const state = await updater.checkNow(true);
+		assert.equal(state.status, "error", "no source produced an installable release");
+		assert.match(state.message, /no usable release version/);
+		assert.match(state.message, /no usable tag/);
+		assert.deepEqual(downloads, []);
+		assert.equal(readFileSync(join(dir, "lib", "index.js"), "utf8"), "old index");
+	} finally {
+		updater.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+
+test("a registry manifest without integrity metadata is not trusted", async () => {
+	const tarball = releaseTarball("0.3.0");
+	const noIntegrity = jsonResponse({ version: "0.3.0", dist: { tarball: NPM_TARBALL } });
+	const release = await resolvePackageRelease({
+		packageName: "dsh-multi-provider-usage",
+		fetchImpl: releaseSources({ npm: noIntegrity, mirror: noIntegrity, github: githubRelease("0.3.0"), tarball })
+	});
+	assert.equal(release.confirmed, false, "GitHub alone cannot confirm a release");
+	assert.match(release.reason, /only by GitHub/);
+	assert.equal(release.integrityChecks, undefined);
+});
+
+test("resolvePackageRelease ignores a dist.tarball that leaves the registry hosts", async () => {
+	const tarball = releaseTarball("0.3.0");
+	const release = await resolvePackageRelease({
+		packageName: "dsh-multi-provider-usage",
+		fetchImpl: releaseSources({
+			npm: npmManifest("0.3.0", "https://evil.example/dsh.tgz", tarball),
+			mirror: npmManifest("0.3.0", MIRROR_TARBALL, tarball),
+			github: failed(),
+			tarball
+		})
+	});
+	assert.equal(release.confirmed, true);
+	assert.deepEqual(release.tarballUrls, [NPM_TARBALL, MIRROR_TARBALL], "the canonical registry URL replaces a foreign tarball URL");
 });

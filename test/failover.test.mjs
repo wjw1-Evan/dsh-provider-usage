@@ -362,12 +362,13 @@ test("auto discovery picks a similar model on another subscription with no confi
 	assert.match(JSON.stringify(chunks), /fallback:command-code\/deepseek-v4.1-flash/);
 	const status = h.failover.getStatus();
 	assert.equal(status.auto, true);
+	// F-M1: the chain holds at most one route per usage identity (command-code and glm
+	// subscriptions each appear once even though the catalog lists two models per provider).
 	assert.deepEqual(status.chain.map((route) => `${route.provider}/${route.model}`), [
 		"command-code/deepseek-v4.1-flash",
-		"zai-coding-cn/glm-5.3-flash",
-		"command-code/deepseek-v4.1",
-		"zai-coding-cn/glm-5.4"
+		"zai-coding-cn/glm-5.3-flash"
 	]);
+	assert.deepEqual(status.chain.map((route) => route.usage), ["command-code", "glm"]);
 });
 
 test("image and oversized requests skip routes that cannot serve them", async () => {

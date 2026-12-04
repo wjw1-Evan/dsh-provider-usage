@@ -22,6 +22,10 @@ private func localized(_ chinese: String, _ english: String) -> String {
 	return code.hasPrefix("zh") ? chinese : english
 }
 
+private let logRotationBytes = 5 * 1024 * 1024
+private let sIfmt: mode_t = 0o170000
+private let sIfreg: mode_t = 0o100000
+
 private func logLine(_ message: String) {
 	let stamp = ISO8601DateFormatter().string(from: Date())
 	let line = "[shell] \(stamp) \(message)\n"
@@ -31,27 +35,57 @@ private func logLine(_ message: String) {
 	// trail so the status command and support reports can see shell failures.
 	let directory = desktopDirectory()
 	ensureDirectory(directory)
-	let file = directory.appendingPathComponent("desktop.log")
-	if !FileManager.default.fileExists(atPath: file.path) {
-		FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+	appendLog(data, to: directory.appendingPathComponent("desktop.log"), rotate: true)
+}
+
+// Open with O_NOFOLLOW so a planted symlink cannot redirect the log (and
+// whatever the shell writes into it) elsewhere, and write only to a regular
+// file owned by the current user. Rotate once the file passes 5 MB.
+private func appendLog(_ data: Data, to file: URL, rotate: Bool) {
+	let descriptor = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, mode_t(0o600))
+	guard descriptor >= 0 else { return }
+	var info = stat()
+	guard fstat(descriptor, &info) == 0, (info.st_mode & sIfmt) == sIfreg, info.st_uid == getuid() else {
+		close(descriptor)
+		return
 	}
-	if let handle = try? FileHandle(forWritingTo: file) {
-		defer { try? handle.close() }
-		try? handle.seekToEnd()
-		try? handle.write(contentsOf: data)
+	if Int(info.st_size) + data.count > logRotationBytes {
+		close(descriptor)
+		guard rotate else { return }
+		let rotated = file.path + ".1"
+		unlink(rotated)
+		rename(file.path, rotated)
+		appendLog(data, to: file, rotate: false)
+		return
 	}
+	data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+		guard let base = raw.baseAddress, raw.count > 0 else { return }
+		var offset = 0
+		while offset < raw.count {
+			let written = write(descriptor, base + offset, raw.count - offset)
+			if written <= 0 { break }
+			offset += written
+		}
+	}
+	close(descriptor)
 }
 
 private func desktopDirectory() -> URL {
 	let environment = ProcessInfo.processInfo.environment
+	let fallback = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(".dsh-provider-usage")
 	if let override = environment["DSH_PROVIDER_USAGE_HOME"], !override.isEmpty {
 		let expanded = (override as NSString).expandingTildeInPath
 		if expanded.hasPrefix("/") {
 			return URL(fileURLWithPath: expanded, isDirectory: true)
 		}
+		// A relative override is appended to the real home directory. Refuse any
+		// traversal so a stray "../.." cannot move the log, runtime.json or the lock.
+		if expanded.split(separator: "/").contains("..") || expanded.contains("\\") {
+			return fallback
+		}
 		return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(expanded)
 	}
-	return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent(".dsh-provider-usage")
+	return fallback
 }
 
 private func ensureDirectory(_ url: URL) {
@@ -66,6 +100,33 @@ private func isExecutableFile(_ path: String) -> Bool {
 private func isRegularFile(_ path: String) -> Bool {
 	var isDirectory: ObjCBool = false
 	return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+}
+
+// Directories the shell accepts executables from: system package managers,
+// and the user's own home (nvm, volta, fnm and friends install there).
+private let trustedExecutablePrefixes = [
+	"/opt/", "/usr/local/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/Library/"
+]
+
+/// Files the shell runs with the user's credentials must be regular files
+/// that neither group nor others can write, owned by this user or root,
+/// judged after resolving symlinks (Homebrew's bin/node is one).
+private func trustedFileInfo(_ path: String) -> (path: String, info: stat)? {
+	let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+	var info = stat()
+	guard stat(resolved, &info) == 0 else { return nil }
+	guard (info.st_mode & sIfmt) == sIfreg, info.st_mode & 0o022 == 0, info.st_uid == getuid() || info.st_uid == 0 else { return nil }
+	return (resolved, info)
+}
+
+private func isUnderTrustedPrefix(_ resolved: String) -> Bool {
+	let home = NSHomeDirectory() + "/"
+	return resolved.hasPrefix(home) || trustedExecutablePrefixes.contains { resolved.hasPrefix($0) }
+}
+
+private func isTrustedExecutable(_ path: String) -> Bool {
+	guard isExecutableFile(path), let info = trustedFileInfo(path) else { return false }
+	return isUnderTrustedPrefix(info.path)
 }
 
 private struct RuntimeInfo: Decodable {
@@ -118,9 +179,27 @@ private func resolveLaunchPlan() throws -> LaunchPlan {
 			"The local server script does not exist: \(serverPath)\nRe-run npm run desktop:install."
 		))
 	}
+	// The shell runs this file with the user's credentials. It must live in the
+	// app bundle or in the package directory the installer recorded, be a
+	// regular file owned by this user (or root) that others cannot write.
+	guard let server = trustedFileInfo(serverPath) else {
+		throw LaunchFailure(message: localized(
+			"本地服务脚本不可信（所有者或权限异常）：\(serverPath)\n请重新运行 npm run desktop:install。",
+			"The local server script is not trusted (owner or permissions): \(serverPath)\nRe-run npm run desktop:install."
+		))
+	}
+	let packageDir = runtime?.packageDir.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).resolvingSymlinksInPath().path } ?? ""
+	let bundleRoot = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+	func inside(_ root: String) -> Bool { root != "/" && (server.path == root || server.path.hasPrefix(root + "/")) }
+	guard inside(bundleRoot) || inside(packageDir) else {
+		throw LaunchFailure(message: localized(
+			"本地服务脚本位于未知位置：\(server.path)",
+			"The local server script is outside the app bundle and the recorded package directory: \(server.path)"
+		))
+	}
 
 	var nodePath = runtime?.nodePath ?? ""
-	if !isExecutableFile(nodePath) {
+	if !isTrustedExecutable(nodePath) {
 		let candidates = [
 			ProcessInfo.processInfo.environment["DSH_NODE_EXECUTABLE"] ?? "",
 			"/opt/homebrew/bin/node",
@@ -128,7 +207,7 @@ private func resolveLaunchPlan() throws -> LaunchPlan {
 			"/usr/bin/node",
 			"/opt/homebrew/opt/node/bin/node"
 		]
-		nodePath = candidates.first(where: { !$0.isEmpty && isExecutableFile($0) }) ?? ""
+		nodePath = candidates.first(where: { !$0.isEmpty && isTrustedExecutable($0) }) ?? ""
 	}
 	guard !nodePath.isEmpty else {
 		throw LaunchFailure(message: localized(
@@ -179,6 +258,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 	private var stdoutBuffer = ""
 	private var stderrBuffer = ""
 	private var serverPort: Int?
+	/// Per-launch bearer token from the server's READY line. It is handed to the
+	/// panel through a user script and is never written to the log file.
+	private var serverToken = ""
 	private var isQuitting = false
 	private var restartCount = 0
 	private var hasRevealedPanel = false
@@ -188,7 +270,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 	private var refreshItem: NSMenuItem?
 	private var settingsItem: NSMenuItem?
 	private var sizeItem: NSMenuItem?
-	private var browserItem: NSMenuItem?
 	private var restartItem: NSMenuItem?
 	private var quitItem: NSMenuItem?
 
@@ -197,7 +278,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 		buildStatusItem()
 		buildPanel()
 		installDragMonitor()
-		installResizeGlobalMonitor()
 		let center = DistributedNotificationCenter.default()
 		showObserver = center.addObserver(forName: showNotificationName, object: nil, queue: .main) { [weak self] _ in
 			self?.showPanel()
@@ -271,10 +351,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 		menu.addItem(size)
 
 		menu.addItem(NSMenuItem.separator())
-
-		let browser = menuItem(localized("在浏览器中打开", "Open in Browser"), #selector(openInBrowser))
-		browserItem = browser
-		menu.addItem(browser)
+		// "Open in Browser" is gone on purpose: the local API now requires the
+		// per-launch token that only this shell holds, so a browser tab could
+		// never talk to the backend.
 
 		let restart = menuItem(localized("重新启动服务", "Restart Server"), #selector(restartServer))
 		restartItem = restart
@@ -306,7 +385,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 		}
 		let serverReady = serverPort != nil && webView?.url != nil
 		refreshItem?.isEnabled = serverReady
-		browserItem?.isEnabled = serverPort != nil
 		settingsItem?.isEnabled = true
 		sizeItem?.isEnabled = manualSize
 		restartItem?.isEnabled = true
@@ -337,10 +415,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 		resetPanelSize()
 	}
 
-	@objc private func openInBrowser() {
-		guard let port = serverPort, let url = URL(string: "http://127.0.0.1:\(port)/") else { return }
-		NSWorkspace.shared.open(url)
-	}
 
 	@objc private func restartServer() {
 		guard !isQuitting else { return }
@@ -536,6 +610,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 		// stale for synthetic clicks and for the very first event after launch.
 		let startMouse = origin
 		resizeSession = ResizeSession(startFrame: panel.frame, startMouse: startMouse)
+		// The global monitor is only needed while a drag is in progress; a
+		// permanent one keeps the shell subscribed to every app's mouse events.
+		if resizeGlobalMonitor == nil { installResizeGlobalMonitor() }
 		panel.makeKey()
 		// Switch the page from content-height to viewport-height before the
 		// first drag delta. Otherwise the footer would keep moving while the
@@ -563,14 +640,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 	private func finishResize() {
 		guard resizeSession != nil, let panel else { return }
 		resizeSession = nil
+		releaseResizeGlobalMonitor()
 		savePanelGeometry()
 		savePanelPosition()
 		logLine("resize finished: \(Int(panel.frame.width))x\(Int(panel.frame.height))")
 	}
 
+	private func releaseResizeGlobalMonitor() {
+		if let monitor = resizeGlobalMonitor {
+			NSEvent.removeMonitor(monitor)
+			resizeGlobalMonitor = nil
+		}
+	}
+
 	private func resetPanelSize() {
 		guard let panel else { return }
 		resizeSession = nil
+		releaseResizeGlobalMonitor()
 		manualSize = false
 		let defaults = UserDefaults.standard
 		defaults.set(false, forKey: "PanelManualSize")
@@ -666,13 +752,48 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
 	// MARK: - Web view
 
+	/// Installs (or replaces) the one user script that exposes the per-launch
+	/// token to the panel as `window.__DSH_DESKTOP_TOKEN__`. Main frame only,
+	/// at document start, so the page's first API call already carries it.
+	private func installTokenScript() {
+		guard let webView, let literal = String(data: try! JSONEncoder().encode(serverToken), encoding: .utf8) else { return }
+		let controller = webView.configuration.userContentController
+		controller.removeAllUserScripts()
+		controller.addUserScript(WKUserScript(
+			source: "window.__DSH_DESKTOP_TOKEN__ = \(literal);\"",
+			injectionTime: .atDocumentStart,
+			forMainFrameOnly: true
+		))
+	}
+
 	private func loadUI(port: Int) {
-		guard let webView, let url = URL(string: "http://127.0.0.1:\(port)/") else { return }
+		guard webView != nil, let url = URL(string: "http://127.0.0.1:\(port)/"), let healthURL = URL(string: "http://127.0.0.1:\(port)/api/health") else { return }
+		guard !serverToken.isEmpty else {
+			showErrorPage(localized("本地服务没有提供访问令牌，请重新启动服务。", "The local service did not provide an access token. Restart the server."))
+			return
+		}
 		logLine("loading UI on port \(port)")
-		var request = URLRequest(url: url)
-		request.cachePolicy = .reloadIgnoringLocalCacheData
-		request.timeoutInterval = 15
-		webView.load(request)
+		// The listening socket can be up before the first request is served, and a
+		// page loaded too early would sit there unable to authenticate. Confirm the
+		// API accepts the token before navigating the web view.
+		var probe = URLRequest(url: healthURL)
+		probe.setValue("Bearer \(serverToken)", forHTTPHeaderField: "Authorization")
+		probe.timeoutInterval = 5
+		let session = URLSession(configuration: URLSessionConfiguration.ephemeral)
+		let task = session.dataTask(with: probe) { [weak self] _, response, _ in
+			DispatchQueue.main.async {
+				guard let self, self.serverPort == port else { return }
+				if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+					var request = URLRequest(url: url)
+					request.cachePolicy = .reloadIgnoringLocalCacheData
+					request.timeoutInterval = 15
+					self.webView?.load(request)
+				} else {
+					self.showErrorPage(localized("本地服务未通过健康检查。请从状态栏菜单选择“重新启动服务”。", "The local service failed its health check. Use “Restart Server” from the status menu."))
+				}
+			}
+		}
+		task.resume()
 	}
 
 	func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -698,32 +819,60 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
 	func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
 		guard !isQuitting else { return }
+		// WebKit killed the content process (memory pressure, crash). The page
+		// state is gone, so reload from the server; if there is no server
+		// (it died underneath us) start one instead of leaving a blank panel.
+		logLine("web content process terminated; reloading")
 		if let port = serverPort {
 			loadUI(port: port)
+		} else {
+			startServer()
 		}
 	}
 
+	// The panel may only ever show pages from the local server. That holds for
+	// every navigation type (link, script-initiated, form, reload) and for
+	// subframes too, so an injected script cannot park a remote page in an
+	// iframe. Plain link clicks to the outside world go to the default browser.
 	func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
 		guard let url = navigationAction.request.url else {
-			decisionHandler(.allow)
+			decisionHandler(.cancel)
 			return
 		}
 		let scheme = url.scheme?.lowercased() ?? ""
-		if scheme != "http" && scheme != "https" && scheme != "about" {
+		if scheme == "about" {
+			decisionHandler(.allow)
+			return
+		}
+		guard scheme == "http", let port = serverPort else {
 			decisionHandler(.cancel)
 			return
 		}
-		let host = url.host ?? ""
-		if navigationAction.navigationType == .linkActivated && host != "127.0.0.1" && host != "localhost" {
+		let host = (url.host ?? "").lowercased()
+		let isLocal = (host == "127.0.0.1" || host == "localhost" || host == "::1") && (url.port ?? 80) == port
+		if isLocal {
+			decisionHandler(.allow)
+			return
+		}
+		logLine("blocked navigation to \(scheme)://\(host)")
+		if navigationAction.navigationType == .linkActivated {
 			NSWorkspace.shared.open(url)
-			decisionHandler(.cancel)
-			return
 		}
-		decisionHandler(.allow)
+		decisionHandler(.cancel)
 	}
 
 	func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-		guard message.name == "dshDesktop", let body = message.body as? [String: Any], let type = body["type"] as? String else {
+		// Only the panel page itself may drive the shell: the main frame served
+		// from the local server, never an error page, a popup, or a subframe.
+		guard message.name == "dshDesktop", message.frameInfo.isMainFrame, let port = serverPort else { return }
+		let origin = message.frameInfo.securityOrigin
+		let originHost = origin.host.lowercased()
+		let originPort = origin.port
+		guard origin.protocol == "http", originPort == port, originHost == "127.0.0.1" || originHost == "localhost" else {
+			logLine("ignored script message from \(origin.protocol)://\(originHost):\(originPort)")
+			return
+		}
+		guard let body = message.body as? [String: Any], let type = body["type"] as? String else {
 			return
 		}
 		switch type {
@@ -872,14 +1021,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 			let port: Int
 			let pid: Int?
 			let version: String?
+			let token: String?
 		}
 		guard let ready = try? JSONDecoder().decode(Ready.self, from: data), ready.port > 0, ready.port <= 65535 else {
 			return
 		}
+		// Only the READY line (stdout of our own child) carries the token. It is
+		// kept in memory for the health probe and the user script, never logged.
+		guard let token = ready.token, token.count >= 16 else {
+			logLine("server ready line has no usable token; ignoring")
+			return
+		}
+		serverToken = token
 		serverPort = ready.port
 		if let readyVersion = ready.version, !readyVersion.isEmpty {
 			version = readyVersion
 		}
+		installTokenScript()
 		startTimeout?.cancel()
 		startTimeout = nil
 		restartCount = 0
@@ -941,6 +1099,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 			process.terminationHandler = nil
 			if process.isRunning {
 				process.terminate()
+				// Node exits on SIGTERM promptly, but a wedged child must not outlive
+				// the shell (it would keep the port and the lock). Escalate after a
+				// grace period.
+				let pid = process.processIdentifier
+				DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+					if kill(pid, 0) == 0 {
+						_ = kill(pid, SIGKILL)
+					}
+				}
 			}
 		}
 		serverProcess = nil

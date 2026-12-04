@@ -9,6 +9,9 @@ import { join, resolve } from "node:path";
 import {
 	DESKTOP_DEFAULTS,
 	applyDesktopSettings,
+	isValidApiKeyEnvName,
+	isValidBaseUrl,
+	isValidFilePath,
 	loadDesktopConfig,
 	normalizeDesktopConfig,
 	publicDesktopConfig,
@@ -115,6 +118,53 @@ test("settings patches are whitelisted and credentials are never writable throug
 	assert.equal(Object.hasOwn(next, "notAField"), false);
 });
 
+test("URL, env-name and path fields reject values that would redirect credentials", () => {
+	const defaults = DESKTOP_DEFAULTS;
+
+	// Pasted secrets, shell syntax, or anything that is not an identifier.
+	for (const bad of ["sk-live-abc", "MY KEY=x", "A-B", "1ABC", "", "TO\tKEN", "a".repeat(200)]) {
+		assert.equal(isValidApiKeyEnvName(bad), false, bad);
+		assert.equal(normalizeDesktopConfig({ glmApiKeyEnv: bad }).glmApiKeyEnv, defaults.glmApiKeyEnv, bad);
+	}
+	assert.equal(isValidApiKeyEnvName("_ok_NAME2"), true);
+	assert.equal(normalizeDesktopConfig({ glmApiKeyEnv: "  ZAI_TOKEN  " }).glmApiKeyEnv, "ZAI_TOKEN");
+
+	// Plain http off the loopback, embedded credentials, queries and fragments.
+	for (const bad of ["http://api.example.com", "https://user:pw@api.example.com", "https://api.example.com?x=1", "https://api.example.com/#frag", "ftp://api.example.com", "api.example.com", "https://", "javascript:alert(1)"]) {
+		assert.equal(isValidBaseUrl(bad), false, bad);
+		assert.equal(normalizeDesktopConfig({ commandCodeBaseUrl: bad }).commandCodeBaseUrl, defaults.commandCodeBaseUrl, bad);
+	}
+	assert.equal(isValidBaseUrl("https://api.example.com/v1"), true);
+	assert.equal(isValidBaseUrl("http://127.0.0.1:8080/v1"), true, "loopback development endpoints may use http");
+	assert.equal(isValidBaseUrl("http://localhost:8080"), true);
+	assert.equal(normalizeDesktopConfig({ glmBaseUrl: "http://evil.example" }).glmBaseUrl, "", "an invalid GLM URL falls back to the built-in regions");
+	assert.equal(normalizeDesktopConfig({ glmBaseUrl: "https://glm.example///" }).glmBaseUrl, "https://glm.example");
+
+	// Relative or control-character paths for the files the server would read.
+	for (const bad of ["relative/opencode.db", "./x.db", "/tmp/x\ny", "~/../etc/passwd\u0000", "/tmp/x\u007f"]) {
+		assert.equal(isValidFilePath(bad), false, bad);
+		assert.equal(normalizeDesktopConfig({ opencodeConsoleDbFile: bad }).opencodeConsoleDbFile, defaults.opencodeConsoleDbFile, bad);
+	}
+	assert.equal(isValidFilePath(""), true, "empty disables the file source");
+	assert.equal(isValidFilePath("/Users/me/.local/share/opencode/opencode.db"), true);
+	assert.equal(isValidFilePath("~/.local/share/opencode/opencode.db"), true);
+	assert.equal(normalizeDesktopConfig({ opencodeConsoleAuthFile: "~/.config/opencode/auth.json" }).opencodeConsoleAuthFile, "~/.config/opencode/auth.json");
+
+	// The same rules apply to patches that arrive through the settings API.
+	const patched = applyDesktopSettings(normalizeDesktopConfig({}), {
+		glmApiKeyEnv: "sk-live-abc",
+		glmBaseUrl: "http://evil.example",
+		opencodeConsoleDbFile: "relative.db",
+		opencodeConsoleOrgId: "org-1\ninjected",
+		cacheMs: 12345
+	});
+	assert.equal(patched.glmApiKeyEnv, defaults.glmApiKeyEnv);
+	assert.equal(patched.glmBaseUrl, "");
+	assert.equal(patched.opencodeConsoleDbFile, "");
+	assert.equal(patched.opencodeConsoleOrgId, "");
+	assert.equal(patched.cacheMs, 12345, "valid fields in the same patch still apply");
+});
+
 test("settings round-trip through a 0600 file and the public view hides credentials", async () => {
 	await withHome((home) => {
 		const config = normalizeDesktopConfig({
@@ -180,6 +230,22 @@ test("YAML credential refs accept quoted, plain, JSON and empty values", () => {
 
 	assert.deepEqual(parseCredentialRefs('{"refs":{"A_KEY":"one","B_KEY":2}}'), { A_KEY: "one", B_KEY: "2" });
 	assert.deepEqual(parseCredentialRefs("not yaml at all"), {});
+});
+
+test("YAML refs ignore nested children and stop at the end of the mapping", () => {
+	const yaml = [
+		"version: 1",
+		"refs:",
+		"  ZAI_API_KEY: sk-glm",
+		"  OPENCODE_CONSOLE_TOKEN:",
+		"    value: sk-console",
+		"    note: nested",
+		"  COMMANDCODE_API_KEY: 'sk-cc'",
+		"accounts:",
+		"  - name: work",
+		"    key: not-a-ref"
+	].join("\n");
+	assert.deepEqual(parseCredentialRefs(yaml), { ZAI_API_KEY: "sk-glm", COMMANDCODE_API_KEY: "sk-cc" });
 });
 
 test("credential resolution prefers overrides, then the environment, then the DSH store", async () => {

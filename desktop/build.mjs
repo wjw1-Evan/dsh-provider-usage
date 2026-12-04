@@ -9,8 +9,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DESKTOP_DIR = dirname(fileURLToPath(import.meta.url));
@@ -18,10 +19,64 @@ export const PACKAGE_DIR = dirname(DESKTOP_DIR);
 export const BUILD_DIR = join(DESKTOP_DIR, "build");
 export const APP_BUNDLE_NAME = "DSH Provider Usage.app";
 export const APP_EXECUTABLE_NAME = "DSHProviderUsage";
+export const BUNDLE_IDENTIFIER = "com.dsh.provider-usage.desktop";
 
 /** @param {string} [root] */
 export function defaultAppPath(root = PACKAGE_DIR) {
 	return join(root, "desktop", "build", APP_BUNDLE_NAME);
+}
+
+/** Escape text for an XML text node (Info.plist values). @param {string} text */
+export function xmlEscape(text) {
+	return String(text).replace(/[<>&'"]/g, (ch) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[ch]);
+}
+
+/** @param {string} plistPath */
+function readBundleIdentifier(plistPath) {
+	try {
+		const match = /<key>CFBundleIdentifier<\/key>\s*<string>([^<]*)<\/string>/.exec(readFileSync(plistPath, "utf8"));
+		return match ? match[1].trim() : "";
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * Resolve and vet an --output path before anything is deleted or written.
+ *
+ * Refused: the filesystem root, the user's home directory (or any of its
+ * ancestors), a path inside the source tree that is not an .app bundle, an
+ * existing path that is not a bundle (file, symlink, plain directory), and an
+ * existing bundle that belongs to another application.
+ *
+ * @param {string} output
+ * @param {{ root?: string, home?: string }} [options]
+ * @returns {string} the absolute output path
+ */
+export function validateOutputPath(output, options = {}) {
+	if (typeof output !== "string" || output.trim() === "") throw new Error("output path is empty");
+	const root = resolve(options.root ?? PACKAGE_DIR);
+	const home = resolve(options.home ?? homedir());
+	const target = resolve(output);
+	if (target === sep || home === target || home.startsWith(target + sep)) {
+		throw new Error("refusing output " + target + ": it is the home directory or one of its ancestors");
+	}
+	const insideSource = target === root || target.startsWith(root + sep);
+	if (!target.endsWith(".app")) {
+		throw new Error("output must be an .app bundle path" + (insideSource ? " (it is inside the source tree)" : "") + ": " + target);
+	}
+	if (existsSync(target)) {
+		const stat = lstatSync(target);
+		const plistPath = join(target, "Contents", "Info.plist");
+		if (stat.isSymbolicLink()) throw new Error("refusing output " + target + ": it is a symlink; pass the real path instead");
+		if (!stat.isDirectory()) throw new Error("refusing output " + target + ": it exists and is not a directory");
+		if (!existsSync(plistPath)) throw new Error("refusing output " + target + ": it exists and is not an .app bundle");
+		const identifier = readBundleIdentifier(plistPath);
+		if (identifier !== BUNDLE_IDENTIFIER) {
+			throw new Error("refusing output " + target + ": existing bundle belongs to " + (identifier || "an unknown application"));
+		}
+	}
+	return target;
 }
 
 function readPackageVersion(root) {
@@ -43,7 +98,8 @@ function run(command, args, options = {}) {
 	}
 }
 
-function infoPlist(version) {
+/** @param {string} version */
+export function infoPlist(version) {
 	return [
 		'<?xml version="1.0" encoding="UTF-8"?>',
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -54,9 +110,9 @@ function infoPlist(version) {
 		'	<key>CFBundleDisplayName</key>',
 		'	<string>DSH Provider Usage</string>',
 		'	<key>CFBundleExecutable</key>',
-		'	<string>' + APP_EXECUTABLE_NAME + '</string>',
+		'	<string>' + xmlEscape(APP_EXECUTABLE_NAME) + '</string>',
 		'	<key>CFBundleIdentifier</key>',
-		'	<string>com.dsh.provider-usage.desktop</string>',
+		'	<string>' + xmlEscape(BUNDLE_IDENTIFIER) + '</string>',
 		'	<key>CFBundleInfoDictionaryVersion</key>',
 		'	<string>6.0</string>',
 		'	<key>CFBundleName</key>',
@@ -64,9 +120,9 @@ function infoPlist(version) {
 		'	<key>CFBundlePackageType</key>',
 		'	<string>APPL</string>',
 		'	<key>CFBundleShortVersionString</key>',
-		'	<string>' + version + '</string>',
+		'	<string>' + xmlEscape(version) + '</string>',
 		'	<key>CFBundleVersion</key>',
-		'	<string>' + version + '</string>',
+		'	<string>' + xmlEscape(version) + '</string>',
 		'	<key>LSMinimumSystemVersion</key>',
 		'	<string>12.0</string>',
 		'	<key>LSMultipleInstancesProhibited</key>',
@@ -100,12 +156,11 @@ export function buildDesktopApp(options = {}) {
 	}
 	const root = resolve(options.root ?? PACKAGE_DIR);
 	const version = options.version ?? readPackageVersion(root);
-	const output = resolve(options.output ?? defaultAppPath(root));
+	const output = validateOutputPath(options.output ?? defaultAppPath(root), { root });
 	const resourceDir = join(output, "Contents", "Resources");
 	const macosDir = join(output, "Contents", "MacOS");
 	const executablePath = join(macosDir, APP_EXECUTABLE_NAME);
 
-	if (!output.endsWith(".app")) throw new Error("output must be an .app bundle path");
 	if (!existsSync(join(root, "desktop", "server.mjs"))) {
 		throw new Error("desktop/server.mjs is missing");
 	}

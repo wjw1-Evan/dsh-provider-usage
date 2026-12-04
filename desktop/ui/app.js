@@ -64,6 +64,7 @@
 			"status.cached": "显示缓存数据",
 			"status.noProviders": "未启用任何供应商",
 			"status.offline": "网络不可用，保留上次结果",
+		"status.unauthorized": "未授权：请在 DSH Provider Usage 桌面应用中打开此页面",
 			"status.updated": "更新于 {time}",
 			"chip.cached": "缓存",
 			"chip.error": "错误",
@@ -149,6 +150,7 @@
 			"status.cached": "Showing cached results",
 			"status.noProviders": "No providers enabled",
 			"status.offline": "Network unavailable — keeping the last results",
+		"status.unauthorized": "Unauthorized: open this page inside the desktop app",
 			"status.updated": "Updated {time}",
 			"chip.cached": "Cached",
 			"chip.error": "Error",
@@ -232,6 +234,9 @@
 		fetchError: null,
 		refreshing: false,
 		inflight: null,
+		inflightForce: false,
+		rerun: null,
+		unauthorized: false,
 		lastFetch: 0,
 		timer: null,
 		toastTimer: null,
@@ -274,6 +279,27 @@
 			if (String(value).toLowerCase().indexOf("zh") === 0) return "zh";
 		}
 		return "en";
+	}
+
+	const PANEL_MODES = ["floating", "desktop"];
+	const DEFAULT_PANEL_MODE = "floating";
+	const LOCALES = ["auto", "zh", "en"];
+
+	// Display preferences come back from the server (which persists whatever the
+	// client last sent) and are forwarded to the native shell or echoed back in
+	// later PATCHes, so they are clamped to known values on this side as well.
+	function normalizePanelMode(value) {
+		return PANEL_MODES.indexOf(value) >= 0 ? value : DEFAULT_PANEL_MODE;
+	}
+
+	function normalizeLocale(value) {
+		return LOCALES.indexOf(value) >= 0 ? value : "auto";
+	}
+
+	/** The configured provider order limited to providers this build knows. */
+	function providerOrder() {
+		const order = state.config && Array.isArray(state.config.providerOrder) ? state.config.providerOrder : [];
+		return order.filter((id) => typeof id === "string" && Object.prototype.hasOwnProperty.call(PROVIDER_INDEX, id));
 	}
 
 	function setLanguage(next) {
@@ -387,9 +413,30 @@
 		return Math.min(1800000, Math.max(15000, value));
 	}
 
+	/**
+	 * The desktop shell injects the per-launch API token out of band (a
+	 * WKUserScript, never through the HTML or any JSON response). Read it lazily
+	 * so a value that is not a plain string is simply treated as "no token".
+	 * @returns {string}
+	 */
+	function desktopToken() {
+		const value = window.__DSH_DESKTOP_TOKEN__;
+		const token = typeof value === "string" ? value.trim() : "";
+		// Anything that could fold a header is treated as no token at all; the
+		// request still goes out and the server answers 401.
+		return token && !/[\x00-\x1f\x7f]/.test(token) ? token : "";
+	}
+
+	/** True for the relative API paths this client uses ("/api/…"). */
+	function isApiPath(path) {
+		return typeof path === "string" && path.startsWith("/api/");
+	}
+
 	async function api(path, options) {
 		const init = Object.assign({ cache: "no-store" }, options || {});
 		const headers = Object.assign({}, init.headers || {});
+		const token = desktopToken();
+		if (token && isApiPath(path)) headers["Authorization"] = "Bearer " + token;
 		if (init.method === "POST") headers["X-DSH-Desktop"] = "1";
 		if (init.body && typeof init.body !== "string") {
 			headers["Content-Type"] = "application/json";
@@ -404,7 +451,10 @@
 			payload = null;
 		}
 		if (!response.ok) {
-			const message = payload && (payload.message || payload.error) ? (payload.message || payload.error) : "HTTP " + response.status;
+			let message = payload && (payload.message || payload.error) ? (payload.message || payload.error) : "HTTP " + response.status;
+			// A rejected token is not a transient server error: say so in the
+			// user's language instead of echoing the raw payload.
+			if (response.status === 401) message = t("status.unauthorized");
 			const failure = new Error(message);
 			failure.status = response.status;
 			failure.payload = payload;
@@ -451,7 +501,10 @@
 		let dot = "";
 		let line = t("status.loading");
 
-		if (state.refreshing) {
+		if (state.unauthorized) {
+			dot = "is-err";
+			line = t("status.unauthorized");
+		} else if (state.refreshing) {
 			dot = "is-load";
 			line = usage ? t("status.refreshing") : t("status.loading");
 		} else if (state.fetchError) {
@@ -630,7 +683,7 @@
 	}
 
 	function rankProvider(id) {
-		const order = state.config && Array.isArray(state.config.providerOrder) ? state.config.providerOrder : [];
+		const order = providerOrder();
 		const index = order.indexOf(id);
 		if (index >= 0) return index;
 		const meta = PROVIDER_INDEX[id];
@@ -653,12 +706,16 @@
 		const box = el("div", "empty-state");
 		box.appendChild(el("h2", null, t("status.failed")));
 		box.appendChild(el("p", null, error && error.message ? error.message : t("status.offline")));
-		const button = el("button", "button button-primary", t("provider.retry"));
-		button.type = "button";
-		button.addEventListener("click", () => {
-			refreshUsage({ force: true, manual: true });
-		});
-		box.appendChild(button);
+		// After a rejected token a retry cannot succeed until the page is
+		// reopened from the app, so do not offer the button.
+		if (!state.unauthorized) {
+			const button = el("button", "button button-primary", t("provider.retry"));
+			button.type = "button";
+			button.addEventListener("click", () => {
+				refreshUsage({ force: true, manual: true });
+			});
+			box.appendChild(button);
+		}
 		PROVIDERS_EL.replaceChildren(box);
 		nativePostHeight();
 	}
@@ -690,7 +747,7 @@
 	function scheduleNext() {
 		if (state.timer) clearTimeout(state.timer);
 		state.timer = null;
-		if (document.hidden) return;
+		if (document.hidden || state.unauthorized) return;
 		state.timer = setTimeout(() => {
 			refreshUsage({ force: false });
 		}, refreshInterval());
@@ -700,8 +757,32 @@
 		const settings = options || {};
 		const force = Boolean(settings.force);
 		const manual = Boolean(settings.manual);
-		if (state.inflight) return state.inflight;
+		// Without a valid token the server rejects every request: stop the retry
+		// loop and let only an explicit user action try again.
+		if (state.unauthorized && !manual) return Promise.resolve();
 
+		if (state.inflight) {
+			if (force && !state.inflightForce) {
+				// A user-triggered refresh must not be swallowed by a background
+				// request that is already on the wire: queue a forced refresh that
+				// starts as soon as the current one settles, and hand the caller
+				// its promise.
+				if (state.rerun) return state.rerun.promise;
+				let start;
+				const promise = new Promise((resolve) => {
+					start = resolve;
+				});
+				state.rerun = { force: true, manual, promise, start };
+				state.refreshing = true;
+				if (state.timer) clearTimeout(state.timer);
+				state.timer = null;
+				renderStatus();
+				return promise;
+			}
+			return state.inflight;
+		}
+
+		state.inflightForce = force;
 		state.refreshing = true;
 		if (state.timer) clearTimeout(state.timer);
 		state.timer = null;
@@ -712,21 +793,37 @@
 				const usage = await api(force ? "/api/usage?refresh=1" : "/api/usage");
 				state.usage = usage;
 				state.fetchError = null;
+				state.unauthorized = false;
 				state.lastFetch = Date.now();
 				renderUsage();
 			} catch (error) {
 				state.fetchError = error;
+				if (error && error.status === 401) {
+					// Polling cannot recover from a rejected token; drop the
+					// pending timer so no further automatic requests go out.
+					state.unauthorized = true;
+					if (state.timer) clearTimeout(state.timer);
+					state.timer = null;
+				}
 				if (state.usage) {
 					renderUsage();
-					if (manual) showToast(t("status.offline"));
+					if (manual) showToast(state.unauthorized ? t("status.unauthorized") : t("status.offline"));
 				} else {
 					renderErrorState(error);
 				}
 			} finally {
+				const rerun = state.rerun;
+				state.rerun = null;
 				state.refreshing = false;
 				state.inflight = null;
+				state.inflightForce = false;
 				renderStatus();
-				scheduleNext();
+				if (rerun) {
+					const next = refreshUsage({ force: rerun.force, manual: rerun.manual });
+					rerun.start(next);
+				} else {
+					scheduleNext();
+				}
 			}
 		})();
 
@@ -834,11 +931,12 @@
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
 		SHOW_BALANCES.checked = config.showBalances !== false;
-		LOCALE_SELECT.value = config.locale || "auto";
+		LOCALE_SELECT.value = normalizeLocale(config.locale);
 
 		const modeInputs = document.getElementsByName("panelMode");
+		const panelMode = normalizePanelMode(config.panelMode);
 		for (const input of modeInputs) {
-			input.checked = input.value === config.panelMode;
+			input.checked = input.value === panelMode;
 			input.disabled = !NATIVE;
 		}
 
@@ -867,7 +965,7 @@
 			buildSelects();
 			populateSettings();
 			if (NATIVE && state.config && state.config.panelMode) {
-				nativePost({ type: "panel-mode", mode: state.config.panelMode });
+				nativePost({ type: "panel-mode", mode: normalizePanelMode(state.config.panelMode) });
 			}
 			if (state.usage) renderUsage();
 			else renderStatus();
@@ -922,9 +1020,9 @@
 			glmEnabled: PROVIDER_GLM.checked,
 			refreshMs: Number(REFRESH_SELECT.value),
 			cacheMs: Number(CACHE_SELECT.value),
-			panelMode: modeInput && NATIVE ? modeInput.value : state.config.panelMode,
+			panelMode: normalizePanelMode(modeInput && NATIVE ? modeInput.value : state.config.panelMode),
 			showBalances: SHOW_BALANCES.checked,
-			locale: LOCALE_SELECT.value
+			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
 
 		state.saving = true;
@@ -938,7 +1036,7 @@
 			buildSelects();
 			populateSettings();
 			renderUsage();
-			if (NATIVE) nativePost({ type: "panel-mode", mode: state.config.panelMode });
+			if (NATIVE) nativePost({ type: "panel-mode", mode: normalizePanelMode(state.config.panelMode) });
 			closeSettings();
 			showToast(t("settings.saved"));
 			refreshUsage({ force: true });

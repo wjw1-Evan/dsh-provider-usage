@@ -1,0 +1,354 @@
+// The desktop panel is a plain browser script with no module system, so it is
+// loaded into a vm context with a minimal fake DOM, a recording fetch and
+// timers that only fire when a test asks. This covers the client half of the
+// bearer-token contract, the forced-refresh queue and preference normalisation.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const APP_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "app.js"), "utf8");
+const INDEX_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "index.html"), "utf8");
+const UNAUTHORIZED_EN = "Unauthorized: open this page inside the desktop app";
+const UNAUTHORIZED_ZH = "未授权：请在 DSH Provider Usage 桌面应用中打开此页面";
+
+const ok = (payload) => ({ ok: true, status: 200, json: async () => payload });
+const unauthorized = () => ({ ok: false, status: 401, json: async () => ({ error: "unauthorized" }) });
+const usagePayload = () => ({
+	enabled: ["opencode-go"],
+	providers: [{ id: "opencode-go", status: "ok", windows: [] }],
+	fetchedAt: "2026-12-04T10:00:00.000Z",
+});
+const settingsPayload = (config = {}) => ok({
+	file: "/Users/example/.dsh-provider-usage/desktop.json",
+	config: { panelMode: "floating", locale: "en", refreshMs: 60000, cacheMs: 30000, providerOrder: ["opencode-go"], ...config },
+});
+const defaultRespond = (call) => {
+	if (call.path === "/api/settings") return settingsPayload();
+	if (call.path.startsWith("/api/usage")) return ok(usagePayload());
+	return { ok: false, status: 404, json: async () => ({ error: "not found" }) };
+};
+
+// Start-up state of the real markup: tag name and the hidden attribute per id.
+const MARKUP = new Map();
+for (const match of INDEX_SOURCE.matchAll(/<([a-z][\w-]*)\b([^<>]*?)\sid="([^"]+)"([^<>]*)>/gi)) {
+	MARKUP.set(match[3], {
+		tagName: match[1].toUpperCase(),
+		hidden: /(^|\s)hidden(?=[\s=]|$)/.test(match[2] + " " + match[4]),
+	});
+}
+
+function fakeElement(tagName = "div") {
+	const listeners = new Map();
+	const classes = new Set();
+	const element = {
+		tagName: tagName.toUpperCase(),
+		style: {},
+		children: [],
+		options: [],
+		value: "",
+		checked: false,
+		disabled: false,
+		hidden: false,
+		title: "",
+		textContent: "",
+		id: "",
+		className: "",
+		classList: {
+			add(...names) { for (const name of names) classes.add(name); },
+			remove(...names) { for (const name of names) classes.delete(name); },
+			contains(name) { return classes.has(name); },
+			toggle(name, force) {
+				const next = force === undefined ? !classes.has(name) : Boolean(force);
+				if (next) classes.add(name); else classes.delete(name);
+				return next;
+			},
+		},
+		addEventListener(type, handler) {
+			if (!listeners.has(type)) listeners.set(type, []);
+			listeners.get(type).push(handler);
+		},
+		dispatch(type, event = {}) {
+			const baked = Object.assign({ preventDefault() {}, target: element }, event);
+			return Promise.all((listeners.get(type) || []).map((handler) => handler(baked)));
+		},
+		appendChild(child) {
+			element.children.push(child);
+			if (element.tagName === "SELECT" && child.tagName === "OPTION") element.options.push(child);
+			return child;
+		},
+		replaceChildren(...children) {
+			element.children = children;
+			element.options = children.filter((child) => child && child.tagName === "OPTION");
+		},
+		setAttribute(name, value) { element[name] = String(value); },
+		getAttribute(name) { return element[name] === undefined ? null : String(element[name]); },
+		focus() {},
+		getBoundingClientRect() { return { height: 0, width: 0, top: 0, left: 0 }; },
+	};
+	return element;
+}
+
+/**
+ * Loads app.js into a fresh context.
+ * @param {object} options
+ * @param {string} [options.token] Value for window.__DSH_DESKTOP_TOKEN__ (undefined = plain browser).
+ * @param {boolean} [options.native] Simulate the WKWebView bridge (window.webkit.messageHandlers).
+ * @param {string[]} [options.languages] navigator.languages.
+ * @param {(call: object) => Promise<object>|object} [options.respond] Fetch responder.
+ */
+function createHarness(options = {}) {
+	const fetchCalls = [];
+	const posted = [];
+	const timers = [];
+	const elements = new Map();
+	const panelInputs = [fakeElement("input"), fakeElement("input")];
+	panelInputs[0].value = "floating";
+	panelInputs[1].value = "desktop";
+	const documentElement = fakeElement("html");
+	const respond = options.respond || defaultRespond;
+	const document = {
+		hidden: false,
+		title: "",
+		documentElement,
+		fonts: undefined,
+		getElementById(id) {
+			if (!elements.has(id)) {
+				const markup = MARKUP.get(id);
+				const element = fakeElement(markup ? markup.tagName : "div");
+				element.hidden = Boolean(markup && markup.hidden);
+				elements.set(id, element);
+			}
+			return elements.get(id);
+		},
+		getElementsByTagName: () => [],
+		getElementsByName: (name) => (name === "panelMode" ? panelInputs : []),
+		querySelector: (selector) => (selector === 'input[name="panelMode"]:checked' ? panelInputs.find((input) => input.checked) || null : null),
+		querySelectorAll: () => [],
+		createElement: (tag) => fakeElement(tag),
+		addEventListener: () => {},
+	};
+	const window = {
+		document,
+		addEventListener: () => {},
+	};
+	window.window = window;
+	if (options.native) {
+		window.webkit = { messageHandlers: { dshDesktop: { postMessage: (message) => posted.push(message) } } };
+	}
+	if (options.token !== undefined) window.__DSH_DESKTOP_TOKEN__ = options.token;
+	const languages = options.languages || ["en-US"];
+	const sandbox = {
+		window,
+		document,
+		navigator: { languages, language: languages[0] || "en-US" },
+		fetch(path, init = {}) {
+			const call = {
+				path,
+				method: init.method || "GET",
+				headers: Object.assign({}, init.headers || {}),
+				body: typeof init.body === "string" ? init.body : null,
+			};
+			fetchCalls.push(call);
+			return Promise.resolve(respond(call));
+		},
+		setTimeout(fn) {
+			timers.push(fn);
+			return timers.length;
+		},
+		clearTimeout: () => {},
+	};
+	vm.runInNewContext(APP_SOURCE, sandbox, { filename: "app.js" });
+	return { window, document, elements, panelInputs, fetchCalls, posted, timers };
+}
+
+/** Radio-group semantics: checking one mode unchecks the others. */
+function selectPanelMode(harness, value) {
+	for (const input of harness.panelInputs) input.checked = input.value === value;
+}
+
+/** Lets the context's pending promises (and their continuations) run to completion. */
+async function settle(turns = 30) {
+	for (let index = 0; index < turns; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+function withTimeout(promise, ms = 2000) {
+	return Promise.race([
+		Promise.resolve(promise),
+		new Promise((_, reject) => setTimeout(() => reject(new Error("timed out waiting for the panel")), ms)),
+	]);
+}
+
+const usageCalls = (harness) => harness.fetchCalls.filter((call) => call.path.startsWith("/api/usage"));
+
+test("every /api/ request carries the injected bearer token", async () => {
+	const harness = createHarness({ token: "s3cret-token" });
+	await settle();
+	assert.deepEqual(harness.fetchCalls.map((call) => call.path), ["/api/settings", "/api/usage?refresh=1"]);
+	for (const call of harness.fetchCalls) {
+		assert.equal(call.headers.Authorization, "Bearer s3cret-token");
+	}
+});
+
+test("no Authorization header without a token or when the token could fold a header", async () => {
+	const plain = createHarness();
+	await settle();
+	assert.equal(plain.fetchCalls.length, 2);
+	for (const call of plain.fetchCalls) assert.equal("Authorization" in call.headers, false);
+
+	const folded = createHarness({ token: "abc\r\nX-Injected: 1" });
+	await settle();
+	assert.equal(folded.fetchCalls.length, 2);
+	for (const call of folded.fetchCalls) assert.equal("Authorization" in call.headers, false);
+
+	const blank = createHarness({ token: "   " });
+	await settle();
+	for (const call of blank.fetchCalls) assert.equal("Authorization" in call.headers, false);
+});
+
+test("401 stops polling and shows the bilingual unauthorized notice without a retry button", async () => {
+	const harness = createHarness({
+		token: "expired",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : unauthorized()),
+	});
+	await settle();
+	assert.equal(usageCalls(harness).length, 1);
+	assert.equal(harness.elements.get("status-line").textContent, UNAUTHORIZED_EN);
+	assert.equal(harness.elements.get("status-line").title, UNAUTHORIZED_EN);
+	assert.match(harness.elements.get("status-dot").className, /\bis-err\b/);
+	assert.equal(harness.timers.length, 0, "no poll may be scheduled after a rejected token");
+	const [box] = harness.elements.get("providers").children;
+	assert.ok(box, "error state rendered");
+	assert.equal(box.children[1].textContent, UNAUTHORIZED_EN);
+	assert.deepEqual(box.children.map((child) => child.tagName), ["H2", "P"]);
+
+	// Only an explicit user action tries again, and that request is still rejected.
+	await withTimeout(harness.window.dshRefresh(true));
+	await settle();
+	assert.equal(usageCalls(harness).length, 2);
+	assert.equal(usageCalls(harness)[1].headers.Authorization, "Bearer expired");
+	assert.equal(harness.elements.get("status-line").textContent, UNAUTHORIZED_EN);
+	assert.equal(harness.timers.length, 0);
+});
+
+test("the unauthorized notice follows the browser language", async () => {
+	const harness = createHarness({
+		token: "expired",
+		languages: ["zh-CN", "en"],
+		respond: (call) => (call.path === "/api/settings" ? unauthorized() : unauthorized()),
+	});
+	await settle();
+	assert.equal(harness.elements.get("status-line").textContent, UNAUTHORIZED_ZH);
+});
+
+test("a forced refresh during a background poll is queued, not swallowed", async () => {
+	let releasePoll = null;
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsPayload();
+			if (call.path === "/api/usage") return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
+			return ok(usagePayload());
+		},
+	});
+	await settle();
+	assert.deepEqual(harness.fetchCalls.map((call) => call.path), ["/api/settings", "/api/usage?refresh=1"]);
+	assert.equal(harness.timers.length, 1, "boot schedules exactly one poll");
+
+	harness.timers[0]();
+	await settle();
+	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage"]);
+
+	const forced = harness.window.dshRefresh(true);
+	await settle();
+	assert.equal(usageCalls(harness).length, 2, "the forced request waits for the in-flight poll");
+	assert.match(harness.elements.get("status-dot").className, /\bis-load\b/);
+
+	assert.equal(typeof releasePoll, "function");
+	releasePoll();
+	await withTimeout(forced);
+	await settle();
+	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage", "/api/usage?refresh=1"]);
+	assert.equal(harness.elements.get("status-line").textContent.indexOf(UNAUTHORIZED_EN), -1);
+	assert.equal(harness.timers.length, 2, "polling resumes after the forced refresh");
+});
+
+test("a second forced refresh while one is queued reuses the queued request", async () => {
+	let releasePoll = null;
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsPayload();
+			if (call.path === "/api/usage") return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
+			return ok(usagePayload());
+		},
+	});
+	await settle();
+	harness.timers[0]();
+	await settle();
+	const first = harness.window.dshRefresh(true);
+	const second = harness.window.dshRefresh(true);
+	releasePoll();
+	await withTimeout(Promise.all([first, second]));
+	await settle();
+	assert.equal(usageCalls(harness).length, 3);
+});
+
+test("persisted display preferences are normalised before reaching the native shell or the form", async () => {
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings"
+			? settingsPayload({ panelMode: "desktop; rm -rf /", locale: "xx; rm -rf /", providerOrder: ["evil-provider", "opencode-go"] })
+			: ok(usagePayload())),
+	});
+	await settle();
+	const modes = harness.posted.filter((message) => message.type === "panel-mode").map((message) => message.mode);
+	assert.deepEqual(modes, ["floating"]);
+	assert.ok(!harness.posted.some((message) => JSON.stringify(message).includes("rm -rf")));
+	assert.equal(harness.panelInputs[0].checked, true);
+	assert.equal(harness.panelInputs[1].checked, false);
+	assert.equal(harness.elements.get("locale-select").value, "auto");
+
+	const desktop = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload({ panelMode: "desktop", locale: "zh" }) : ok(usagePayload())),
+	});
+	await settle();
+	assert.deepEqual(desktop.posted.filter((message) => message.type === "panel-mode").map((message) => message.mode), ["desktop"]);
+	assert.equal(desktop.panelInputs[1].checked, true);
+	assert.equal(desktop.elements.get("locale-select").value, "zh");
+});
+
+test("saving settings posts a normalised patch with the token and the desktop header", async () => {
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" && call.method === "POST"
+			? settingsPayload({ panelMode: "desktop" })
+			: defaultRespond(call)),
+	});
+	await settle();
+	assert.equal(harness.elements.get("settings").hidden, true);
+	selectPanelMode(harness, "desktop");
+	harness.elements.get("locale-select").value = "zh";
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const post = harness.fetchCalls.find((call) => call.method === "POST");
+	assert.ok(post, "settings POST sent");
+	assert.equal(post.path, "/api/settings");
+	assert.equal(post.headers.Authorization, "Bearer abc");
+	assert.equal(post.headers["X-DSH-Desktop"], "1");
+	assert.equal(post.headers["Content-Type"], "application/json");
+	const patch = JSON.parse(post.body);
+	assert.equal(patch.panelMode, "desktop");
+	assert.equal(patch.locale, "zh");
+	assert.equal(patch.refreshMs, 60000);
+	assert.equal(patch.cacheMs, 30000);
+	assert.equal("apiKey" in patch, false);
+	assert.deepEqual(harness.posted.filter((message) => message.type === "panel-mode").map((message) => message.mode), ["floating", "desktop"]);
+});

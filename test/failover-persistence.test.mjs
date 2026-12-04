@@ -2,10 +2,10 @@
 // store, restore validation, and the failover engine integration.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_HEALTH_RECORDS, installFailover } from "../lib/failover.js";
+import { MAX_HEALTH_RECORDS, MAX_PERSISTED_BLOCK_MS, installFailover, redactSecrets } from "../lib/failover.js";
 import { FAILOVER_HEALTH_FILE, createFailoverHealthStore } from "../lib/failover-health-store.js";
 import { callRoute, loadHost, makeCtx } from "./support/harness.mjs";
 
@@ -193,6 +193,27 @@ test("health store: write failures are swallowed", (t) => {
 	assert.match(warnings[0], /cannot write/);
 });
 
+test("health store: the temp file is renamed on success and removed on failure", (t) => {
+	const dir = tempProfile(t);
+	const warnings = [];
+	const store = createFailoverHealthStore(dir, { warn: (message) => warnings.push(message) });
+	assert.equal(store.save([healthRecord()]), true);
+	assert.match(readFileSync(store.file, "utf8"), /"version":1/, "the durable payload is in place");
+	assert.deepEqual(readdirSync(dir), [FAILOVER_HEALTH_FILE], "the temp file was renamed, not left behind");
+	// A directory at the target path makes the final rename fail after the
+	// temp file was written and flushed: nothing may be left behind.
+	rmSync(store.file);
+	mkdirSync(store.file);
+	assert.equal(store.save([healthRecord()]), false);
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0], /cannot write/);
+	assert.deepEqual(readdirSync(dir), [FAILOVER_HEALTH_FILE], "only the blocking directory remains");
+	// Once the obstacle is gone the same store saves again.
+	rmSync(store.file, { recursive: true });
+	assert.equal(store.save([healthRecord()]), true);
+	assert.deepEqual(readdirSync(dir), [FAILOVER_HEALTH_FILE]);
+});
+
 // ── engine integration ─────────────────────────────────────────────────────
 
 test("failover: a recorded failure is persisted", async () => {
@@ -340,6 +361,113 @@ test("failover: a restored half-open probe blocks the route", async () => {
 	assert.equal(entry.halfOpen, true);
 	await h.run(requestOf());
 	assert.deepEqual(routes(h), ["p2/m2"]);
+});
+
+const quotaError = (message = "quota") => Object.assign(new Error(message), { code: "QUOTA" });
+
+test("failover: a persisted block never outlives seven days", async () => {
+	assert.equal(MAX_PERSISTED_BLOCK_MS, 7 * 24 * HOUR);
+	const store = memoryStore();
+	const h = harness({ healthStore: store, config: { ...BASE, failoverCooldownMs: HOUR } });
+	const month = 30 * 24 * HOUR;
+	await h.run(requestOf(), { throw: Object.assign(new Error("retry later"), { code: "QUOTA", providerRetryAfterMs: month }) });
+	const record = store.records.find((entry) => entry.provider === "p1");
+	assert.equal(record.blockedUntil, T0 + MAX_PERSISTED_BLOCK_MS, "a retry-after hint is capped at seven days");
+	// A record restored with a timestamp beyond the cap is clamped, not trusted.
+	const restored = harness({ healthStore: memoryStore([healthRecord({ blockedUntil: T0 + 10 * 24 * HOUR })]), config: BASE });
+	assert.equal(Date.parse(restored.failover.getStatus().health[0].blockedUntil), T0 + MAX_PERSISTED_BLOCK_MS);
+});
+
+test("failover: a subscription reset time shortens the estimated backoff", async () => {
+	const store = memoryStore();
+	let snapshot = null;
+	const h = harness({ healthStore: store, config: { ...BASE, failoverCooldownMs: HOUR }, getUsageSnapshot: () => snapshot });
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.equal(store.records.find((entry) => entry.provider === "p1").blockedUntil, T0 + HOUR);
+	// The cooldown has expired, so the next request tries p1 again: a second
+	// strike would normally double the backoff, but the subscription says the
+	// plan resets fifteen minutes from now.
+	h.state.clock = T0 + HOUR;
+	snapshot = {
+		at: T0 + HOUR,
+		data: {
+			ok: true,
+			providers: [{
+				id: "p1",
+				status: "exceeded",
+				windows: [{ key: "5h", status: "exceeded", percent: 100, resetsAt: new Date(T0 + HOUR + 15 * 60_000).toISOString() }]
+			}]
+		}
+	};
+	await h.run(requestOf(), { throw: quotaError("quota again") });
+	const record = store.records.find((entry) => entry.provider === "p1");
+	assert.equal(record.strikes, 2);
+	assert.equal(record.blockedUntil, T0 + HOUR + 15 * 60_000, "the reset time wins over the estimated backoff");
+	// A reset that lies further out than the backoff extends the block, but
+	// only up to the seven-day cap.
+	h.state.clock = T0 + HOUR + 15 * 60_000;
+	snapshot = {
+		at: h.state.clock,
+		data: { ok: true, providers: [{ id: "p1", status: "exceeded", windows: [{ key: "5h", status: "exceeded", percent: 100, resetsAt: new Date(T0 + 10 * 24 * HOUR).toISOString() }] }] }
+	};
+	await h.run(requestOf(), { throw: quotaError("quota thrice") });
+	assert.equal(
+		store.records.find((entry) => entry.provider === "p1").blockedUntil,
+		h.state.clock + MAX_PERSISTED_BLOCK_MS,
+		"a distant reset is honoured only up to the cap"
+	);
+});
+
+test("failover: stored errors are redacted and bounded", async () => {
+	const secret = "Authorization: Bearer sk-live-abcdef0123456789 request https://api.example.com/v1/models?api_key=TOPSECRET123&key=abcDEF456 failed";
+	assert.equal(
+		redactSecrets(secret),
+		"Authorization: Bearer [redacted] request https://api.example.com/v1/models?api_key=[redacted]&key=[redacted] failed"
+	);
+	const longCode = "X".repeat(120);
+	const store = memoryStore();
+	const h = harness({
+		healthStore: store,
+		config: { ...BASE, failoverOnCodes: [longCode] },
+		refreshUsage: () => Promise.reject(new Error("refresh failed: Bearer abcdef123456"))
+	});
+	await h.run(requestOf(), { throw: Object.assign(new Error(secret), { code: longCode }) });
+	const record = store.records.find((entry) => entry.provider === "p1");
+	assert.equal(record.code.length, 80, "codes are truncated to 80 characters");
+	assert.doesNotMatch(record.message, /abcdef0123456789|TOPSECRET123|abcDEF456/);
+	assert.match(record.message, /Bearer \[redacted\]/);
+	assert.match(record.message, /api_key=\[redacted\]/);
+	assert.match(record.message, /&key=\[redacted\]/);
+	// Errors from the usage refresh are redacted before they reach the status snapshot.
+	await assert.rejects(h.failover.refresh(), /refresh failed/);
+	assert.doesNotMatch(h.failover.getStatus().lastError.message, /abcdef123456/);
+	assert.match(h.failover.getStatus().lastError.message, /Bearer \[redacted\]/);
+});
+
+test("failover: dispose stops persisting health", async () => {
+	const store = memoryStore();
+	const h = harness({ healthStore: store, config: BASE });
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.ok(store.saves.length >= 1);
+	const saves = store.saves.length;
+	const stream = h.listeners.get("llm/stream")[0];
+	h.failover.dispose();
+	assert.equal(h.listeners.get("llm/stream").length, 0, "the listener is unregistered");
+	assert.equal(h.failover.getStatus().persistence.enabled, false);
+	// A caller still holding the listener is handed to the primary untouched:
+	// the failure is neither recorded nor persisted.
+	const chunks = [];
+	await assert.rejects(async () => {
+		for await (const chunk of stream(requestOf("p1", "late"), () => streamFrom({ throw: quotaError("late") }))) {
+			chunks.push(chunk);
+		}
+	}, /late/);
+	assert.deepEqual(chunks, []);
+	assert.deepEqual(h.failover.getStatus().health, []);
+	assert.equal(store.saves.length, saves, "no write after dispose");
+	h.failover.resetHealth();
+	assert.equal(store.saves.length, saves);
+	h.failover.dispose();
 });
 
 // ── profile wiring ─────────────────────────────────────────────────────────

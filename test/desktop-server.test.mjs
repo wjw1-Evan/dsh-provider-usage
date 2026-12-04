@@ -2,7 +2,7 @@
 // returns credentials. Tests inject fake readers so nothing touches the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { request as httpRequest } from "node:http";
+import { Agent, request as httpRequest } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { createDesktopServer } from "../desktop/server.mjs";
 import { desktopConfigPath } from "../desktop/lib/paths.mjs";
 
 const IDS = ["opencode-go", "command-code", "glm"];
+const TOKEN = "test-token-0123456789abcdef";
 
 function provider(id, percent) {
 	return {
@@ -45,20 +46,37 @@ function tempHome() {
 	return mkdtempSync(join(tmpdir(), "dsh-desktop-server-"));
 }
 
+/**
+ * Issue a request. Every API call is authenticated unless `auth: false` is
+ * passed; `chunks` writes the body in separate TCP round trips.
+ */
 function request(port, path, options = {}) {
 	return new Promise((resolvePromise, rejectPromise) => {
-		const headers = { host: "127.0.0.1:" + port, ...(options.headers ?? {}) };
-		const request = httpRequest({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers }, (response) => {
+		const authorization = "token" in options ? options.token : TOKEN;
+		const headers = { host: "127.0.0.1:" + port, ...(options.auth === false ? {} : { authorization: `Bearer ${authorization}` }), ...(options.headers ?? {}) };
+		const request = httpRequest({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers, agent: options.agent }, (response) => {
 			let body = "";
 			response.setEncoding("utf8");
 			response.on("data", (chunk) => { body += chunk; });
 			response.on("end", () => {
 				let json = null;
 				try { json = JSON.parse(body); } catch { /* HTML / plain text */ }
-				resolvePromise({ status: response.statusCode, headers: response.headers, body, json });
+				resolvePromise({ status: response.statusCode, headers: response.headers, body, json, socket });
 			});
 		});
 		request.on("error", rejectPromise);
+		// Node detaches response.socket once the message ends; keep our own reference.
+		let socket = null;
+		request.on("socket", (assigned) => { socket = assigned; });
+		if (options.chunks !== undefined) {
+			request.write(options.chunks[0]);
+			// A separate write after a pause arrives as its own chunk on the server.
+			setTimeout(() => {
+				for (const chunk of options.chunks.slice(1)) request.write(chunk);
+				request.end();
+			}, 30);
+			return;
+		}
 		if (options.body !== undefined) request.write(typeof options.body === "string" ? options.body : JSON.stringify(options.body));
 		request.end();
 	});
@@ -71,6 +89,7 @@ async function startServer(t, overrides = {}) {
 		env: {},
 		version: "9.9.9-test",
 		readers: fakeReaders(),
+		token: TOKEN,
 		...overrides
 	});
 	const { port } = await instance.start({ port: 0 });
@@ -103,6 +122,91 @@ test("health, UI, and unknown API routes respond over loopback", async (t) => {
 	const missing = await request(port, "/api/not-here");
 	assert.equal(missing.status, 404);
 	assert.deepEqual(missing.json, { error: "not-found" });
+});
+
+test("every /api route requires the per-launch bearer token", async (t) => {
+	const { port } = await startServer(t);
+
+	const anonymous = await request(port, "/api/health", { auth: false });
+	assert.equal(anonymous.status, 401);
+	assert.equal(anonymous.json.error, "unauthorized");
+	assert.equal(anonymous.headers["www-authenticate"], "Bearer");
+	assert.equal(anonymous.headers["cache-control"], "no-store");
+
+	const wrong = await request(port, "/api/usage", { token: "test-token-ffffffffffff" });
+	assert.equal(wrong.status, 401);
+	const wrongScheme = await request(port, "/api/usage", { headers: { authorization: `Basic ${TOKEN}` } });
+	assert.equal(wrongScheme.status, 401);
+	const anonymousPost = await request(port, "/api/settings", { method: "POST", auth: false, headers: { "x-dsh-desktop": "1" }, body: { cacheMs: 1 } });
+	assert.equal(anonymousPost.status, 401, "authentication precedes the POST guards");
+	const unknown = await request(port, "/api/not-here", { auth: false });
+	assert.equal(unknown.status, 401, "authentication precedes routing");
+
+	// Static assets are public and never leak the token.
+	const page = await request(port, "/", { auth: false });
+	assert.equal(page.status, 200);
+	const script = await request(port, "/app.js", { auth: false });
+	assert.equal(script.status, 200);
+	assert.equal(page.body.includes(TOKEN) || script.body.includes(TOKEN), false);
+});
+
+test("a server without an explicit token generates a fresh one per instance", async (t) => {
+	const first = createDesktopServer({ home: tempHome(), env: {}, readers: fakeReaders() });
+	const second = createDesktopServer({ home: tempHome(), env: {}, readers: fakeReaders() });
+	assert.match(first.token, /^[A-Za-z0-9_-]{40,}$/);
+	assert.notEqual(first.token, second.token);
+	assert.equal(typeof first.token, "string");
+});
+
+test("a forced refresh inside the throttle window serves the cache", async (t) => {
+	let clock = 1_000_000;
+	let calls = 0;
+	const readers = Object.fromEntries(IDS.map((id) => [id, async () => {
+		calls += 1;
+		return provider(id, 25);
+	}]));
+	const { port } = await startServer(t, { readers, now: () => clock });
+
+	const first = await request(port, "/api/usage?refresh=1");
+	assert.equal(first.status, 200);
+	assert.equal(calls, 3);
+	const throttled = await request(port, "/api/usage?refresh=1");
+	assert.equal(throttled.status, 200);
+	assert.equal(calls, 3, "a second forced refresh inside the window reuses the cache");
+	clock += 5000;
+	const later = await request(port, "/api/usage?refresh=1");
+	assert.equal(later.status, 200);
+	assert.equal(calls, 6, "after the window a forced refresh reads every provider again");
+});
+
+test("request bodies are decoded after the chunks are joined", async (t) => {
+	const { port } = await startServer(t);
+	const payload = Buffer.from(JSON.stringify({ opencodeConsoleOrgId: "org-日本語-テスト" }), "utf8");
+	// Cut inside the 3-byte sequence for 日 so the halves land in different chunks.
+	const cut = payload.indexOf(0xe6) + 1;
+	assert.ok(cut > 1 && cut < payload.length);
+	const saved = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		chunks: [payload.subarray(0, cut), payload.subarray(cut)]
+	});
+	assert.equal(saved.status, 200, saved.body);
+	assert.equal(saved.json.config.opencodeConsoleOrgId, "org-日本語-テスト");
+});
+
+test("stop() closes keep-alive sockets instead of waiting on them", async (t) => {
+	const { instance, port } = await startServer(t);
+	const agent = new Agent({ keepAlive: true });
+	const first = await request(port, "/api/health", { agent });
+	assert.equal(first.status, 200);
+	const socket = first.socket;
+	assert.equal(socket.destroyed, false, "the keep-alive agent keeps the socket open");
+	const closed = new Promise((resolvePromise) => socket.on("close", resolvePromise));
+	const startedAt = Date.now();
+	await instance.stop();
+	assert.equal(Date.now() - startedAt < 1500, true, "stop() does not wait for the keep-alive timeout");
+	await Promise.race([closed, new Promise((_, rejectPromise) => setTimeout(() => rejectPromise(new Error("socket was left open")), 1000))]);
+	agent.destroy();
 });
 
 test("usage is cached and refresh=1 forces a new read", async (t) => {
@@ -196,6 +300,7 @@ test("launch-at-login refuses uninstalled apps and enables the agent when presen
 		env: {},
 		version: "9.9.9-test",
 		readers: fakeReaders(),
+		token: TOKEN,
 		appPath
 	});
 	const { port: secondPort } = await second.start({ port: 0 });

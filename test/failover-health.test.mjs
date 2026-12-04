@@ -7,7 +7,7 @@
 // shape of getStatus().
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { installFailover, routeKey } from "../lib/failover.js";
+import { FAILOVER_DEFAULTS, MAX_AUTH_COOLDOWN_MS, installFailover, routeKey } from "../lib/failover.js";
 
 const T0 = 1_000_000;
 const MINUTE = 60_000;
@@ -399,24 +399,47 @@ test("a recorded request error makes the next request skip that provider", async
 	assert.match(JSON.stringify(chunks), /fallback:p2\/m2/);
 });
 
-test("request errors that follow a transport failure within two seconds are not double counted", async () => {
-	const h = harness({ config: { ...ENGINE, failoverCooldownMs: 1_000 } });
-	await primaryFailure(h, "dedupe");
+test("request errors that repeat a transport failure are not double counted (identity, not a time window)", async () => {
+	const plans = new Map();
+	plans.set("p2::m2", { throw: quotaError("fallback exhausted") });
+	const h = harness({ config: { ...ENGINE, failoverCooldownMs: 1_000 }, plans });
+	const controller = new AbortController();
+	const chunks = await h.run(
+		{ provider: "p1", model: "m1", sessionId: "dedupe", messages: [], signal: controller.signal },
+		{ throw: quotaError() }
+	);
 	let entry = h.healthFor("p1");
 	assert.equal(entry.strikes, 1);
 	assert.match(entry.message, /subscription window exhausted/);
+	const failure = chunks.at(-1).reason.failure;
+	assert.equal(failure.code, "QUOTA");
+	assert.equal(failure.message, "fallback exhausted");
 
-	await h.requestError({ provider: "p1", failure: { code: "QUOTA", message: "listener duplicate" } });
+	// The agent/request-error event names the primary route but carries the
+	// very failure object of the finish chunk and the request's abort signal:
+	// the same attempt, already recorded under the fallback that failed.
+	await h.requestError({ provider: "p1", failure, signal: controller.signal });
 	entry = h.healthFor("p1");
 	assert.equal(entry.strikes, 1, "the transport failure is not counted twice");
+	assert.equal(h.healthFor("p2").strikes, 1);
 	assert.match(entry.message, /subscription window exhausted/);
 
+	// A copy of the failure on the same request (same signal) is still the
+	// same attempt, however late it arrives.
 	h.state.clock += 2_000;
+	await h.requestError({ provider: "p1", failure: { code: "QUOTA", message: "copied duplicate" }, signal: controller.signal });
+	entry = h.healthFor("p1");
+	assert.equal(entry.strikes, 1, "a copied failure on the same request signal is a duplicate");
+	assert.match(entry.message, /subscription window exhausted/);
+
+	// A failure the wrapper never observed is a genuinely new report however
+	// close in time: no time window can hide it, and none can invent one.
+	h.state.clock = T0 + 2_000;
 	await h.requestError({ provider: "p1", failure: { code: "QUOTA", message: "late duplicate" } });
 	entry = h.healthFor("p1");
-	assert.equal(entry.strikes, 2, "outside the dedupe window the failure is counted");
+	assert.equal(entry.strikes, 2, "an unknown failure object is counted");
 	assert.match(entry.message, /late duplicate/);
-	assert.equal(Date.parse(entry.blockedUntil), h.state.clock + 2_000);
+	assert.equal(Date.parse(entry.blockedUntil), T0 + 4_000);
 });
 
 test("resetHealth clears health and decisions but keeps active sessions", async () => {
@@ -585,14 +608,14 @@ test("concurrent auth failures keep the original auth cooldown", async () => {
 	);
 	assert.equal(Date.parse(h.healthFor("p1").blockedUntil), T0 + HOUR);
 
-	// A second in-flight request reports the same bad credential after the
-	// request-error dedupe window but before the cooldown expires: the block
-	// must stay anchored to the first failure instead of drifting forward.
+	// A second in-flight request reports the same bad credential before the
+	// cooldown expires: the block must stay anchored to the first failure
+	// instead of drifting forward.
 	h.state.clock = T0 + 3_000;
 	await h.requestError({ provider: "p1", failure: { code: "AUTH", message: "bad key again" } });
 	const entry = h.healthFor("p1");
 	assert.equal(entry.strikes, 1);
-	assert.equal(Date.parse(entry.blockedUntil), T0 + HOUR, "the 24h cooldown does not drift forward");
+	assert.equal(Date.parse(entry.blockedUntil), T0 + HOUR, "the auth cooldown does not drift forward");
 });
 
 test("an auth failure during a quota cooldown escalates to the auth cooldown", async () => {
@@ -783,4 +806,159 @@ test("only one concurrent request may claim a provider's half-open probe", async
 	gate.release();
 	await drain(probe);
 	assert.equal(h.failover.getStatus().health.some((entry) => entry.provider === "p1"), false);
+});
+
+// ── F-L7: an aborted probe hands the lease back ──────────────────────────────
+
+test("an aborted probe releases the half-open lease", async () => {
+	const h = harness({ config: { ...ENGINE, failoverCooldownMs: 1_000, failoverProbeTtlMs: 60_000 } });
+	const request = { provider: "p1", model: "m1", sessionId: "abort", messages: [] };
+	await primaryFailure(h, "abort");
+	h.state.clock = T0 + 1_000;
+	const controller = new AbortController();
+	let resume = null;
+	const gate = new Promise((resolve) => {
+		resume = resolve;
+	});
+	const stream = (async function* () {
+		yield { type: "text-delta", text: "probe" };
+		await gate;
+		yield { type: "finish", reason: { kind: "aborted", failure: { code: "ABORTED", message: "cancelled" } } };
+	})();
+	const probe = h.open({ ...request, signal: controller.signal }, { stream });
+	const first = await probe.next();
+	assert.match(JSON.stringify(first.value), /probe/);
+	let entry = h.healthFor("p1");
+	assert.equal(entry.halfOpen, true, "the probe was claimed");
+	assert.equal(Date.parse(entry.probeUntil), T0 + 1_000 + 60_000);
+
+	controller.abort();
+	resume();
+	const rest = await drain(probe);
+	assert.equal(rest.at(-1).reason.kind, "aborted", "the abort is passed through, not converted into a failure");
+	entry = h.healthFor("p1");
+	assert.equal(entry.halfOpen, false, "the lease is released");
+	assert.equal(entry.probeUntil, null);
+	assert.equal(entry.blocked, false, "an abort is not a provider failure");
+	assert.equal(entry.strikes, 1);
+
+	// Another request may probe again right away.
+	const peer = gatedProbe();
+	const again = h.open({ ...request, sessionId: "peer" }, { stream: peer.stream });
+	await again.next();
+	assert.equal(h.healthFor("p1").halfOpen, true, "the probe can be claimed again");
+	peer.release();
+	await drain(again);
+	assert.deepEqual(h.failover.getStatus().health, [], "the successful probe clears the provider");
+
+	// The same holds when the adapter throws after the caller aborted.
+	const thrown = harness({ config: { ...ENGINE, failoverCooldownMs: 1_000, failoverProbeTtlMs: 60_000 } });
+	await primaryFailure(thrown, "abort-throw");
+	thrown.state.clock = T0 + 1_000;
+	const controller2 = new AbortController();
+	let resume2 = null;
+	const gate2 = new Promise((resolve) => {
+		resume2 = resolve;
+	});
+	const stream2 = (async function* () {
+		yield { type: "text-delta", text: "probe" };
+		await gate2;
+		throw Object.assign(new Error("The operation was aborted"), { code: "ABORTED" });
+	})();
+	const probe2 = thrown.open(
+		{ provider: "p1", model: "m1", sessionId: "abort-throw", messages: [], signal: controller2.signal },
+		{ stream: stream2 }
+	);
+	await probe2.next();
+	assert.equal(thrown.healthFor("p1").halfOpen, true);
+	controller2.abort();
+	resume2();
+	await assert.rejects(drain(probe2), /aborted/);
+	assert.equal(thrown.healthFor("p1").halfOpen, false);
+	assert.equal(thrown.healthFor("p1").probeUntil, null);
+	assert.equal(thrown.healthFor("p1").strikes, 1);
+});
+
+// ── F-M4: request errors are attributed by identity, not by a time window ────
+
+test("concurrent requests on one provider are attributed by identity, not by a time window", async () => {
+	const plans = new Map();
+	plans.set("p2::m2", { throw: quotaError("p2 down") });
+	const h = harness({ config: { ...ENGINE, failoverCooldownMs: 1_000 }, plans });
+	const controllerA = new AbortController();
+	const a = await h.run(
+		{ provider: "p1", model: "m1", sessionId: "a", messages: [], signal: controllerA.signal },
+		{ throw: quotaError("a primary") }
+	);
+	const fallbackFailure = a.at(-1).reason.failure;
+	assert.equal(fallbackFailure.message, "p2 down");
+
+	// The request-error event for session A names the primary route but
+	// carries the fallback's failure object: it must not be blamed on p1.
+	await h.requestError({
+		agent: { session: { id: "a" } },
+		provider: "p1",
+		failure: fallbackFailure,
+		signal: controllerA.signal
+	});
+	assert.equal(h.healthFor("p1").strikes, 1);
+	assert.equal(h.healthFor("p2").strikes, 1);
+
+	// Session B fails on the same provider one second later, inside the former
+	// two-second dedupe window: it is a different request and must be recorded.
+	h.state.clock = T0 + 1_000;
+	const controllerB = new AbortController();
+	const failureB = { code: "QUOTA", message: "b primary" };
+	await h.requestError({ agent: { session: { id: "b" } }, provider: "p1", failure: failureB, signal: controllerB.signal });
+	let entry = h.healthFor("p1");
+	assert.equal(entry.strikes, 2, "a concurrent request's failure is not swallowed as a duplicate");
+	assert.match(entry.message, /b primary/);
+	assert.equal(Date.parse(entry.blockedUntil), T0 + 1_000 + 2_000);
+
+	// Re-delivery of B's own event (a copied object on the same request) is a duplicate.
+	await h.requestError({
+		agent: { session: { id: "b" } },
+		provider: "p1",
+		failure: { ...failureB },
+		signal: controllerB.signal
+	});
+	assert.equal(h.healthFor("p1").strikes, 2);
+	assert.equal(h.healthFor("p2").strikes, 1, "the fallback failure was recorded exactly once");
+});
+
+// ── F-M5: the credential cooldown default and cap ────────────────────────────
+
+test("the auth cooldown defaults to 30 minutes and is capped at one hour", async () => {
+	assert.equal(FAILOVER_DEFAULTS.authCooldownMs, 30 * MINUTE);
+	const authError = Object.assign(new Error("bad key"), { code: "AUTH" });
+	const defaults = harness({ config: { ...ENGINE, failoverAuthCooldownMs: undefined } });
+	await defaults.run({ provider: "p1", model: "m1", sessionId: "auth-default", messages: [] }, { throw: authError });
+	assert.equal(Date.parse(defaults.healthFor("p1").blockedUntil), T0 + 30 * MINUTE);
+	const capped = harness({ config: { ...ENGINE, failoverAuthCooldownMs: 30 * 24 * HOUR } });
+	await capped.run({ provider: "p1", model: "m1", sessionId: "auth-cap", messages: [] }, { throw: authError });
+	assert.equal(MAX_AUTH_COOLDOWN_MS, HOUR);
+	assert.equal(Date.parse(capped.healthFor("p1").blockedUntil), T0 + HOUR, "a configured cooldown never exceeds the cap");
+});
+
+test("changing the failover config forgives credential blocks but not quota blocks", async () => {
+	const h = harness({ config: { ...ENGINE, failoverAuthCooldownMs: MINUTE } });
+	await h.run(
+		{ provider: "p1", model: "m1", sessionId: "auth", messages: [] },
+		{ throw: Object.assign(new Error("bad key"), { code: "INVALID_CREDENTIAL" }) }
+	);
+	assert.equal(h.healthFor("p1").code, "INVALID_CREDENTIAL");
+	await h.requestError({ provider: "p3", failure: { code: "QUOTA", message: "p3 quota" } });
+	assert.deepEqual(h.failover.getStatus().health.map((entry) => entry.provider), ["p1", "p3"]);
+	// Reading the same config again changes nothing.
+	assert.equal(h.healthFor("p1").blocked, true);
+	// The operator edits a failover setting (e.g. after rotating the key): the
+	// credential block is dropped, the quota block is kept.
+	h.config.failoverCooldownMs = MINUTE + 1;
+	let status = h.failover.getStatus();
+	assert.deepEqual(status.health.map((entry) => entry.provider), ["p3"], "only credential blocks are forgiven");
+	// A block recorded after the change survives further reads of the same config.
+	await h.requestError({ provider: "p1", failure: { code: "AUTH", message: "still bad" } });
+	assert.equal(h.healthFor("p1").blocked, true);
+	status = h.failover.getStatus();
+	assert.equal(status.health.length, 2);
 });

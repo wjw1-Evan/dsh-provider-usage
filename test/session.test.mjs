@@ -147,3 +147,111 @@ test("a re-imported module generation still injects the session header", async (
 		delete globalThis[Symbol.for("dsh-multi-provider-usage:fetch-wrapped")];
 	}
 });
+
+// ── Security audit regressions (audits/2026-12-04-security-audit.md, "providers" P-L9 / P-L10) ──
+
+test("P-L10 sanitizeSessionId accepts only printable ASCII of 1 to 128 characters", () => {
+	assert.equal(session.MAX_SESSION_ID_LENGTH, 128);
+	const accepted = ["session-123", "s".repeat(128), "a b/c:d?e&f=%20", "!#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"];
+	for (const value of accepted) assert.equal(session.sanitizeSessionId(value), value, JSON.stringify(value));
+	const rejected = [
+		"s".repeat(129), // longer than the bound
+		"bad\r\nx-injected: 1", "bad\nid", "bad\rid", // CR/LF would split or forge a header line
+		"bad\tid", "bad\0id", "bad\u007fid", // other control characters
+		"会话-123", "session\u2011id", // non-ASCII
+		"", " lead", "trail ", "both " // Headers would trim these: the gateway would see another id
+	];
+	for (const value of rejected) assert.equal(session.sanitizeSessionId(value), null, JSON.stringify(value));
+	for (const value of [undefined, null, 42, {}, Symbol("session")]) assert.equal(session.sanitizeSessionId(value), null, typeof value);
+});
+
+test("P-L10 a session id that cannot be a header value is skipped, never fails the model call", async () => {
+	const requests = [];
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = async (input, init) => {
+		requests.push({ url: String(input), headers: new Headers(init?.headers) });
+		return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+	};
+	delete globalThis[Symbol.for("dsh-multi-provider-usage:fetch-wrapped")];
+	session.patchFetch();
+	try {
+		const unusable = ["bad\r\nx-injected: 1", "bad\nid", "x".repeat(129), "会话-123", ""];
+		const beforeCount = session.sessionHeaderCount();
+		const before = session.sessionDiag();
+		for (const [index, sessionId] of unusable.entries()) {
+			async function* source() {
+				await fetch(`https://opencode.ai/zen/go/v1/chat/completions?case=${index}`, { method: "POST" });
+				yield 1;
+			}
+			for await (const _ of session.withSession(source(), { sessionId, base: "https://opencode.ai/zen/go" })) {
+				// consume
+			}
+		}
+		assert.equal(requests.length, unusable.length, "every request still went out");
+		for (const request of requests) assert.equal(request.headers.get("x-opencode-session"), null, request.url);
+		const after = session.sessionDiag();
+		assert.equal(after.skipped, before.skipped + unusable.length, "each unusable id is counted");
+		assert.equal(after.injected, before.injected, "nothing was injected");
+		assert.equal(session.sessionHeaderCount(), beforeCount, "the counter did not move");
+
+		// The longest acceptable id is forwarded intact.
+		const longest = "s".repeat(session.MAX_SESSION_ID_LENGTH);
+		async function* source() {
+			await fetch("https://opencode.ai/zen/go/v1/chat/completions", { method: "POST" });
+			yield 1;
+		}
+		for await (const _ of session.withSession(source(), { sessionId: longest, base: "https://opencode.ai/zen/go" })) {
+			// consume
+		}
+		assert.equal(requests.at(-1).headers.get("x-opencode-session"), longest);
+		assert.equal(session.sessionHeaderCount(), beforeCount + 1);
+	} finally {
+		globalThis.fetch = originalFetch;
+		delete globalThis[Symbol.for("dsh-multi-provider-usage:fetch-wrapped")];
+	}
+});
+
+test("P-L9 sessionDiag says inactive, with a reason, once another module replaces globalThis.fetch", async () => {
+	const originalFetch = globalThis.fetch;
+	const fake = async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+	globalThis.fetch = fake;
+	delete globalThis[Symbol.for("dsh-multi-provider-usage:fetch-wrapped")];
+	session.patchFetch();
+	try {
+		const installed = globalThis.fetch;
+		assert.equal(typeof installed, "function");
+		const verdict = () => {
+			const diag = session.sessionDiag();
+			return { active: diag.active, reason: diag.reason };
+		};
+		assert.deepEqual(verdict(), { active: true, reason: null }, "active right after patchFetch()");
+
+		// Another plugin replaces fetch after us: the header is bypassed silently,
+		// and the diagnostics must not keep claiming injection works.
+		globalThis.fetch = fake;
+		assert.deepEqual(verdict(), { active: false, reason: "fetch-replaced" });
+		// The module does not fight over fetch: the marker keeps patchFetch() a no-op.
+		session.patchFetch();
+		assert.equal(globalThis.fetch, fake, "patchFetch() does not re-wrap behind the replacement's back");
+		assert.deepEqual(verdict(), { active: false, reason: "fetch-replaced" });
+
+		// Putting our wrapper back restores the verdict — nothing was lost.
+		globalThis.fetch = installed;
+		assert.deepEqual(verdict(), { active: true, reason: null });
+	} finally {
+		globalThis.fetch = originalFetch;
+		delete globalThis[Symbol.for("dsh-multi-provider-usage:fetch-wrapped")];
+	}
+});
+
+test("P-L9 a fresh process reports the injection as not installed", async () => {
+	const { execFileSync } = await import("node:child_process");
+	const { REPO_ROOT } = await import("./support/harness.mjs");
+	const script = [
+		"const session = await import('./lib/opencode-session.js');",
+		"const diag = session.sessionDiag();",
+		"console.log(JSON.stringify({ active: diag.active, reason: diag.reason, injected: diag.injected, skipped: diag.skipped }));"
+	].join("\n");
+	const stdout = execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: REPO_ROOT, encoding: "utf8" });
+	assert.deepEqual(JSON.parse(stdout.trim().split("\n").at(-1)), { active: false, reason: "not-installed", injected: 0, skipped: 0 });
+});

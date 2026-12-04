@@ -9,6 +9,7 @@
  * menu bar.
  */
 
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { APP_EXECUTABLE_NAME, appExecutablePath, appInstallPath, desktopLogPath, launchAgentPath, LAUNCH_AGENT_LABEL } from "./paths.mjs";
@@ -78,7 +79,25 @@ function statusFor({ home = process.env.HOME } = {}) {
 	};
 }
 
-/** Enable the login item, writing the plist but not bootstrapping it. */
+/**
+ * Best-effort launchctl call. Only the installed app's own server talks to
+ * launchd (the shell marks it with DSH_PROVIDER_USAGE_DESKTOP=1); tests, the
+ * CLI and a plain `node server.mjs` only ever write the plist, which takes
+ * effect at the next login.
+ * @param {string[]} args
+ * @returns {boolean} whether launchctl accepted the request
+ */
+function launchctl(args) {
+	if (process.platform !== "darwin" || process.env.DSH_PROVIDER_USAGE_DESKTOP !== "1") return false;
+	try {
+		execFileSync("launchctl", args, { stdio: "pipe" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Enable the login item: write the plist and, from the app, load it now. */
 export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstallPath({ home }), logPath = desktopLogPath({ home, env: process.env }) } = {}) {
 	const path = launchAgentPath({ home });
 	mkdirSync(dirname(path), { recursive: true });
@@ -86,12 +105,16 @@ export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstal
 	const plist = buildLaunchAgentPlist({ appPath, logPath });
 	writeFileSync(path, plist, { mode: 0o600 });
 	chmodSync(path, 0o600);
+	// Already loaded (the plist merely changed) fails with "Bootstrap failed";
+	// the next login still picks up the new file, so the error is ignored.
+	launchctl(["bootstrap", `gui/${process.getuid()}`, path]);
 	return statusFor({ home });
 }
 
-/** Disable the login item by removing its plist. */
+/** Disable the login item: unload it now (from the app), then remove its plist. */
 export function disableLaunchAgent({ home = process.env.HOME } = {}) {
 	const path = launchAgentPath({ home });
+	launchctl(["bootout", `gui/${process.getuid()}`, path]);
 	rmSync(path, { force: true });
 	return statusFor({ home });
 }

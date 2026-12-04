@@ -12,11 +12,17 @@
  *   POST /api/settings               whitelisted settings patch
  *   POST /api/launch-at-login        { enabled: boolean }
  *
- * The API never returns credential values. POSTs require the custom
- * X-DSH-Desktop header (which forces a CORS preflight from a web page) and a
- * loopback Origin, and every request must carry a loopback Host header.
+ * The API never returns credential values. Every /api request must carry
+ * the per-launch bearer token (`Authorization: Bearer …`) that the Swift
+ * shell receives on the DSH_DESKTOP_READY line and injects into the panel;
+ * the server never serves it, so another local process or a web page cannot
+ * read settings or trigger provider requests. POSTs additionally require
+ * the custom X-DSH-Desktop header (which forces a CORS preflight from a web
+ * page) and a loopback Origin, and every request must carry a loopback Host
+ * header.
  */
 
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, resolve, sep } from "node:path";
@@ -30,6 +36,8 @@ import { readRuntime } from "./lib/runtime.mjs";
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
 const PACKAGE_JSON = fileURLToPath(new URL("../package.json", import.meta.url));
 const MAX_BODY_BYTES = 64 * 1024;
+const MIN_FORCED_REFRESH_INTERVAL_MS = 5000;
+const STOP_TIMEOUT_MS = 2000;
 
 const MIME_TYPES = {
 	".html": "text/html; charset=utf-8",
@@ -71,6 +79,26 @@ function isAllowedOrigin(origin, hostHeader) {
 	return origin === "http://" + hostHeader || origin === "https://" + hostHeader;
 }
 
+/** Loopback address for the bind host (IPv4, IPv6, or localhost name). */
+function isLoopbackAddress(host) {
+	return host === "127.0.0.1" || host === "::1" || host === "localhost" || host === "::ffff:127.0.0.1";
+}
+
+/**
+ * Constant-time bearer check. Both sides are hashed so the comparison runs
+ * over equal-length buffers and leaks neither the token nor its length.
+ * @param {unknown} header
+ * @param {string} token
+ */
+function isAuthorized(header, token) {
+	if (typeof header !== "string") return false;
+	const match = /^Bearer ([A-Za-z0-9\-_]+)$/.exec(header);
+	if (match === null) return false;
+	const given = createHash("sha256").update(match[1]).digest();
+	const expected = createHash("sha256").update(token).digest();
+	return timingSafeEqual(given, expected);
+}
+
 /** @param {import("node:http").ServerResponse} response */
 function sendJson(response, status, value) {
 	const body = JSON.stringify(value);
@@ -103,16 +131,19 @@ function sendText(response, status, value, contentType = "text/plain; charset=ut
  */
 async function readJsonBody(request) {
 	let total = 0;
-	let text = "";
+	/** @type {Buffer[]} */
+	const chunks = [];
 	try {
 		for await (const chunk of request) {
 			total += chunk.length;
 			if (total > MAX_BODY_BYTES) return { error: "body too large", status: 413 };
-			text += chunk;
+			chunks.push(chunk);
 		}
 	} catch {
 		return { error: "cannot read request body", status: 400 };
 	}
+	// Decode only after joining: a multi-byte UTF-8 sequence can span chunks.
+	const text = Buffer.concat(chunks, total).toString("utf8");
 	if (text.trim() === "") return { value: {} };
 	try {
 		return { value: JSON.parse(text) };
@@ -135,7 +166,8 @@ async function readJsonBody(request) {
  *   version?: string,
  *   collector?: any,
  *   appPath?: string,
- *   onConfigChange?: (config: any) => void
+ *   onConfigChange?: (config: any) => void,
+ *   token?: string
  * }} [options]
  */
 export function createDesktopServer(options = {}) {
@@ -144,6 +176,12 @@ export function createDesktopServer(options = {}) {
 	const uiDir = resolve(options.uiDir ?? UI_DIR);
 	const version = options.version ?? readVersion();
 	const host = "127.0.0.1";
+	// Per-launch bearer token for the API. The Swift shell reads it from the
+	// DSH_DESKTOP_READY line and injects it into the panel; it is never served.
+	const token = typeof options.token === "string" && options.token.length >= 16
+		? options.token
+		: randomBytes(32).toString("base64url");
+	const now = options.now ?? Date.now;
 	const runtime = readRuntime({ home, env });
 	const appPath = options.appPath ?? runtime?.appPath ?? appInstallPath({ home });
 	const startedAt = Date.now();
@@ -163,6 +201,10 @@ export function createDesktopServer(options = {}) {
 	let server = null;
 	/** @type {number | null} */
 	let listenerPort = null;
+	/** Open sockets, so stop() can close the ones Node would keep alive. */
+	const sockets = new Set();
+	/** Timestamp of the last forced usage refresh (throttled). */
+	let lastForcedRefreshAt = 0;
 
 	function loginState() {
 		const status = launchAgentStatus({ home, appPath });
@@ -296,6 +338,12 @@ export function createDesktopServer(options = {}) {
 		const pathname = url.pathname;
 		const isApi = pathname.startsWith("/api/");
 
+		if (isApi && !isAuthorized(request.headers.authorization, token)) {
+		response.setHeader("WWW-Authenticate", "Bearer");
+		sendJson(response, 401, { error: "unauthorized", message: "The panel request is missing its per-launch token." });
+		return;
+		}
+
 		const postGuard = () => {
 			if (request.headers["x-dsh-desktop"] !== "1") {
 				sendJson(response, 403, { error: "missing-desktop-header" });
@@ -374,7 +422,11 @@ export function createDesktopServer(options = {}) {
 				sendJson(response, 405, { error: "method-not-allowed" });
 				return;
 			}
-			const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1";
+			let force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1";
+			// A forced refresh hits every provider; repeated clicks (or a page that
+			// retries on error) must not turn into a request storm against them.
+			if (force && now() - lastForcedRefreshAt < MIN_FORCED_REFRESH_INTERVAL_MS) force = false;
+			else if (force) lastForcedRefreshAt = now();
 			try {
 				const result = await collector.collect(force);
 				sendJson(response, 200, result);
@@ -414,6 +466,10 @@ export function createDesktopServer(options = {}) {
 			}
 		});
 	});
+	server.on("connection", (socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+	});
 
 	/**
 	 * @param {{ port?: number, host?: string }} [startOptions]
@@ -448,9 +504,24 @@ export function createDesktopServer(options = {}) {
 				resolvePromise();
 				return;
 			}
-			server.close(() => resolvePromise());
+			let finished = false;
+			const done = () => {
+				if (finished) return;
+				finished = true;
+				resolvePromise();
+			};
+			// Never hang on a stuck socket: resolve once every connection is gone
+			// or after STOP_TIMEOUT_MS, whichever comes first.
+			const timer = setTimeout(done, STOP_TIMEOUT_MS);
+			server.close(() => {
+				clearTimeout(timer);
+				done();
+			});
 			// close() waits for keep-alive sockets; the panel has one idle one.
 			server.closeIdleConnections?.();
+			server.closeAllConnections?.();
+			// Node < 18.2 has neither helper: destroy the tracked sockets ourselves.
+			for (const socket of sockets) socket.destroy();
 		});
 	}
 
@@ -458,7 +529,7 @@ export function createDesktopServer(options = {}) {
 		return listenerPort === null ? null : "http://127.0.0.1:" + listenerPort;
 	}
 
-	return { server, start, stop, url, collector, settingsPayload, loginState };
+	return { server, start, stop, url, token, collector, settingsPayload, loginState };
 }
 
 /**
@@ -490,7 +561,7 @@ export async function main(argv = process.argv.slice(2)) {
 		try {
 			await instance.stop();
 		} finally {
-			process.exit(signal === "SIGTERM" ? 0 : 0);
+			process.exit(0);
 		}
 	};
 	process.on("SIGINT", () => { void shutdown("SIGINT"); });
@@ -512,7 +583,11 @@ export async function main(argv = process.argv.slice(2)) {
 		const address = await instance.start();
 		// One machine-readable line for the Swift shell, followed by a human one
 		// in the log. Swift polls /api/health anyway, so neither is required.
-		console.log("DSH_DESKTOP_READY " + JSON.stringify({ port: address.port, pid: process.pid, version: readVersion() }));
+		if (!isLoopbackAddress(address.host)) {
+			console.error("[desktop] WARNING: listening on " + address.host + " (non-loopback); the token-protected API is reachable from the network");
+		}
+		// The token rides only on this line: the Swift shell reads it from the pipe.
+		console.log("DSH_DESKTOP_READY " + JSON.stringify({ port: address.port, pid: process.pid, version: readVersion(), token: instance.token }));
 		console.log("[desktop] listening on " + instance.url());
 	} catch (error) {
 		console.error("[desktop] cannot listen:", error instanceof Error ? error.message : error);

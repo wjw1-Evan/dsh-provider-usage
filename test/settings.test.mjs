@@ -302,6 +302,77 @@ test("POST settings ignores legacy failover keys mixed into a valid patch", asyn
 	assert.equal(res.body.revision, 6);
 });
 
+test("POST settings drops base URLs and env names that would redirect credentials", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 5 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			patch: {
+				// plain http to a non-loopback host, embedded credentials, a query string, a fragment
+				glmBaseUrl: "https://api.z.ai",
+				opencodeGoBaseUrl: "http://evil.example/v1",
+				opencodeConsoleBaseUrl: "https://user:pw@evil.example/v1",
+				commandCodeBaseUrl: "https://ok.example/v1?token=abc#frag",
+				// env names that are not identifiers
+				commandCodeApiKeyEnv: "MY_KEY",
+				glmApiKeyEnv: "TO\tKEN",
+				opencodeGoApiKeyEnv: "https://evil.example",
+				opencodeConsoleApiKeyEnv: "$(curl evil.example)",
+				opencodeConsoleOrgId: "org-1"
+				},
+			expectedRevision: 5
+			})
+	});
+
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, {
+		glmBaseUrl: "https://api.z.ai",
+		commandCodeApiKeyEnv: "MY_KEY",
+		opencodeConsoleOrgId: "org-1"
+	});
+});
+
+test("POST settings accepts a loopback http base URL and an empty GLM override", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			patch: { opencodeGoBaseUrl: "http://127.0.0.1:8080/", glmBaseUrl: "" },
+			expectedRevision: 1
+			})
+	});
+
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, { opencodeGoBaseUrl: "http://127.0.0.1:8080/", glmBaseUrl: "" });
+});
+
+test("POST settings rejects a patch whose only URL/env entries are unsafe", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { commandCodeBaseUrl: "http://evil.example" }, expectedRevision: 1 })
+	});
+	assert.equal(res.status, 400);
+	assert.equal(settings.updates.length, 0);
+});
+
+test("the usage route only answers GET and HEAD", async () => {
+	const { routes } = boot({ settings: makeSettings({ value: DEFAULTS, revision: 1 }) });
+	for (const method of ["POST", "PUT", "DELETE"]) {
+		const res = await callRoute(routes, "/provider-usage/usage", { method, body: "{}" });
+		assert.equal(res.status, 405, method);
+		assert.equal(res.body.error, "method not allowed");
+	}
+	const head = await callRoute(routes, "/provider-usage/usage", { method: "HEAD" });
+	assert.equal(head.status, 200);
+});
+
 test("POST settings accepts the GLM Code Plan version", async () => {
 	const config = { ...DEFAULTS, cacheMs: 0, updateCheck: false, commandCodeAuthFile: "/nonexistent/commandcode-auth.json" };
 	const settings = makeSettings({

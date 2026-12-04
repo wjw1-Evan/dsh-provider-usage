@@ -91,26 +91,35 @@ the DSH sidebar:
   plugin retries on another provider/model discovered from the installed LLM
   adapters. It excludes the same subscription, prefers the same model name on
   another provider, and freezes the candidate order per request. The provider in
-  use carries a **Current** badge that moves with each automatic switch; failed
-  providers cool down with a single half-open probe. The settings page offers a
-  default-on master switch and shows the current route, automatic candidates and
-  health read-only. There is no chain to configure; turning the switch off keeps
-  every request on the model selected in Models.
+  use carries a **Current** badge that moves with each automatic switch. A status
+  line beside the header title reports the failover state; hovering or focusing it
+  opens the candidate chain, health, current route and last decision, and a click
+  pins the detail. Failed providers cool down with a single half-open probe
+  (credential failures for 30 minutes by default). The settings page offers a
+  default-on master switch, and the optional `failoverAllowedProviders` config
+  field restricts which providers may take over (empty = all). The current route,
+  automatic candidates and health are read-only. There is no chain to configure;
+  turning the switch off keeps every request on the model selected in Models.
   See [docs/failover.md](docs/failover.md).
 - **Freshness indicator** — when the host answers with its last good document
   while a refresh is still in flight, the widget header shows a small **Cached**
   chip; the refresh button's tooltip names the last fresh update time, so stale
   numbers are never mistaken for a fresh read.
-- **Auto-update** — on boot and every configured interval the host checks the
-  npm registry, the npmmirror mirror and the GitHub release feed together and
-  trusts the newest version any of them reports. A local `link:`/`file:` checkout
-  is fast-forwarded when it is on `main`, has no tracked changes (untracked
-  files are fine), and a strict fast-forward. An
-  npm / market / tarball copy updates itself: the release tarball is downloaded
-  from the first source that serves it (registry → mirror → GitHub, in turn) and
-  each packaged file (`lib/`, `package.json`, `cordis.patch.yml`, `docs/`) is
-  written to a temp file and renamed over the target, so pnpm's hardlinked store
-  is never edited in place. Either way the running Host keeps the old module
+- **Auto-update** — on boot and every configured interval the host asks the
+  npm registry, the npmmirror mirror and the GitHub release feed. A release is
+  installed only when at least two sources report the same newest semver
+  version, and its tarball is downloaded from a registry host and checked
+  against the confirming registries' `dist.integrity` (sha512/sha384/sha256/
+  sha1) before any file is replaced; GitHub is a discovery source only because
+  its archives carry no comparable integrity. Prerelease and build-suffixed
+  versions are never installed automatically, and a release only one source
+  reports shows as "unconfirmed" (retried after an hour) instead of being
+  trusted. A local `link:`/`file:` checkout is fast-forwarded when it is on
+  `main`, has no tracked changes (untracked files are fine), and a strict
+  fast-forward. An npm / market / tarball copy replaces each packaged file
+  (`lib/`, `package.json`, `cordis.patch.yml`, `docs/`) through a temp file and
+  rename, deletes files the new release no longer ships, and leaves pnpm's
+  hardlinked store untouched. Either way the running Host keeps the old module
   graph, so the widget/settings show "updated — restart DSH". The plugin never
   restarts DSH by itself.
 - **Balance-change animation** — the widget polls on its normal interval; when
@@ -244,9 +253,9 @@ npm dependencies.
 **Using the panel**
 
 The menu-bar gauge opens the panel and exposes **Show/Hide Panel**, **Refresh
-Usage** (`Cmd-R`), **Settings…** (`Cmd-,`), **Open in Browser**, **Restart
-Server**, and **Quit**. Launching the app a second time reveals the existing
-panel instead of starting another copy. Drag the top strip to move the panel;
+Usage** (`Cmd-R`), **Settings…** (`Cmd-,`), **Restart Server**, and **Quit**.
+Launching the app a second time reveals the existing panel instead of starting
+another copy. Drag the top strip to move the panel;
 its position is remembered. Drag the bottom-right grip to resize it (300×280
 minimum, capped to the visible screen), or double-click the grip / choose
 **Reset Window Size** to return to the default 384 px width and a
@@ -275,9 +284,16 @@ is started by launchd and does not inherit your shell environment, so keep keys
 in the credentials file when you want them available at login.
 
 **Local API and security** — the server binds only to `127.0.0.1` on a random
-port. It rejects non-loopback `Host` headers and cross-origin mutations;
-mutating `POST` requests must carry `X-DSH-Desktop: 1` and a matching
-`Origin`. Credential values are never returned by the API.
+port. Every `/api/*` request, including `/api/health`, must carry the
+per-launch bearer token (`Authorization: Bearer …`): the shell creates it at
+startup, hands it to the native app over a pipe, and injects it into the panel,
+so another local process or a web page cannot read settings or trigger provider
+requests. The token never appears in an API response, the log or the app's
+argv. The server also rejects non-loopback `Host` headers and cross-origin
+mutations; mutating `POST` requests must carry `X-DSH-Desktop: 1` and a matching
+`Origin`. Static panel files are public but contain no data, and credential
+values are never returned by the API. A browser tab has no token, so the panel
+is only usable inside the app.
 
 **CLI**
 
@@ -572,10 +588,12 @@ the settings page and the auto-generated form hot-apply.
 | `glmRegion` | `"auto"` | `auto`, `zai`, `bigmodel`, `custom` |
 | `cacheMs` | `30000` | Per-provider host cache TTL |
 | `updateCheck` | `true` | npm update check (24 h) |
-| `autoUpdate` | `true` | Check npm, npmmirror and GitHub together; fast-forward a checkout without tracked changes, otherwise replace an installed package from the first source that serves the tarball |
+| `autoUpdate` | `true` | Check npm, npmmirror and GitHub; install only a release at least two sources agree on, with registry integrity; fast-forward a clean checkout, otherwise replace the installed package |
 | `autoUpdateCheckHours` | `6` | Hours between auto-update checks (1–168) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | all three ids | Provider display order in the widget; drag the cards in the plugin settings to reorder |
+| `failoverEnabled` | `true` | Switch to another provider/model on quota or credential failure |
+| `failoverAllowedProviders` | `[]` | Provider ids that may take over; empty = every discovered provider |
 
 `glmRegion: "custom"` requires `glmBaseUrl`; `auto` probes the version the
 GLM model route configured under Models targets (`zai-coding-cn` →
@@ -766,7 +784,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 272 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 443 tests, all offline.
 
 ## License
 

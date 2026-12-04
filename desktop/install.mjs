@@ -9,9 +9,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { buildDesktopApp, PACKAGE_DIR, APP_BUNDLE_NAME, APP_EXECUTABLE_NAME } from "./build.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
 import {
@@ -38,6 +38,21 @@ export function parseNodeVersion(output) {
 	return match === null ? null : Number(match[1]);
 }
 
+/** True when any of the owner/group/other execute bits is set. @param {number} mode */
+export function hasExecutableBit(mode) {
+	return (mode & 0o111) !== 0;
+}
+
+/** A regular file that carries at least one executable mode bit. @param {string} path */
+export function isExecutableFile(path) {
+	try {
+		const stat = statSync(path);
+		return stat.isFile() && hasExecutableBit(stat.mode);
+	} catch {
+		return false;
+	}
+}
+
 /** @param {string} path */
 function looksLikeElectron(path) {
 	return /\.app\/Contents\/MacOS\//.test(path) && !/(^|\/)node(js)?$/.test(path);
@@ -50,13 +65,7 @@ function looksLikeElectron(path) {
  * @param {{ isExecutable?: (path: string) => boolean, probe?: (path: string, kind: "node" | "electron") => string }} [hooks]
  */
 export function pickNodeRuntime(candidates, hooks = {}) {
-	const isExecutable = hooks.isExecutable ?? ((path) => {
-		try {
-			return statSync(path).isFile();
-		} catch {
-			return false;
-		}
-	});
+	const isExecutable = hooks.isExecutable ?? isExecutableFile;
 	const probe = hooks.probe ?? ((path, kind) => execFileSync(path, ["--version"], {
 		encoding: "utf8",
 		env: { ...process.env, ...(kind === "electron" ? { ELECTRON_RUN_AS_NODE: "1" } : {}) }
@@ -68,7 +77,7 @@ export function pickNodeRuntime(candidates, hooks = {}) {
 		if (seen.has(candidate.path)) continue;
 		seen.add(candidate.path);
 		if (!isExecutable(candidate.path)) {
-			failures.push(candidate.path + " (missing)");
+			failures.push(candidate.path + " (missing or not executable)");
 			continue;
 		}
 		const kind = candidate.kind === "electron" ? "electron" : "node";
@@ -89,6 +98,11 @@ export function pickNodeRuntime(candidates, hooks = {}) {
 	throw new Error("Node.js " + MIN_NODE_MAJOR + "+ was not found. Tried: " + (failures.length === 0 ? "no candidates" : failures.join("; ")));
 }
 
+/** `which` prints one path per line (one per PATH hit); only the first is a candidate. @param {string} output */
+export function parseWhichOutput(output) {
+	return String(output).split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+}
+
 /**
  * Resolve the Node executable used by the installed app. Prefer a standalone
  * Node so the companion keeps working when DSH is moved or removed; DSH's
@@ -107,7 +121,7 @@ export function resolveNodeRuntime(options = {}) {
 	if (env.DSH_PROVIDER_USAGE_NODE) {
 		candidates.push({ path: env.DSH_PROVIDER_USAGE_NODE, kind: looksLikeElectron(env.DSH_PROVIDER_USAGE_NODE) ? "electron" : "node" });
 	}
-	const whichNode = hooks.whichNode ?? ((name) => execFileSync("/usr/bin/which", [name], { encoding: "utf8", env }).trim());
+	const whichNode = hooks.whichNode ?? ((name) => parseWhichOutput(execFileSync("/usr/bin/which", [name], { encoding: "utf8", env })));
 	try {
 		const which = whichNode("node");
 		if (which !== "") candidates.push({ path: which, kind: "node" });
@@ -135,34 +149,100 @@ export function readBundleVersion(appPath) {
 	}
 }
 
-function isAppRunning() {
-	try {
-		execFileSync("pgrep", ["-x", APP_EXECUTABLE_NAME], { stdio: "ignore" });
-		return true;
-	} catch {
-		return false;
+/**
+ * Executable paths whose processes count as "the app": the standard install
+ * location, /Applications, the build output, the runtime.json record, and an
+ * explicit extra appPath. Matching is by exact executable path, never by
+ * process name, so unrelated processes that merely share the binary name are
+ * left alone.
+ * @param {{ home?: string, env?: Record<string, string | undefined>, appPath?: string }} [options]
+ */
+export function appExecutablePaths(options = {}) {
+	const home = options.home ?? homedir();
+	const env = options.env ?? process.env;
+	const candidates = [appInstallPath({ home }), join("/Applications", APP_BUNDLE_NAME), join(PACKAGE_DIR, "desktop", "build", APP_BUNDLE_NAME)];
+	const runtime = readRuntime({ home, env });
+	if (runtime && typeof runtime.appPath === "string" && runtime.appPath !== "") candidates.push(runtime.appPath);
+	if (typeof options.appPath === "string" && options.appPath !== "") candidates.push(options.appPath);
+	const paths = new Set();
+	for (const appPath of candidates) {
+		const executable = appExecutablePath(appPath);
+		paths.add(executable);
+		try {
+			paths.add(realpathSync(executable));
+		} catch {
+			// Not installed there right now.
+		}
 	}
+	return paths;
 }
 
-/** Ask an already-running copy to quit, then wait briefly. */
+/** Parse `ps -axo pid=,comm=` output (comm is the full executable path on macOS) into rows. @param {string} output */
+export function parseProcessList(output) {
+	const rows = [];
+	for (const line of String(output).split("\n")) {
+		const match = /^\s*(\d+)\s+(\/.*)$/.exec(line);
+		if (match !== null) rows.push({ pid: Number(match[1]), path: match[2].trim() });
+	}
+	return rows;
+}
+
+/**
+ * Running processes started from one of the app's known executables.
+ * @param {{ home?: string, env?: Record<string, string | undefined>, appPath?: string, listProcesses?: () => string }} [options]
+ */
+export function listAppProcesses(options = {}) {
+	const listProcesses = options.listProcesses ?? (() => execFileSync("ps", ["-axo", "pid=,comm="], { encoding: "utf8" }));
+	const known = appExecutablePaths(options);
+	return parseProcessList(listProcesses()).filter((row) => known.has(row.path));
+}
+
+/**
+ * Ask every running copy of the app to quit (SIGTERM, then SIGKILL after
+ * waitMs) and wait for them to exit. Returns false when nothing was running.
+ * The hooks make this testable without signalling real processes.
+ * @param {{ home?: string, env?: Record<string, string | undefined>, appPath?: string, waitMs?: number, quiet?: boolean, listProcesses?: (options: { home?: string, env?: Record<string, string | undefined>, appPath?: string }) => { pid: number }[], isAlive?: (pid: number) => boolean, kill?: (pid: number, signal: string) => void, sleep?: (ms: number) => void }} [options]
+ */
 export function stopRunningApp(options = {}) {
 	const waitMs = options.waitMs ?? 4000;
-	const quiet = options.quiet ?? true;
-	if (!isAppRunning()) return false;
-	try {
-		execFileSync("killall", ["-TERM", APP_EXECUTABLE_NAME], { stdio: quiet ? "ignore" : "inherit" });
-	} catch {
-		// Already gone.
+	const listProcesses = options.listProcesses ?? ((scope) => listAppProcesses(scope));
+	const isAlive = options.isAlive ?? ((pid) => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch (error) {
+			// EPERM means the process exists but belongs to another user.
+			return Boolean(error && typeof error === "object" && "code" in error && error.code === "EPERM");
+		}
+	});
+	const kill = options.kill ?? ((pid, signal) => process.kill(pid, signal));
+	const sleep = options.sleep ?? sleepSync;
+	const scope = { home: options.home, env: options.env, appPath: options.appPath };
+	// Only ever signal pids that came from the process list; never 0 (process
+	// group), 1, or ourselves.
+	let pids = listProcesses(scope)
+		.map((row) => row.pid)
+		.filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid);
+	if (pids.length === 0) return false;
+	for (const pid of pids) {
+		try {
+			kill(pid, "SIGTERM");
+		} catch {
+			// Already gone.
+		}
 	}
 	const deadline = Date.now() + waitMs;
 	while (Date.now() < deadline) {
-		if (!isAppRunning()) return true;
-		sleepSync(100);
+		pids = pids.filter((pid) => isAlive(pid));
+		if (pids.length === 0) return true;
+		sleep(100);
 	}
-	try {
-		execFileSync("killall", ["-KILL", APP_EXECUTABLE_NAME], { stdio: "ignore" });
-	} catch {
-		// Already gone.
+	for (const pid of pids) {
+		try {
+			kill(pid, "SIGKILL");
+		} catch {
+			// Already gone.
+		}
 	}
 	return true;
 }
@@ -229,7 +309,7 @@ export function installDesktop(options = {}) {
 
 	mkdirSync(appDir, { recursive: true });
 	if (!quiet) console.log("[desktop] stopping running copy…");
-	stopRunningApp({ quiet: true });
+	stopRunningApp({ quiet: true, home, appPath });
 
 	const staging = appPath + ".installing";
 	rmSync(staging, { recursive: true, force: true });
@@ -295,34 +375,72 @@ export function installDesktop(options = {}) {
 }
 
 /**
+ * Vet a path that is about to be removed recursively. Refuses the filesystem
+ * root, the home directory or any of its ancestors, and anything that is not
+ * inside one of the allowed locations. Returns the resolved path.
+ * @param {string} target
+ * @param {{ home?: string, allowedParents: string[], description?: string }} options
+ * @returns {string}
+ */
+export function assertSafeRemoval(target, options) {
+	const home = resolve(options.home ?? homedir());
+	const description = options.description ?? "path";
+	const resolvedTarget = resolve(target);
+	if (resolvedTarget === sep || resolvedTarget === home || home.startsWith(resolvedTarget + sep)) {
+		throw new Error("refusing to remove " + description + " " + resolvedTarget + ": it is the home directory or one of its ancestors");
+	}
+	const allowed = (options.allowedParents ?? []).map((parent) => resolve(parent));
+	if (allowed.length === 0) throw new Error("refusing to remove " + description + " " + resolvedTarget + ": no allowed location is known");
+	const inside = allowed.some((parent) => resolvedTarget.startsWith(parent + sep));
+	if (!inside) {
+		throw new Error("refusing to remove " + description + " " + resolvedTarget + ": it is not inside " + allowed.join(", "));
+	}
+	return resolvedTarget;
+}
+
+/**
  * Remove the app and login item. Settings and logs are kept unless purge=true.
- * @param {{ home?: string, env?: Record<string, string | undefined>, quiet?: boolean, purge?: boolean }} [options]
+ * Every removal target is vetted before anything is stopped or deleted.
+ * @param {{ home?: string, env?: Record<string, string | undefined>, quiet?: boolean, purge?: boolean, stopApp?: () => boolean, bootout?: () => void, disableLaunchAgent?: (options: { home: string }) => unknown }} [options]
  */
 export function uninstallDesktop(options = {}) {
 	const home = options.home ?? homedir();
 	const env = options.env ?? process.env;
 	const quiet = options.quiet ?? false;
+	const stopApp = options.stopApp ?? (() => stopRunningApp({ home, quiet: true }));
+	const bootout = options.bootout ?? bootoutLaunchAgent;
+	const disableAgent = options.disableLaunchAgent ?? ((settings) => disableLaunchAgent(settings));
+
 	const appPath = appInstallPath({ home });
 	if (basename(appPath) !== APP_BUNDLE_NAME) throw new Error("unexpected app path: " + appPath);
+	const runtime = readRuntime({ home, env });
+	const recordedDirs = runtime && typeof runtime.appPath === "string" && runtime.appPath !== "" ? [dirname(resolve(runtime.appPath))] : [];
+	const appTarget = assertSafeRemoval(appPath, { home, description: "app", allowedParents: [join(home, "Applications"), "/Applications", ...recordedDirs] });
+
+	let settingsTarget = null;
+	if (options.purge) {
+		// The settings directory is ~/.dsh-provider-usage or the
+		// DSH_PROVIDER_USAGE_HOME override, which must live inside the home
+		// directory (or the recorded install location) to be purged.
+		settingsTarget = assertSafeRemoval(desktopHome({ home, env }), { home, description: "settings", allowedParents: [home, ...recordedDirs] });
+	}
 
 	if (!quiet) console.log("[desktop] stopping app…");
-	stopRunningApp({ quiet: true });
-	bootoutLaunchAgent();
-	disableLaunchAgent({ home });
+	stopApp();
+	bootout();
+	disableAgent({ home });
 
-	rmSync(appPath, { recursive: true, force: true });
-	if (!quiet) console.log("[desktop] removed " + appPath);
+	rmSync(appTarget, { recursive: true, force: true });
+	if (!quiet) console.log("[desktop] removed " + appTarget);
 
-	if (options.purge) {
-		const settingsDir = desktopHome({ home, env });
-		if (basename(settingsDir) !== ".dsh-provider-usage") throw new Error("unexpected settings path: " + settingsDir);
-		rmSync(settingsDir, { recursive: true, force: true });
-		if (!quiet) console.log("[desktop] removed " + settingsDir);
+	if (settingsTarget !== null) {
+		rmSync(settingsTarget, { recursive: true, force: true });
+		if (!quiet) console.log("[desktop] removed " + settingsTarget);
 	} else if (!quiet) {
 		console.log("[desktop] kept settings in " + desktopHome({ home, env }) + " (use --purge to remove)");
 	}
 
-	return { removed: true, appPath, purged: options.purge === true };
+	return { removed: true, appPath: appTarget, purged: options.purge === true };
 }
 
 export { MIN_NODE_MAJOR };

@@ -9,7 +9,7 @@
  */
 
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { isCredentialRefName } from "../../lib/util.js";
 import { desktopConfigPath } from "./paths.mjs";
 
@@ -97,9 +97,66 @@ function normalizeString(value, fallback) {
 	return typeof value === "string" ? value.trim() : fallback;
 }
 
+/**
+ * Environment-variable name that holds a credential. A value that is not a
+ * plain identifier is treated as a pasted secret or a typo and dropped.
+ * @param {unknown} value
+ */
+export function isValidApiKeyEnvName(value) {
+	return typeof value === "string" && value.length <= 128 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
+}
+
+/**
+ * Provider base URL: https only (plain http just for loopback development
+ * endpoints), and never with embedded credentials, a query, or a fragment.
+ * @param {unknown} value
+ */
+export function isValidBaseUrl(value) {
+	if (typeof value !== "string" || value === "" || value.length > 2048) return false;
+	let url;
+	try {
+		url = new URL(value);
+	} catch {
+		return false;
+	}
+	if (url.username !== "" || url.password !== "") return false;
+	if (url.search !== "" || url.hash !== "") return false;
+	if (url.protocol === "https:") return true;
+	return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]", "::1"].includes(url.hostname);
+}
+
+/**
+ * Credential / database file: empty (disabled) or an absolute (or ~/) path
+ * without control characters. Relative paths would resolve against the
+ * server's working directory, which the settings UI cannot show.
+ * @param {unknown} value
+ */
+export function isValidFilePath(value) {
+	if (typeof value !== "string") return false;
+	if (value === "") return true;
+	if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) return false;
+	return value.startsWith("~/") || isAbsolute(value);
+}
+
 function normalizeBaseUrl(value, fallback) {
-	const text = normalizeString(value, fallback).replace(/\/+$/, "");
-	return text === "" ? fallback : text;
+	const text = normalizeString(value, "").replace(/\/+$/, "");
+	return isValidBaseUrl(text) ? text : fallback;
+}
+
+function normalizeApiKeyEnvName(value, fallback) {
+	const text = normalizeString(value, "");
+	return isValidApiKeyEnvName(text) ? text : fallback;
+}
+
+function normalizeFilePath(value, fallback) {
+	const text = normalizeString(value, "");
+	return isValidFilePath(text) ? text : fallback;
+}
+
+/** Free-form identifier shown in the UI: printable, bounded, single line. */
+function normalizeIdentifier(value, fallback) {
+	const text = normalizeString(value, "");
+	return text.length <= 200 && !/[\u0000-\u001f\u007f]/.test(text) ? text : fallback;
 }
 
 function normalizeInteger(value, fallback, min, max) {
@@ -152,21 +209,21 @@ export function normalizeDesktopConfig(raw) {
 		version: DESKTOP_CONFIG_VERSION,
 		opencodeGoEnabled: typeof input.opencodeGoEnabled === "boolean" ? input.opencodeGoEnabled : defaults.opencodeGoEnabled,
 		opencodeGoSource: opencodeSource === "opencode-go" ? "opencode-go" : "builtin",
-		opencodeGoApiKeyEnv: normalizeString(input.opencodeGoApiKeyEnv, defaults.opencodeGoApiKeyEnv) || defaults.opencodeGoApiKeyEnv,
+		opencodeGoApiKeyEnv: normalizeApiKeyEnvName(input.opencodeGoApiKeyEnv, defaults.opencodeGoApiKeyEnv),
 		opencodeGoBaseUrl: normalizeBaseUrl(input.opencodeGoBaseUrl, defaults.opencodeGoBaseUrl),
 		opencodeConsoleEnabled: typeof input.opencodeConsoleEnabled === "boolean" ? input.opencodeConsoleEnabled : defaults.opencodeConsoleEnabled,
-		opencodeConsoleApiKeyEnv: normalizeString(input.opencodeConsoleApiKeyEnv, defaults.opencodeConsoleApiKeyEnv) || defaults.opencodeConsoleApiKeyEnv,
+		opencodeConsoleApiKeyEnv: normalizeApiKeyEnvName(input.opencodeConsoleApiKeyEnv, defaults.opencodeConsoleApiKeyEnv),
 		opencodeConsoleBaseUrl: normalizeBaseUrl(input.opencodeConsoleBaseUrl, defaults.opencodeConsoleBaseUrl),
-		opencodeConsoleOrgId: normalizeString(input.opencodeConsoleOrgId, defaults.opencodeConsoleOrgId),
-		opencodeConsoleAuthFile: normalizeString(input.opencodeConsoleAuthFile, defaults.opencodeConsoleAuthFile),
-		opencodeConsoleDbFile: normalizeString(input.opencodeConsoleDbFile, defaults.opencodeConsoleDbFile),
+		opencodeConsoleOrgId: normalizeIdentifier(input.opencodeConsoleOrgId, defaults.opencodeConsoleOrgId),
+		opencodeConsoleAuthFile: normalizeFilePath(input.opencodeConsoleAuthFile, defaults.opencodeConsoleAuthFile),
+		opencodeConsoleDbFile: normalizeFilePath(input.opencodeConsoleDbFile, defaults.opencodeConsoleDbFile),
 		commandCodeEnabled: typeof input.commandCodeEnabled === "boolean" ? input.commandCodeEnabled : defaults.commandCodeEnabled,
-		commandCodeApiKeyEnv: normalizeString(input.commandCodeApiKeyEnv, defaults.commandCodeApiKeyEnv) || defaults.commandCodeApiKeyEnv,
+		commandCodeApiKeyEnv: normalizeApiKeyEnvName(input.commandCodeApiKeyEnv, defaults.commandCodeApiKeyEnv),
 		commandCodeBaseUrl: normalizeBaseUrl(input.commandCodeBaseUrl, defaults.commandCodeBaseUrl),
-		commandCodeAuthFile: normalizeString(input.commandCodeAuthFile, defaults.commandCodeAuthFile),
+		commandCodeAuthFile: normalizeFilePath(input.commandCodeAuthFile, defaults.commandCodeAuthFile),
 		glmEnabled: typeof input.glmEnabled === "boolean" ? input.glmEnabled : defaults.glmEnabled,
-		glmApiKeyEnv: normalizeString(input.glmApiKeyEnv, defaults.glmApiKeyEnv) || defaults.glmApiKeyEnv,
-		glmBaseUrl: normalizeString(input.glmBaseUrl, defaults.glmBaseUrl).replace(/\/+$/, ""),
+		glmApiKeyEnv: normalizeApiKeyEnvName(input.glmApiKeyEnv, defaults.glmApiKeyEnv),
+		glmBaseUrl: normalizeBaseUrl(input.glmBaseUrl, defaults.glmBaseUrl),
 		glmRegion: ["auto", "zai", "bigmodel", "global", "custom"].includes(glmRegion) ? glmRegion : defaults.glmRegion,
 		cacheMs: normalizeInteger(input.cacheMs, defaults.cacheMs, 0, 300000),
 		refreshMs: normalizeInteger(input.refreshMs, defaults.refreshMs, 15000, 1800000),

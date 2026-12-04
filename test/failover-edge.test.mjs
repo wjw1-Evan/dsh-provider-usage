@@ -7,12 +7,16 @@ import assert from "node:assert/strict";
 import {
 	AUTH_FAILURE_CODES,
 	DEFAULT_FAILOVER_CHAIN,
+	DISCOVERY_CACHE_MS,
 	FAILOVER_DEFAULTS,
+	MAX_AUTH_COOLDOWN_MS,
 	MODEL_INFO_RETRY_MS,
 	MODEL_INFO_TTL_MS,
+	autoChainFor,
 	installFailover,
 	isAuthFailureCode,
 	normalizeFailoverConfig,
+	providerAllowed,
 	routeKey
 } from "../lib/failover.js";
 
@@ -111,7 +115,10 @@ function harness(options = {}) {
 		getUsageSnapshot: () => (typeof options.getUsageSnapshot === "function" ? options.getUsageSnapshot() : snapshot),
 		refreshUsage: options.refreshUsage ?? null,
 		logger: ctx.logger,
-		now: () => state.clock
+		now: () => state.clock,
+		// Tests of the bounded waits pass discoveryTimeoutMs / modelInfoTimeoutMs;
+		// the allowlist tests pass the host's known provider ids.
+		...(options.install ?? {})
 	});
 	const open = (request, primaryPlan = {}) => {
 		const list = listeners.get("llm/stream") ?? [];
@@ -171,7 +178,10 @@ test("edge: normalization clamps every numeric range and dedupes codes", () => {
 	assert.equal(config.maxAttempts, 2);
 	assert.equal(config.switchAtPercent, 1);
 	assert.equal(config.cooldownMs, 0);
-	assert.equal(config.authCooldownMs, 7 * 24 * 60 * 60_000);
+	// A credential block is capped at one hour: a user who fixes a key must not
+	// wait a day (the default is 30 minutes, see FAILOVER_DEFAULTS).
+	assert.equal(config.authCooldownMs, MAX_AUTH_COOLDOWN_MS);
+	assert.equal(MAX_AUTH_COOLDOWN_MS, 60 * 60_000);
 	assert.equal(config.probeTtlMs, 30 * 60_000);
 	assert.equal(config.strikeResetMs, 0);
 	assert.equal(config.usageMaxAgeMs, 24 * 60 * 60_000);
@@ -554,13 +564,15 @@ test("edge: the default chain is used when discovery is unavailable", async () =
 	await h.run(requestOf(), { throw: quotaError() });
 	assert.equal(h.calls[0].provider, "opencode-go");
 	assert.equal(h.calls[0].model, "deepseek-v4.1-flash");
+	// The default chain lists two zai-coding-cn models on one subscription:
+	// only the first (best ranked) of them survives the usage-identity dedupe.
 	assert.deepEqual(h.failover.getStatus().chain.map((route) => route.provider + "/" + route.model), [
 		"opencode-go/deepseek-v4.1-flash",
 		"command-code/deepseek/deepseek-v4.1-flash",
-		"zai-coding-cn/glm-5.3-flash",
-		"zai-coding-cn/glm-5.4"
+		"zai-coding-cn/glm-5.3-flash"
 	]);
-	assert.equal(h.failover.getStatus().chain.length, DEFAULT_FAILOVER_CHAIN.length);
+	assert.deepEqual(h.failover.getStatus().chain.map((route) => route.usage), ["opencode-go", "command-code", "glm"]);
+	assert.equal(DEFAULT_FAILOVER_CHAIN.length, 4, "the built-in chain still lists both zai models");
 });
 
 test("edge: explicit routes can carry a usage alias and custom aliases gate proactive switching", async () => {
@@ -957,7 +969,10 @@ test("edge: real DSH authentication failure codes are in the default switch set"
 	assert.equal(isAuthFailureCode(undefined), false);
 });
 
-test("edge: an AUTH failure switches by default, gets the auth reason and a 24 hour cooldown", async () => {
+const AUTH_BLOCK = new Date(T0 + FAILOVER_DEFAULTS.authCooldownMs).toISOString();
+
+test("edge: an AUTH failure switches by default, gets the auth reason and a 30 minute cooldown", async () => {
+	assert.equal(FAILOVER_DEFAULTS.authCooldownMs, 30 * 60_000);
 	const h = harness({ config: BASE });
 	await h.run(requestOf(), { throw: codedError("AUTH", "401 from the provider") });
 	assert.deepEqual(routes(h), ["p2/m2"], "AUTH is a default switch code");
@@ -965,7 +980,7 @@ test("edge: an AUTH failure switches by default, gets the auth reason and a 24 h
 	const entry = h.failover.getStatus().health[0];
 	assert.equal(entry.provider, "p1");
 	assert.equal(entry.code, "AUTH");
-	assert.equal(entry.blockedUntil, new Date(T0 + 24 * 60 * 60_000).toISOString());
+	assert.equal(entry.blockedUntil, AUTH_BLOCK);
 });
 
 test("edge: missing and first-party account credential codes switch by default", async () => {
@@ -976,7 +991,7 @@ test("edge: missing and first-party account credential codes switch by default",
 		assert.equal(h.failover.getStatus().lastDecision.reason, "auth");
 		const entry = h.failover.getStatus().health[0];
 		assert.equal(entry.code, code);
-		assert.equal(entry.blockedUntil, new Date(T0 + 24 * 60 * 60_000).toISOString(), code + " uses the auth cooldown");
+		assert.equal(entry.blockedUntil, AUTH_BLOCK, code + " uses the auth cooldown");
 	}
 });
 
@@ -991,7 +1006,7 @@ test("edge: an auth failure after visible output is recorded but never replayed"
 	assert.equal(chunks.at(-1).reason.failure.code, "AUTH");
 	const entry = h.failover.getStatus().health[0];
 	assert.equal(entry.code, "AUTH", "the next request still skips the failed provider");
-	assert.equal(entry.blockedUntil, new Date(T0 + 24 * 60 * 60_000).toISOString());
+	assert.equal(entry.blockedUntil, AUTH_BLOCK);
 });
 
 test("edge: a fallback terminal failure is not re-recorded under the selected provider", async () => {
@@ -1001,9 +1016,9 @@ test("edge: a fallback terminal failure is not re-recorded under the selected pr
 		return list[0](payload, async () => ({ kind: "handled" }));
 	};
 	const primaryStrikes = (h) => h.failover.getStatus().health.find((entry) => entry.provider === "p1")?.strikes;
-	// Make the primary failure look old to the 2 second dedupe while the fallback
-	// failure that ends the request happens "now": the clock advances when the
-	// fallback stream starts.
+	const terminalFailure = (chunks) => chunks.at(-1).reason.failure;
+	// The clock advances between the primary and the fallback failure, so a
+	// time-window dedupe could not tell the two apart either way: identity can.
 	const build = () => {
 		const plans = new Map();
 		const h = harness({
@@ -1019,29 +1034,41 @@ test("edge: a fallback terminal failure is not re-recorded under the selected pr
 		return h;
 	};
 
+	// DSH dispatches agent/request-error with the very failure object of the
+	// finish chunk (finish.failure) and the request's abort signal, naming the
+	// selected (primary) provider even though the fallback failed last.
 	const h = build();
-	await h.run(requestOf(), { throw: codedError("QUOTA", "p1 down") });
+	const controller = new AbortController();
+	const chunks = await h.run(requestOf("p1", "m1", { signal: controller.signal }), { throw: codedError("QUOTA", "p1 down") });
 	assert.deepEqual(routes(h), ["p2/m2"]);
 	assert.equal(primaryStrikes(h), 1);
-	// DSH reports the selected (primary) provider for the terminal finish, even
-	// though the route that failed last was the fallback. The wrapper already
-	// recorded p2, so the event must not add a strike to p1.
 	await requestError(h, {
 		agent: { session: { id: "edge" } },
 		provider: "p1",
-		failure: { code: "QUOTA", message: "p2 down" }
+		failure: terminalFailure(chunks),
+		signal: controller.signal
 	});
 	assert.equal(primaryStrikes(h), 1, "the primary is not blamed for the fallback failure");
 	const p2 = h.failover.getStatus().health.find((entry) => entry.provider === "p2");
 	assert.equal(p2.strikes, 1, "the fallback failure is recorded exactly once");
 
-	const control = build();
-	await control.run(requestOf(), { throw: codedError("QUOTA", "p1 down") });
-	await requestError(control, {
+	// A copied failure object for the same request (same abort signal) is
+	// still the same attempt.
+	await requestError(h, {
+		provider: "p1",
+		failure: { code: "QUOTA", message: "p2 down" },
+		signal: controller.signal
+	});
+	assert.equal(primaryStrikes(h), 1, "a copied failure on the same request signal is a duplicate too");
+
+	// A failure the wrapper never saw (different object, no shared signal) is a
+	// genuinely new report and is recorded under the provider it names.
+	await requestError(h, {
 		provider: "p1",
 		failure: { code: "QUOTA", message: "late duplicate" }
 	});
-	assert.equal(primaryStrikes(control), 2, "without session context the old dedupe behaviour remains");
+	assert.equal(primaryStrikes(h), 2, "an unknown failure object is still recorded");
+	assert.match(h.failover.getStatus().health.find((entry) => entry.provider === "p1").message, /late duplicate/);
 });
 
 test("edge: a throwing downstream request-error listener does not lose the health record", async () => {
@@ -1057,5 +1084,235 @@ test("edge: a throwing downstream request-error listener does not lose the healt
 	const entry = h.failover.getStatus().health[0];
 	assert.equal(entry.code, "QUOTA");
 	assert.match(entry.message, /downstream boom/);
+});
+
+// ── F-M1: the automatic chain holds at most one route per subscription ──────
+
+test("edge: the automatic chain dedupes by subscription before it truncates", () => {
+	const routes = [
+		{ provider: "zai", model: "glm-5.3-flash" },
+		{ provider: "zai", model: "glm-5.4" },
+		{ provider: "zai-coding-cn", model: "glm-5.4" },
+		{ provider: "bigmodel", model: "glm-4.7" },
+		{ provider: "p4", model: "other-x" },
+		{ provider: "p5", model: "other-y" },
+		{ provider: "p6", model: "other-z" },
+		{ provider: "p7", model: "other-w", usage: "shared-plan" },
+		{ provider: "p8", model: "other-v", usage: "shared-plan" }
+	];
+	const chain = autoChainFor(routes, { provider: "p1", model: "m1" });
+	assert.equal(chain.length, 4, "the chain is still capped at four routes");
+	assert.deepEqual(
+		chain.map((route) => route.provider),
+		["zai", "p4", "p5", "p6"],
+		"one slot per subscription, filled in rank order"
+	);
+	const shared = autoChainFor(routes.slice(7), { provider: "p1", model: "m1" });
+	assert.deepEqual(shared, [{ provider: "p7", model: "other-w" }], "an explicit usage id collapses aliases too");
+	const pinned = normalizeFailoverConfig({
+		failoverChain: [{ provider: "zai", model: "glm-5.3-flash" }, { provider: "zai", model: "glm-5.4" }]
+	});
+	assert.equal(pinned.chain.length, 2, "a chain the user pinned is never re-deduplicated");
+});
+
+test("edge: discovery never fills the chain with one subscription twice", async () => {
+	const h = harness({
+		config: { failoverEnabled: true },
+		providers: ["zai", "zai-coding-cn", "bigmodel", "p4", "p5", "p6"],
+		models: {
+			zai: ["glm-5.3-flash", "glm-5.4"],
+			"zai-coding-cn": ["glm-5.4"],
+			bigmodel: ["glm-4.7"],
+			p4: ["other-x"],
+			p5: ["other-y"],
+			p6: ["other-z"]
+		}
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	const status = h.failover.getStatus();
+	assert.equal(status.auto, true);
+	assert.deepEqual(status.chain.map((route) => route.usage), ["glm", "p4", "p5", "p6"]);
+	assert.deepEqual(routes(h), ["zai/glm-5.3-flash"]);
+});
+
+// ── F-M2: discovery and metadata lookups are bounded ─────────────────────────
+
+test("edge: a hanging catalog discovery does not hang the request", async () => {
+	const h = harness({
+		config: { failoverEnabled: true },
+		listProviders: () => new Promise(() => {}),
+		install: { discoveryTimeoutMs: 10 }
+	});
+	const started = Date.now();
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.ok(Date.now() - started < 2_000, "the request does not wait on the adapter");
+	assert.deepEqual(routes(h), ["opencode-go/deepseek-v4.1-flash"], "the default chain is used");
+	assert.deepEqual(
+		h.failover.getStatus().chain.map((route) => route.provider + "/" + route.model),
+		["opencode-go/deepseek-v4.1-flash", "command-code/deepseek/deepseek-v4.1-flash", "zai-coding-cn/glm-5.3-flash"],
+		"the default chain is deduped by subscription"
+	);
+	assert.equal(h.counters.listProviders, 1);
+	// The pending flag was released by the timeout: once the cached fallback
+	// ages out, a later request starts a fresh discovery instead of waiting
+	// on the hung one forever.
+	h.state.clock += DISCOVERY_CACHE_MS + 1;
+	await h.run(requestOf("p1", "m1", { sessionId: "retry" }), { throw: quotaError() });
+	assert.equal(h.counters.listProviders, 2, "discovery is retried after the cache expires");
+	h.failover.dispose();
+});
+
+test("edge: a late discovery answer is published without a second catalog walk", async () => {
+	let release = null;
+	const h = harness({
+		config: { failoverEnabled: true },
+		listProviders: () => new Promise((resolve) => {
+			release = resolve;
+		}),
+		models: { p2: ["m2"] },
+		install: { discoveryTimeoutMs: 5 }
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(h), ["opencode-go/deepseek-v4.1-flash"], "the request ran on the default chain");
+	release(["p2"]);
+	await new Promise((resolve) => setImmediate(resolve));
+	await h.run(requestOf("p1", "m1", { sessionId: "late" }), { throw: quotaError() });
+	assert.equal(routes(h).at(-1), "p2/m2", "the next request uses the late answer");
+	assert.deepEqual(h.failover.getStatus().chain.map((route) => route.provider), ["p2"]);
+	assert.equal(h.counters.listProviders, 1, "the cached discovery is reused");
+	h.failover.dispose();
+});
+
+test("edge: a hanging model metadata lookup does not hang the request", async () => {
+	let lookups = 0;
+	const h = harness({
+		config: BASE,
+		resolveModelInfo: () => {
+			lookups += 1;
+			return new Promise(() => {});
+		},
+		install: { modelInfoTimeoutMs: 5 }
+	});
+	const chunks = await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(h), ["p2/m2"]);
+	assert.match(JSON.stringify(chunks), /fallback:p2\/m2/);
+	assert.equal(lookups, 3, "one lookup per candidate");
+	// The pending entry was released by the timeout, so the next request
+	// retries the lookup instead of waiting on the hung one.
+	await h.run(requestOf("p1", "m1", { sessionId: "meta" }), { throw: quotaError() });
+	assert.equal(lookups, 6);
+	h.failover.dispose();
+});
+
+test("edge: dispose releases in-flight waits so no request hangs", async () => {
+	const discovery = harness({
+		config: { failoverEnabled: true },
+		listProviders: () => new Promise(() => {}),
+		install: { discoveryTimeoutMs: 60_000 }
+	});
+	const pending = discovery.run(requestOf(), { throw: quotaError() });
+	await new Promise((resolve) => setImmediate(resolve));
+	discovery.failover.dispose();
+	await pending;
+	assert.deepEqual(routes(discovery), ["opencode-go/deepseek-v4.1-flash"], "the default chain completes the request");
+	assert.equal(discovery.counters.listProviders, 1);
+	assert.equal(discovery.failover.getStatus().persistence.enabled, false, "nothing is persisted after dispose");
+	discovery.failover.dispose();
+
+	let lookups = 0;
+	const metadata = harness({
+		config: BASE,
+		resolveModelInfo: () => {
+			lookups += 1;
+			return new Promise(() => {});
+		},
+		install: { modelInfoTimeoutMs: 60_000 }
+	});
+	const waiting = metadata.run(requestOf(), { throw: quotaError() });
+	await new Promise((resolve) => setImmediate(resolve));
+	metadata.failover.dispose();
+	await waiting;
+	assert.deepEqual(routes(metadata), ["p2/m2"]);
+	assert.equal(lookups, 3, "no further lookups are issued after dispose");
+});
+
+// ── F-M3: failoverAllowedProviders ────────────────────────────────────────────
+
+test("edge: failoverAllowedProviders normalizes ids and drops unknown providers", () => {
+	const known = ["opencode-go", "command-code", "zai-coding-cn", "glm"];
+	const config = normalizeFailoverConfig({
+		failoverAllowedProviders: [" Command-Code ", "GLM", "glm", 42, "", "nope", null]
+	}, known);
+	assert.deepEqual(config.allowedProviders, ["command-code", "glm"]);
+	assert.deepEqual(
+		normalizeFailoverConfig({ failoverAllowedProviders: "glm" }, known).allowedProviders,
+		[],
+		"a non-array keeps every provider allowed"
+	);
+	assert.deepEqual(
+		normalizeFailoverConfig({ failoverAllowedProviders: ["ZZ-Provider"] }).allowedProviders,
+		["zz-provider"],
+		"without a host list the id is kept as written"
+	);
+	assert.deepEqual(normalizeFailoverConfig({}).allowedProviders, [], "the default allows every provider");
+	assert.equal(providerAllowed({ provider: "p9" }, config), false);
+	assert.equal(providerAllowed({ provider: "command-code" }, config), true);
+	assert.equal(providerAllowed({ provider: "p9" }, normalizeFailoverConfig({})), true);
+});
+
+test("edge: a provider outside failoverAllowedProviders is never selected", async () => {
+	// Configured chain: only the allowed entry is used; the route the user
+	// selected is dispatched regardless of the list.
+	const pinned = harness({ config: { ...BASE, failoverAllowedProviders: ["p3"] } });
+	await pinned.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(pinned), ["p3/m3"]);
+	assert.deepEqual(pinned.failover.getStatus().allowedProviders, ["p3"]);
+	// Default chain, discovery unavailable.
+	const defaults = harness({
+		config: { failoverEnabled: true, failoverAllowedProviders: ["command-code"] },
+		listProviders: "throw"
+	});
+	await defaults.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(defaults), ["command-code/deepseek/deepseek-v4.1-flash"]);
+	assert.deepEqual(defaults.failover.getStatus().chain.map((route) => route.provider), ["command-code"]);
+	// Discovered routes.
+	const discovered = harness({
+		config: { failoverEnabled: true, failoverAllowedProviders: ["p2"] },
+		providers: ["p2", "p3"],
+		models: { p2: ["m2"], p3: ["m3"] }
+	});
+	await discovered.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(discovered), ["p2/m2"]);
+	assert.deepEqual(discovered.failover.getStatus().chain.map((route) => route.provider), ["p2"]);
+	// A sticky fallback stops being used once it is no longer allowed.
+	const sticky = harness({ config: { ...BASE, failoverAllowedProviders: ["p2"] } });
+	await sticky.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(sticky), ["p2/m2"]);
+	sticky.config.value = { ...BASE, failoverAllowedProviders: ["p3"] };
+	await sticky.run(requestOf(), { throw: quotaError() });
+	assert.equal(routes(sticky).at(-1), "p3/m3", "the disallowed sticky route is skipped");
+});
+
+// ── F-L6: an unhandled fallback error surfaces the primary's failure ─────────
+
+test("edge: an unhandled fallback error surfaces the primary's original failure", async () => {
+	const plans = new Map();
+	plans.set("p2::m2", { throw: codedError("ECONNRESET", "fallback socket hang up") });
+	const h = harness({ config: { ...BASE, failoverChain: [P2], failoverMaxAttempts: 1 }, plans });
+	const chunks = await h.run(requestOf(), { throw: codedError("QUOTA", "primary quota") });
+	assert.deepEqual(routes(h), ["p1/m1", "p2/m2"].slice(1));
+	const finish = chunks.at(-1);
+	assert.equal(finish.type, "finish");
+	assert.equal(finish.reason.kind, "error");
+	assert.equal(finish.reason.failure.code, "QUOTA", "the user sees the primary's error, not the fallback's");
+	assert.equal(finish.reason.failure.message, "primary quota");
+	// The request-error event re-delivers that very object under the primary:
+	// it is the attempt the wrapper already recorded, so it is not counted again.
+	const list = h.listeners.get("agent/request-error") ?? [];
+	await list[0]({ provider: "p1", failure: finish.reason.failure }, async () => ({ kind: "handled" }));
+	const primary = h.failover.getStatus().health.find((entry) => entry.provider === "p1");
+	assert.equal(primary.strikes, 1);
+	assert.equal(primary.message, "primary quota");
+	assert.equal(h.failover.getStatus().health.some((entry) => entry.provider === "p2"), false, "an unhandled code is not a failover signal");
 });
 
