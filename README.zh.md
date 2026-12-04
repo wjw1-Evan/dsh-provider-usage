@@ -470,6 +470,7 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `providerOrder` | 三个 id 全集 | 组件中的显示顺序；在插件设置里拖动卡片调整 |
 | `failoverEnabled` | `true` | 额度或凭据失败时切换到其他服务商/模型 |
 | `failoverAllowedProviders` | `[]` | 允许接管的服务商：用量 id（`glm`、`opencode-go`、`command-code`）或该订阅的模型线路（`zai`、`zai-coding-cn`、`bigmodel`）；空 = 所有发现的服务商 |
+| `failoverSyncSelection` | `true` | 自动切换后，会话的模型选择跟随切换到备用线路（主线路恢复时切回）；手动选择的模型始终优先。关闭后保持模型选择器不变 |
 
 `glmRegion: "custom"` 必须提供 `glmBaseUrl`；`auto` 先探测 Models 中 GLM
 模型线路对应的版本（`zai-coding-cn` → `https://open.bigmodel.cn`，`zai` →

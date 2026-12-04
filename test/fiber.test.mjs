@@ -23,8 +23,9 @@ test("routes and commands are disposed with their fiber", () => {
 	const first = boot();
 	assert.deepEqual(first.routes.map((route) => route.path).sort(), ["/provider-usage/failover", "/provider-usage/settings", "/provider-usage/usage"]);
 	assert.equal(first.commands.length, 1);
-	// llm/stream (session header + failover), agent/request-error, agent/disposed.
-	assert.equal(first.listeners.length, 4);
+	// llm/stream (session header + failover), session/event (failover selection
+	// sync), agent/request-error, agent/disposed.
+	assert.equal(first.listeners.length, 5);
 	assert.equal(first.effects.length, 5);
 
 	first.disposeAll();
@@ -38,13 +39,13 @@ test("routes and commands are disposed with their fiber", () => {
 	host.apply(ctx, config);
 	assert.equal(first.routes.length, 3);
 	assert.equal(first.commands.length, 1);
-	assert.equal(first.listeners.length, 4);
+	assert.equal(first.listeners.length, 5);
 });
 
 test("the host declares every cordis service it reads", () => {
 	// Reading ctx.llm without declaring it makes the host throw
 	// `cannot get property "llm" without inject` at request time.
-	assert.deepEqual([...host.inject].sort(), ["commands", "credentials", "llm", "webServer"]);
+	assert.deepEqual([...host.inject].sort(), ["agents", "commands", "credentials", "llm", "webServer"]);
 });
 
 test("a stale route leaked by an older build is repaired before registration", () => {

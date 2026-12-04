@@ -15,6 +15,7 @@ import "./failover-edge.test.mjs";
 import "./failover-health.test.mjs";
 import "./failover-persistence.test.mjs";
 import "./failover-route.test.mjs";
+import "./failover-sync.test.mjs";
 import "./client.test.mjs";
 import "./client-min.test.mjs";
 import "./session.test.mjs";

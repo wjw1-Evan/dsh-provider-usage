@@ -597,6 +597,7 @@ the settings page and the auto-generated form hot-apply.
 | `providerOrder` | all three ids | Provider display order in the widget; drag the cards in the plugin settings to reorder |
 | `failoverEnabled` | `true` | Switch to another provider/model on quota or credential failure |
 | `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`); empty = every discovered provider |
+| `failoverSyncSelection` | `true` | After an automatic switch the session's model picker follows the fallback (and recovers with the primary); a model picked by hand always wins. Turn off to leave the picker untouched |
 
 `glmRegion: "custom"` requires `glmBaseUrl`; `auto` probes the version the
 GLM model route configured under Models targets (`zai-coding-cn` →

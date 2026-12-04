@@ -689,7 +689,8 @@ test("getStatus exposes configuration, chain and current route in a stable shape
 		primary: { provider: "p1", model: "m1" },
 		active: { provider: "p2", model: "m2" },
 		reason: "quota",
-		attempts: 1
+		attempts: 1,
+		synced: false
 	}]);
 
 	// Background purposes may fail over on their own, but they never move the
