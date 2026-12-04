@@ -11,6 +11,7 @@ import "./usage-swr.test.mjs";
 import "./settings.test.mjs";
 import "./fiber.test.mjs";
 import "./failover.test.mjs";
+import "./failover-balance.test.mjs";
 import "./failover-edge.test.mjs";
 import "./failover-health.test.mjs";
 import "./failover-persistence.test.mjs";

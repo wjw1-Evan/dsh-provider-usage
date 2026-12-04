@@ -95,7 +95,11 @@ the DSH sidebar:
   line beside the header title reports the failover state; hovering or focusing it
   opens the candidate chain, health, current route and last decision, and a click
   pins the detail. Failed providers cool down with a single half-open probe
-  (credential failures for 30 minutes by default). The settings page offers a
+  (credential failures for 30 minutes by default). Insufficient balance is
+  covered too: a first-party `ACCOUNT_QUOTA` exhaustion switches automatically
+  and is remembered instead of being retried on every request, and a provider
+  whose snapshot shows no subscription window and a spent pay-as-you-go balance
+  is skipped before dispatch. The settings page offers a
   default-on master switch, and the optional `failoverAllowedProviders` config
   field restricts which providers may take over (empty = all). An entry may name
   either a usage provider (`glm`, `opencode-go`, `command-code`) or one of its

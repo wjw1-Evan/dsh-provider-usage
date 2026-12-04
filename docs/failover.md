@@ -285,6 +285,8 @@ opencode-go / command-code / glm / <自定义 usage>
 
 内部仍保留 `when-all-blocked` 的实现：只有所有普通候选都不可用，才考虑余额；OpenCode GO 需要显式允许 Extra Usage，Command Code 的余额是 Extra Credits，GLM 没有现金余额兜底。该策略当前不通过设置页或插件 Config 暴露。
 
+**余额耗尽的主动阻断（事前）**：订阅窗口模型无法表达的另一种耗尽形态是「按量付费余额花光」。用量快照里没有订阅窗口、而可消费余额为有限数值且 `<= 0` 的提供方，会在派发前直接跳过一个冷却周期（`subscriptionState` 的 balance 分支），避免把请求白送到一次注定失败的「余额不足」错误上；冷却结束后由刷新的用量快照或 half-open 探测发现充值。门控与余额兜底一致：GLM 按订阅计费、永不因余额阻断；OpenCode GO 的 console 余额只在显式允许 Extra Usage 后才参与判定。快照过期（超过 `usageMaxAgeMs`）时不做此判定。
+
 ### R8：写回会话选型
 
 自动切换与恢复会把实际路由写回该会话的模型选型，让输入框的模型选择与真实使用的模型保持一致：
@@ -384,6 +386,7 @@ opencode-go / command-code / glm / <自定义 usage>
 | 空响应 `EMPTY_RESPONSE` | 当前不在切换码内；避免把模型质量问题误判成额度问题 |
 | 流在 finish 前结束 | 合成 `UNKNOWN` 失败；空尝试时按预算处理 |
 | 流内凭证失败（`AUTH` / `MISSING_CREDENTIAL` 等） | 空尝试时切换并冷却 30 分钟（上限 1 小时）；已有可见输出时不切换，只记健康。`prepareCall` 阶段的异常不会发出 `agent/request-error`，也不在本插件的兜底范围内 |
+| 第一方账号余额耗尽（`ACCOUNT_QUOTA`） | 默认切换码内：空尝试时切换到下一个候选并记录健康（键即该提供方 id），后续请求不再重复撞墙；没有可用候选时错误原样浮现，但失败仍被记录，候选恢复后第一个请求直接绕开耗尽的账号；该记录随健康持久化跨重启生效 |
 | 图片请求 | 无 image 模态的候选被跳过；未知模态放行 |
 | 超长上下文 | 上下文窗口不足的候选被跳过；未知窗口放行 |
 | 所有候选都不可用 | 返回最后一个真实失败，不伪造成功 |
@@ -393,6 +396,7 @@ opencode-go / command-code / glm / <自定义 usage>
 | 多会话并发 | 健康全局共享，路由状态按 sessionId 隔离 |
 | session-title 并发 | 请求级 tried/attempts，互不偷预算 |
 | 插件重载/进程重启 | 健康状态持久化到 profile 的 `failover-health.json` 并在启动时恢复；文件缺失/损坏/写入失败时按 fail-open 处理，退化为进程内冷却 |
+| 快照余额耗尽（无订阅窗口、可消费余额 <= 0） | 事前跳过该提供方一个冷却周期（R7）；有订阅窗口时窗口治理优先，GLM 永不因此阻断，OpenCode GO 需 Extra Usage 同意，快照过期不判定 |
 | 健康记录很多 | 会话状态 LRU 上限 500；健康按服务商数量自然有限，恢复时最多 64 条 |
 
 ## 9. 可观测性
@@ -472,6 +476,13 @@ opencode-go / command-code / glm / <自定义 usage>
 - store：无 profile 目录返回 `null`；写入后 roundtrip、原子替换不留临时文件；文件缺失/损坏/结构非法时返回空且只 warn 一次；写入失败被吞掉；
 - 引擎：失败立即落盘（strikes、冷却、code、message）；重启恢复后直接跳过阻断路由；过期、非法、超 30 天未来时间的记录被丢弃；strike 窗口内记录保留且下一次失败继续升级；half-open 成功与手动重置清空持久化；store 抛错不影响路由；`status.persistence` 字段形状；恢复上限 64 条保留最新；恢复的探测租约让路由保持跳过；空表重置不写文件；
 - 装配：真实 `apply()` 后 HTTP `GET /provider-usage/failover` 能看到恢复计数，`POST {action:"reset"}` 清空 profile 文件；测试套件把 `DSH_PROFILE_DIR` 重定向到临时目录，避免写入真实 profile。
+
+### 10.1.4 2026-12 余额不足：第一方 ACCOUNT_QUOTA 与快照余额
+
+新增 `test/failover-balance.test.mjs`（8 个用例，已登记进 `test/run.mjs`），对应两条链路：
+
+- 事后（反应式）：`ACCOUNT_QUOTA` 本就在默认切换码内，第一方账号（无用量映射、健康键即提供方 id）空尝试时切换并在健康里记住；没有可用候选时错误原样浮现，但失败仍被记录，候选恢复后的第一个请求直接绕开耗尽的账号（用白名单构造「无候选」，避免空链触发自动发现的默认兜底链）；该记录随健康持久化跨重启生效；
+- 事前（主动）：用量快照无订阅窗口且可消费余额为有限数值 `<= 0` 的提供方在派发前跳过一个冷却周期；对照用例覆盖余额为正（放行）、有订阅窗口（窗口治理优先）、GLM 永不余额阻断、OpenCode GO 需 `failoverOpencodeExtraUsage` 同意、快照过期不判定。
 
 ### 10.2 零配置 E2E
 
