@@ -350,6 +350,96 @@ test("POST settings accepts a loopback http base URL and an empty GLM override",
 	assert.deepEqual(settings.updates[0].patch, { opencodeGoBaseUrl: "http://127.0.0.1:8080/", glmBaseUrl: "" });
 });
 
+test("POST settings accepts an emptied credential field as 'back to auto'", async () => {
+	const settings = makeSettings({ value: { ...DEFAULTS, glmApiKeyEnv: "MY_GLM_KEY" }, revision: 1 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { glmApiKeyEnv: "" }, expectedRevision: 1 })
+	});
+
+	// Clearing the field is how the settings page asks for the model-route-aware
+	// auto credential again, so it must be a real, savable value — not an
+	// "invalid patch" (400) and not silently dropped from a larger patch.
+	assert.equal(res.status, 200);
+	assert.equal(res.body.ok, true);
+	assert.equal(settings.updates.length, 1);
+	assert.deepEqual(settings.updates[0].patch, { glmApiKeyEnv: "" });
+	assert.equal(settings.describe()[0].value.glmApiKeyEnv, "");
+	assert.equal(res.body.detection.providers.glm.credentialRef, "ZAI_API_KEY", "the schema default answers again in auto mode");
+	assert.notEqual(res.body.detection.providers.glm.credentialSource, "configured", "auto mode no longer reports a pinned key");
+});
+
+test("POST settings accepts an emptied credential field mixed with another change", async () => {
+	const settings = makeSettings({ value: { ...DEFAULTS, glmApiKeyEnv: "MY_GLM_KEY" }, revision: 3 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { glmApiKeyEnv: "", glmEnabled: false }, expectedRevision: 3 })
+	});
+
+	assert.equal(res.status, 200);
+	// The credential key must not be dropped just because it sits next to a
+	// valid boolean: a silent drop would leave the old pinned key in place.
+	assert.deepEqual(settings.updates[0].patch, { glmApiKeyEnv: "", glmEnabled: false });
+});
+
+test("POST settings accepts every emptied credential ref and base URL override", async () => {
+	const patch = {
+		opencodeGoApiKeyEnv: "",
+		opencodeConsoleApiKeyEnv: "",
+		commandCodeApiKeyEnv: "",
+		glmApiKeyEnv: "",
+		opencodeGoBaseUrl: "",
+		opencodeConsoleBaseUrl: "",
+		commandCodeBaseUrl: "",
+		glmBaseUrl: ""
+	};
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch, expectedRevision: 1 })
+	});
+
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, patch, "an empty string unsets the override instead of failing validation");
+});
+
+test("POST settings trims a whitespace-only credential to the empty 'auto' value", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { glmApiKeyEnv: "   " }, expectedRevision: 1 })
+	});
+
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, { glmApiKeyEnv: "" });
+});
+
+test("POST settings still drops a non-empty credential base URL that is not safe", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			// A non-empty value stays subject to the full validation: user info,
+			// a query string and a fragment are still refused, never normalized.
+			patch: { commandCodeBaseUrl: "https://user:pw@evil.example/v1?token=abc#frag", commandCodeApiKeyEnv: "MY_KEY" },
+			expectedRevision: 1
+		})
+	});
+
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, { commandCodeApiKeyEnv: "MY_KEY" }, "the unsafe URL is dropped, the identifier is kept");
+});
+
 test("POST settings rejects a patch whose only URL/env entries are unsafe", async () => {
 	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
 	const { routes } = boot({ settings });
