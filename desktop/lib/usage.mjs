@@ -300,11 +300,16 @@ export function createUsageCollector(options = {}) {
 			const value = failed
 				? fallback ? { ...lastGood, servedStale: true } : settled
 				: carryBalance(settled, lastGood);
+			const settledAt = now();
+			// When this value is later served from the cache, collect() reports its
+			// age as the data's own settle time, not the poll that handed it out.
+			// Non-enumerable: the API payload keeps its published shape.
+			if (isRecord(value)) Object.defineProperty(value, "dataAt", { value: settledAt, enumerable: false, configurable: true, writable: true });
 			const current = cache.get(id);
 			if (current !== undefined && current.promise === effective) {
 				cache.set(id, {
 					key,
-					at: now(),
+					at: settledAt,
 					pending: false,
 					promise: effective,
 					value,
@@ -341,7 +346,12 @@ export function createUsageCollector(options = {}) {
 				// scenes. cacheMs 0 means "never cache", never "serve stale".
 				if (config.cacheMs > 0 && existing.value !== undefined) {
 					startRead(id, config, key, resolver);
-					return Promise.resolve({ ...existing.value, servedStale: true });
+					const served = { ...existing.value, servedStale: true };
+					const dataAt = isRecord(existing.value) && Number.isFinite(existing.value.dataAt)
+						? existing.value.dataAt
+						: existing.at;
+					Object.defineProperty(served, "dataAt", { value: dataAt, enumerable: false, configurable: true, writable: true });
+					return Promise.resolve(served);
 				}
 			}
 		}
@@ -364,12 +374,20 @@ export function createUsageCollector(options = {}) {
 				providerOrder: config.providerOrder,
 				servedStale: false,
 				errors: [],
-				fetchedAt
+				fetchedAt,
+				dataFetchedAt: fetchedAt
 			};
 		}
 		const resolver = resolverFor(config);
 		const providers = await Promise.all(enabled.map((id) => readProvider(id, config, force, resolver)));
 		const failures = providers.filter((provider) => provider.status === "error");
+		// The age of what is on screen is the oldest value being displayed: a
+		// cached answer must not advance the "Updated" stamp just because a poll
+		// handed it out now.
+		let dataAt = Number.POSITIVE_INFINITY;
+		for (const provider of providers) {
+			if (isRecord(provider) && Number.isFinite(provider.dataAt) && provider.dataAt < dataAt) dataAt = provider.dataAt;
+		}
 		return {
 			ok: failures.length < providers.length,
 			providers,
@@ -382,7 +400,8 @@ export function createUsageCollector(options = {}) {
 				error: provider.error,
 				transient: provider.transient === true
 			})),
-			fetchedAt
+			fetchedAt,
+			dataFetchedAt: Number.isFinite(dataAt) ? new Date(dataAt).toISOString() : fetchedAt
 		};
 	}
 

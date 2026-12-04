@@ -140,6 +140,27 @@ test("cacheMs 0 never serves stale data", async () => {
 	assert.equal(harness.calls["opencode-go"], 2);
 });
 
+test("dataFetchedAt ages with the served data, not with each poll", async () => {
+	const harness = makeHarness({ clock: 1_000, config: { cacheMs: 30_000 } });
+	const fresh = await harness.collector.collect(true);
+	assert.equal(fresh.dataFetchedAt, new Date(1_000).toISOString());
+	assert.equal(fresh.fetchedAt, new Date(1_000).toISOString());
+
+	harness.advance(60_000);
+	const stale = await harness.collector.collect(false);
+	assert.equal(stale.servedStale, true);
+	// The poll ran at 61 s, but every number on screen was read at 1 s.
+	assert.equal(stale.fetchedAt, new Date(61_000).toISOString());
+	assert.equal(stale.dataFetchedAt, new Date(1_000).toISOString());
+	// Nothing in the wire payload leaks the internal stamp.
+	assert.equal("dataAt" in JSON.parse(JSON.stringify(stale.providers[0])), false);
+
+	harness.advance(5_000);
+	const forced = await harness.collector.collect(true);
+	assert.equal(forced.servedStale, false);
+	assert.equal(forced.dataFetchedAt, new Date(66_000).toISOString());
+});
+
 test("concurrent collections join the same in-flight provider read", async () => {
 	const harness = makeHarness();
 	const gate = deferred();

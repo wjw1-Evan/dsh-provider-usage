@@ -491,7 +491,10 @@
 		const enabled = usage && Array.isArray(usage.enabled) ? usage.enabled : [];
 		const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
 		const failed = providers.filter((provider) => provider.status === "error").length;
-		const stale = Boolean(usage && usage.servedStale) || providers.some((provider) => provider.servedStale || provider.fallback);
+		// provider.fallback marks a source fallback (usage service -> built-in
+		// HTTP), not old data: a healthy read can carry it, so only servedStale
+		// may light the cached state.
+		const stale = Boolean(usage && usage.servedStale) || providers.some((provider) => provider.servedStale);
 		return { enabled: enabled, providers: providers, failed: failed, stale: stale };
 	}
 
@@ -531,7 +534,10 @@
 		setDot(dot);
 		STATUS_LINE.textContent = line;
 		STATUS_LINE.title = line;
-		UPDATED_EL.textContent = usage && usage.fetchedAt ? t("status.updated", { time: formatUpdated(usage.fetchedAt) }) : "—";
+		// fetchedAt is stamped on every poll; dataFetchedAt is when the numbers
+		// on screen were actually read, so a cached answer keeps its own age.
+		const renderedAt = usage ? (usage.dataFetchedAt || usage.fetchedAt) : null;
+		UPDATED_EL.textContent = renderedAt ? t("status.updated", { time: formatUpdated(renderedAt) }) : "—";
 		STALE_BADGE.hidden = !(usage && (summary.stale || state.fetchError));
 		if (EXPECTED_LEGEND) EXPECTED_LEGEND.hidden = !summary.providers.some((provider) => {
 			const windows = Array.isArray(provider.windows) ? provider.windows : [];
@@ -543,7 +549,7 @@
 	}
 
 	function providerChip(provider) {
-		const stale = Boolean(provider.servedStale || provider.fallback);
+		const stale = Boolean(provider.servedStale);
 		const failed = provider.status === "error";
 		const exceeded = (Array.isArray(provider.windows) ? provider.windows : []).some((window) => {
 			return window.status === "exceeded" || numberOf(window.percent) >= 100;
@@ -749,7 +755,12 @@
 		state.timer = null;
 		if (document.hidden || state.unauthorized) return;
 		state.timer = setTimeout(() => {
-			refreshUsage({ force: false });
+			// The scheduled poll must stay authoritative: an unforced read lands
+			// inside the collector's cache window (cacheMs 30 s is shorter than
+			// every refresh interval) and would answer with last-known data
+			// forever, pinning the "Cached" state. The server throttles forced
+			// reads to one per 5 s, which no poll interval can hit.
+			refreshUsage({ force: true });
 		}, refreshInterval());
 	}
 

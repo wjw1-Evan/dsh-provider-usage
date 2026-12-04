@@ -245,12 +245,19 @@ test("the unauthorized notice follows the browser language", async () => {
 });
 
 test("a forced refresh during a background poll is queued, not swallowed", async () => {
+	let usageSeen = 0;
 	let releasePoll = null;
 	const harness = createHarness({
 		token: "abc",
 		respond: (call) => {
 			if (call.path === "/api/settings") return settingsPayload();
-			if (call.path === "/api/usage") return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
+			if (call.path.startsWith("/api/usage")) {
+				usageSeen += 1;
+				// Call 3 is the unforced manual read held below; the boot read and
+				// the scheduled poll (both forced) answer immediately.
+				if (usageSeen === 3) return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
+				return ok(usagePayload());
+			}
 			return ok(usagePayload());
 		},
 	});
@@ -260,41 +267,62 @@ test("a forced refresh during a background poll is queued, not swallowed", async
 
 	harness.timers[0]();
 	await settle();
-	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage"]);
+	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage?refresh=1"],
+		"the scheduled poll is forced so a cached answer cannot pin the panel");
+
+	// A scheduled poll is itself forced, so a manual forced refresh may simply join
+	// it; the queue only engages behind an unforced in-flight read.
+	const slow = harness.window.dshRefresh(false);
+	await settle();
+	assert.equal(usageCalls(harness).length, 3);
 
 	const forced = harness.window.dshRefresh(true);
 	await settle();
-	assert.equal(usageCalls(harness).length, 2, "the forced request waits for the in-flight poll");
+	assert.equal(usageCalls(harness).length, 3, "the forced request waits for the in-flight read");
 	assert.match(harness.elements.get("status-dot").className, /\bis-load\b/);
 
 	assert.equal(typeof releasePoll, "function");
+	const timersBefore = harness.timers.length;
 	releasePoll();
 	await withTimeout(forced);
 	await settle();
-	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage", "/api/usage?refresh=1"]);
+	assert.deepEqual(usageCalls(harness).map((call) => call.path),
+		["/api/usage?refresh=1", "/api/usage?refresh=1", "/api/usage", "/api/usage?refresh=1"]);
 	assert.equal(harness.elements.get("status-line").textContent.indexOf(UNAUTHORIZED_EN), -1);
-	assert.equal(harness.timers.length, 2, "polling resumes after the forced refresh");
+	assert.ok(harness.timers.length > timersBefore, "polling resumes after the forced refresh");
 });
 
 test("a second forced refresh while one is queued reuses the queued request", async () => {
+	let usageSeen = 0;
 	let releasePoll = null;
 	const harness = createHarness({
 		token: "abc",
 		respond: (call) => {
 			if (call.path === "/api/settings") return settingsPayload();
-			if (call.path === "/api/usage") return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
+			if (call.path.startsWith("/api/usage")) {
+				usageSeen += 1;
+				if (usageSeen === 2) return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
+				return ok(usagePayload());
+			}
 			return ok(usagePayload());
 		},
 	});
 	await settle();
-	harness.timers[0]();
+	const slow = harness.window.dshRefresh(false);
 	await settle();
+	assert.equal(usageCalls(harness).length, 2, "the unforced read is in flight");
 	const first = harness.window.dshRefresh(true);
 	const second = harness.window.dshRefresh(true);
+	await settle();
+	assert.equal(usageCalls(harness).length, 2, "both forced requests wait for the in-flight read");
+	assert.equal(typeof releasePoll, "function");
 	releasePoll();
 	await withTimeout(Promise.all([first, second]));
 	await settle();
 	assert.equal(usageCalls(harness).length, 3);
+	assert.deepEqual(usageCalls(harness).map((call) => call.path),
+		["/api/usage?refresh=1", "/api/usage", "/api/usage?refresh=1"],
+		"only one queued fetch ran for both callers");
 });
 
 test("persisted display preferences are normalised before reaching the native shell or the form", async () => {
@@ -352,3 +380,52 @@ test("saving settings posts a normalised patch with the token and the desktop he
 	assert.equal("apiKey" in patch, false);
 	assert.deepEqual(harness.posted.filter((message) => message.type === "panel-mode").map((message) => message.mode), ["floating", "desktop"]);
 });
+
+test("a source fallback marks built-in delivery, not cached data", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "opencode-go",
+		status: "ok",
+		windows: [],
+		fallback: { from: "opencode-go", reason: "unavailable", message: "usage service down" },
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	assert.match(harness.elements.get("status-dot").className, /\bis-ok\b/);
+	assert.equal(harness.elements.get("status-line").textContent, "All 1 providers are up to date");
+	assert.equal(harness.elements.get("stale-badge").hidden, true);
+	const chips = providerChips(harness);
+	assert.deepEqual(chips, [], "no cached chip on a healthy provider that fell back to built-in");
+});
+
+test("served-stale data keeps the cached state and the data's own timestamp", async () => {
+	const payload = usagePayload();
+	payload.servedStale = true;
+	payload.providers[0].servedStale = true;
+	payload.dataFetchedAt = "2026-12-04T09:30:00.000Z";
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	assert.match(harness.elements.get("status-dot").className, /\bis-warn\b/);
+	assert.equal(harness.elements.get("status-line").textContent, "Showing cached results");
+	assert.equal(harness.elements.get("stale-badge").hidden, false);
+	assert.deepEqual(providerChips(harness), ["provider-chip is-stale:Cached"]);
+	const expected = "Updated " + new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" })
+		.format(new Date("2026-12-04T09:30:00.000Z"));
+	assert.equal(harness.elements.get("updated").textContent, expected,
+		"the stamp shows when the numbers were read, not when the poll ran");
+});
+
+/** Chip nodes across every rendered provider card, as "class:text". */
+function providerChips(harness) {
+	return harness.elements.get("providers").children
+		.filter((card) => String(card.className).indexOf("provider ") === 0)
+		.flatMap((card) => card.children.filter((child) => String(child.className).indexOf("provider-head") >= 0))
+		.flatMap((head) => head.children.filter((child) => String(child.className).indexOf("provider-chip") >= 0))
+		.map((chip) => chip.className + ":" + chip.textContent);
+}
