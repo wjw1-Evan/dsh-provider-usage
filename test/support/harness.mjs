@@ -6,10 +6,26 @@
 // `globalThis.fetch`, so no test touches the network or a real credential.
 import { register } from "node:module";
 import { Readable } from "node:stream";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 register("./loader.mjs", import.meta.url);
+
+// The host prefers DSH_PROFILE_DIR over the context profile for durable state
+// (auto-update, failover health). A developer shell may point that at the real
+// profile, so redirect it to a throwaway directory: the suite must never write
+// into the user's profile.
+const TEST_PROFILE_DIR = mkdtempSync(path.join(tmpdir(), "dsh-test-profile-"));
+process.env.DSH_PROFILE_DIR = TEST_PROFILE_DIR;
+process.on("exit", () => {
+	try {
+		rmSync(TEST_PROFILE_DIR, { recursive: true, force: true });
+	} catch {
+		// best-effort cleanup
+	}
+});
 
 const HARNESS_DIR = path.dirname(fileURLToPath(import.meta.url));
 

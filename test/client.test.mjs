@@ -457,7 +457,49 @@ test("all providers render in one column and each header collapses independently
 	assert.match(JSON.stringify(ccHead), /GOAT/);
 });
 
-test("the widget footer reports blocked, active and recovered failover states", () => {
+test("an unavailable provider greys out its logo while usable providers keep their brand mark", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
+	const provider = (id, name, status, errors = []) => ({
+		id,
+		name,
+		short: id,
+		status,
+		account: { name: "", ref: "REF", id: null },
+		plan: null,
+		fallback: null,
+		balance: null,
+		windows: [{ key: "monthly", labelKey: "window.monthly", percent: 40, status: "ok", resetsAt: null, windowMs: null }],
+		meta: { errors }
+	});
+	const data = {
+		providers: [
+			provider("opencode-go", "OpenCode GO", "ok"),
+			provider("command-code", "Command Code", "ok", ["Command Code /alpha/whoami 500: boom"]),
+			provider("glm", "GLM Code Plan", "error"),
+			provider("glm-lite", "GLM Lite", "disabled")
+		],
+		defaultProvider: "auto"
+	};
+	react.reset();
+	react.seed(0, data);
+	react.seed(1, null);
+	react.seed(2, 0);
+	react.seed(3, new Set());
+
+	const widget = exports.Widget({ wide: true, t: tt });
+	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+	const logos = providers.props.children.map((section) => findClassName(section.props.children[0], "dpu-provider-logo"));
+	assert.equal(logos.length, 4);
+	assert.match(logos[0].props.className, /dpu-logo-opencode-go/, "the healthy provider keeps its brand class");
+	assert.doesNotMatch(logos[0].props.className, /dpu-logo-muted/);
+	assert.doesNotMatch(logos[1].props.className, /dpu-logo-muted/, "partial endpoint failures are not an outage");
+	assert.match(logos[1].props.className, /dpu-logo-command-code/);
+	assert.match(logos[2].props.className, /dpu-logo-muted/, "an errored provider is greyed out");
+	assert.match(logos[3].props.className, /dpu-logo-muted/, "a disabled provider is greyed out");
+});
+
+test("the widget header line reports blocked, active and recovered failover states", () => {
 	const exports = loadExports();
 	const health = [{ provider: "glm", code: "QUOTA", blocked: true, blockedUntil: "2026-12-04T00:00:00.000Z", strikes: 1, message: "quota" }];
 	const render = (failover) => {
@@ -469,7 +511,14 @@ test("the widget footer reports blocked, active and recovered failover states", 
 		const tt = (key, params) => params ? key + JSON.stringify(params) : key;
 		const tree = exports.Widget({ wide: true, t: tt });
 		const footer = findClassName(tree, "dpu-failover");
-		assert.ok(footer !== null, "a footer is rendered when failover is enabled");
+		assert.ok(footer !== null, "a header line is rendered when failover is enabled");
+		// The status shares the title row: title first, status right after it,
+		// and the refresh/settings controls stay on the right.
+		const head = findClassName(tree, "dpu-head");
+		const left = findClassName(tree, "dpu-headleft");
+		assert.equal(head.props.children[0], left, "the title and status share the header row");
+		assert.equal(left.props.children[0].props.className, "dpu-brand", "the title comes first");
+		assert.equal(left.props.children[1], footer, "the status follows the title on the same line");
 		return footer;
 	};
 
@@ -489,7 +538,7 @@ test("the widget footer reports blocked, active and recovered failover states", 
 	assert.match(JSON.stringify(active), /widget\.failover\.active/);
 	assert.match(JSON.stringify(active), /p3\/m3/);
 
-	// Recovery clears the live fallback; the footer must not keep saying "switched".
+	// Recovery clears the live fallback; the header must not keep saying "switched".
 	const recovered = render({
 		enabled: true,
 		chain,
@@ -720,7 +769,7 @@ test("a credits response without top-up pools renders a no-top-up badge", () => 
 	assert.doesNotMatch(JSON.stringify(head), /dpu-balance-setup/, "this is not a credential problem");
 });
 
-test("partial endpoint failures warn in the header and the tooltip breaks down the balance", () => {
+test("partial endpoint failures are named in the tooltip and the balance breakdown", () => {
 	const exports = loadExports();
 	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
 	const data = {
@@ -752,7 +801,7 @@ test("partial endpoint failures warn in the header and the tooltip breaks down t
 	const widget = exports.Widget({ wide: true, t: tt });
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
 	const head = providers.props.children[0].props.children[0];
-	assert.match(JSON.stringify(head), /dpu-dot dpu-warn/, "partial data is not shown as healthy");
+	assert.doesNotMatch(JSON.stringify(head), /dpu-dot|dpu-usage/, "the header carries no separate status icon");
 	assert.match(head.props.title, /widget\.partial\.title/, "the tooltip names the failed endpoints");
 	assert.match(head.props.title, /whoami 500/);
 

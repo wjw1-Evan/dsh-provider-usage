@@ -12,7 +12,7 @@
 默认情况下用户什么都不用做：
 
 - 请求发出前，如果当前订阅的 5 小时 / 周 / 月窗口已耗尽，插件直接换一个可用服务商；
-- 请求已经发出，但服务商返回 `QUOTA` / `ACCOUNT_QUOTA` / `INVALID_CREDENTIAL`，且这一次尝试还没有产生任何可见输出，插件记录该订阅不可用，换下一个候选并重放请求；
+- 请求已经发出，但服务商返回 `QUOTA` / `ACCOUNT_QUOTA` / 鉴权失败（`AUTH`、`MISSING_CREDENTIAL`、`INVALID_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`），且这一次尝试还没有产生任何可见输出，插件记录该订阅不可用，换下一个候选并重放请求；
 - 候选不是写死的：插件从已安装的 LLM adapter 枚举服务商和模型，按“与主模型最接近”自动排序，每个请求冻结一次顺序；
 - 失败的服务商进入冷却，冷却期内不再尝试；冷却结束后半开放行一个请求探测，成功即恢复；
 - 不弹出任何配置向导。设置页只有一枚总开关和只读状态，诊断接口只支持重置健康和刷新用量。
@@ -27,7 +27,7 @@
 | 开关 | `failoverEnabled`，默认 `false` | 默认开启；设置页可关闭，只暴露这一个开关 |
 | 候选链 | 用户在设置页编辑固定链 | 自动发现、自动排序，每个请求冻结 |
 | 设置页 | 开关、链编辑器、阈值、别名、冷却 | 总开关 + 只读状态卡，无链编辑器 |
-| 插件配置 | 16 个 `failover*` 字段 | 插件 Config 只有 `failoverEnabled`，其余 15 个调优字段内部保留 |
+| 插件配置 | 16 个 `failover*` 字段 | 插件 Config 只有 `failoverEnabled`；其余 15 个调优字段只在直接调用 `installFailover` 的程序化/测试路径生效，生产配置读不到 |
 | 切换层 | `agent/request`（旧方案） | `llm/stream` 传输层 |
 | 状态接口 | 返回候选目录，支持改配置 | 只返回状态，支持 reset / refresh |
 
@@ -57,21 +57,22 @@
 
 DSH 0.2.x 在进入 `agent/request` 之前就已经把 provider/model 固定下来；在 agent 层改选型，后续 loop 仍可能用旧路由重建请求。`llm/stream` 是真正调用适配器的位置，也是唯一能在一次请求内改变 provider/model 并重放流的层。
 
-插件监听四个点：
+failover 引擎监听三个点（插件另有一个与模型选择无关的请求头监听器，见下）：
 
 | 监听 | 作用 |
 | --- | --- |
 | `llm/stream`（global） | 自动切换主逻辑：选候选、拦截空失败、重放流 |
-| `llm/stream`（global，另一监听器） | 会话请求头/模型选择同步，不属于 failover 引擎 |
-| `agent/request-error`（prepend） | 记录“流还没建立就失败”的凭证/额度错误，只记健康，不重试 |
+| `agent/request-error`（prepend） | 兜底记录：流包装器没有观察到的终态失败，只记健康，不重试 |
 | `agent/disposed`（global） | 会话销毁时清理该会话的 primary/active 状态 |
+
+插件在 `lib/index.js` 还注册了一个 `llm/stream` 监听器，用于给 OpenCode 网关请求注入 `x-opencode-session` 请求头；它不参与模型选择，也不属于 failover 引擎。
 
 ### 3.2 状态分三层
 
 | 状态 | 键 | 生命周期 | 内容 |
 | --- | --- | --- | --- |
-| 健康 | 用量服务商（`opencode-go` / `command-code` / `glm`） | 插件进程内，成功即清除 | `blockedUntil`、`probeUntil`、`code`、`strikes`、`message` |
-| 会话路由 | `sessionId` | 会话销毁或 LRU 淘汰 | `primary`、`active`、`activeBalance`、`reason`、`attempts` |
+| 健康 | 用量服务商（`opencode-go` / `command-code` / `glm`） | 进程内 + profile 持久化（`failover-health.json`），成功即清除 | `blockedUntil`、`probeUntil`、`code`、`strikes`、`message` |
+| 会话路由 | `sessionId` | 会话销毁或 LRU 淘汰（上限 500） | `primary`、`active`、`activeBalance`、`reason`、`attempts` |
 | 单次请求 | 请求闭包 | 一次 `llm.stream` | `tried`、`attempts`、冻结的 `chain` |
 
 健康是全局的：一个会话撞了额度，其他会话也不该继续撞。  
@@ -85,7 +86,7 @@ llm/stream(request)
   ├─ observeResolved：更新会话 primary / active
   ├─ effectiveChain：显式链（测试）或自动发现 + 排序，冻结
   ├─ selectCandidate：primary → active → chain，跳过 tried/健康/订阅/能力不符
-  ├─ 无候选 → next()，让原始错误正常返回
+  ├─ 无候选 → 透传 next() 并观察终态：成功清健康，失败按实际路由归因
   └─ 循环尝试：
        ├─ 首次且路由未变 → next()
        ├─ 否则 → llm.stream(标记 internal 的副本)
@@ -150,6 +151,7 @@ llm/stream(request)
 - 估算 token 超过候选上下文窗口 → 跳过；
   估算公式：`ceil(字符数 / 4) + 图片数 × 1600 + 4096`；
 - `resolveModelInfo()` 解析失败 → **主模型仍允许**（DSH 已经准备好了），回退候选跳过，避免盲发；
+- 解析结果带 TTL 缓存：成功 5 分钟、失败 60 秒。一次瞬时解析失败不会永久禁用回退路由，过期后会重新解析；
 - 元数据字段缺失 → 放行，不把“不认识”当成“不支持”。
 
 工具能力无法过滤：DSH 的 `LlmModelInfo` 没有 tools 字段，当前不做猜测。
@@ -158,7 +160,7 @@ llm/stream(request)
 
 `failoverStream` 在第一次 `await effectiveChain()` 后把链写入闭包，并把 `lastChain` 留给状态接口展示。后续重试只在这条链上继续，不重新发现、不重新排序。
 
-显式传入非空 `failoverChain` 时使用显式链。这是测试和程序化调用用的后门；正常安装的插件配置不暴露它。
+显式传入非空 `failoverChain` 时使用显式链。这是测试和程序化调用用的后门；正常安装的插件 Config 只暴露 `failoverEnabled`，读不到链和其他调优字段。
 
 ## 5. 健康状态与冷却
 
@@ -174,11 +176,12 @@ opencode-go / command-code / glm / <自定义 usage>
 
 1. 指数退避：`cooldownMs × 2^(strikes-1)`，上限 6 小时；
 2. 如果错误带 `providerRetryAfterMs`，至少等到该时间；
-3. `INVALID_CREDENTIAL` 至少冷却 24 小时；
+3. 鉴权类错误（`AUTH`、`MISSING_CREDENTIAL`、`INVALID_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）至少冷却 24 小时；
 4. 如果当前用量快照里有该服务商未来的窗口重置时间，至少等到最后一个重置点；
-5. 记录 `code`、`strikes`、`message`、`lastFailureAt`。
+5. 记录 `code`、`strikes`、`message`、`lastFailureAt`；
+6. 如果该路由仍在冷却窗口内，说明失败来自并发或在途请求（也可能是全部候选被挡后的强制重放）：不增加 `strikes`、不延长冷却（鉴权冷却也不随并发失败向后漂移），只刷新 `code` / `message` / `lastFailureAt`；但如果冷却期间出现的是鉴权失败而上一次不是，说明是新的故障原因，升级为鉴权冷却。冷却到期后的失败才算新的探测并继续退避。
 
-成功时直接删除健康记录。
+成功时直接删除健康记录，并同步清除持久化副本。
 
 ### 5.1 half-open 探测
 
@@ -197,6 +200,16 @@ opencode-go / command-code / glm / <自定义 usage>
 
 两者共用健康与候选选择；事前只是让请求少撞一次墙。
 
+### 5.3 跨重启持久化
+
+健康记录默认只存在进程内；安装时如果拿到 profile 目录（`DSH_PROFILE_DIR` 或 `ctx.profileContext.dir`），会额外用 `<profile>/failover-health.json` 做持久化：
+
+- 每次健康变化（失败、half-open 探测租约、恢复清空、手动重置）立即写入；先写同目录临时文件再 `rename` 原子替换，权限 0600，崩溃不会留下半截 JSON；
+- 启动时在注册 `llm/stream` 监听器之前恢复，所以重启后的第一个请求就会跳过仍在冷却的服务商，而不是先撞一次墙；
+- 恢复时校验 provider 非空、时间戳有限、`strikes` 为 1–10、未来时间不超过 30 天；损坏或手改的条目直接忽略，过期且不在 strike 窗口内的记录按历史丢弃；最多保留 64 条（按 `lastFailureAt` 取最新）；
+- 读取/写入失败只记一次 warn，绝不阻断请求路由；重置时如果本来没有记录，不创建空文件；
+- 没有 profile 目录（测试、嵌入场景）时行为与之前完全一致，只有进程内冷却。
+
 ## 6. 决策规则
 
 ### R1：解析路由归谁
@@ -204,11 +217,11 @@ opencode-go / command-code / glm / <自定义 usage>
 `observeResolved(state, resolved)`：
 
 - 会话第一次请求：`primary = resolved`；
-- `resolved` 等于当前 `active`：**保持 sticky**，不把 active 提升为 primary。它可能是用户主动选择，也可能是 DSH 回放我们上次写入的请求头；提升会导致主服务商恢复后回不去；
+- `resolved` 等于当前 `active`：**保持 sticky**，不把 active 提升为 primary。DSH 每个 step 在 `agent/request` 之前固定选型，fallback 路由不会写回会话的 `request/header`，因此这种情况实际只出现在用户手动选择 fallback 模型时；把它提升为 primary 会让主服务商恢复后回不去；
 - `resolved` 既不是 primary 也不是 active：视为用户换了模型，`primary = resolved`，清空 `active`；
 - `resolved` 等于 primary：保持 primary。
 
-同一主服务商在 fallback 生效期间被再次选中，无法与“请求头回放”区分，这是已知限制。
+自动切换的持续性和恢复不依赖请求头回放：失败路由进入健康冷却，冷却期内下一个请求在选路时被跳过；冷却到期后会先重试 primary，成功即恢复。见 R2 与 §5。
 
 ### R2：候选顺序
 
@@ -220,8 +233,8 @@ opencode-go / command-code / glm / <自定义 usage>
 
 因此：
 
-- 主服务商冷却结束后，只要客户端下一次把主服务商解析回来，就会优先尝试主服务商并自动恢复；
-- 如果会话一直回放 active 路由，插件不会强行抢回 primary，以免覆盖用户选择。此时恢复要等用户重新选择主模型或新会话。
+- 正常自动切换后，下一个 step 的 `resolved` 仍是 primary；primary 被健康冷却挡住时选路跳到 active/链上候选，冷却到期后自然先试 primary 并恢复；
+- `resolved === active` 的 sticky 分支只在用户手动选中 fallback 路由时出现，插件不会强行抢回 primary，以免覆盖用户选择。
 
 ### R3：跳过什么
 
@@ -238,17 +251,18 @@ opencode-go / command-code / glm / <自定义 usage>
 - 切换到其他路由：复制原请求，只改 `provider/model`，打上 internal 标记，调用 `llm.stream()`；
 - internal 标记阻止 failover 监听器递归处理自己的重放；
 - 副本保留 messages、tools、sessionId、abort signal；
-- 如果原请求带 `reasoningEffort`，而候选的 `resolveModelInfo().reasoning.efforts` 不支持它，则删掉该字段再发。
+- 如果原请求带 `reasoningEffort`，而候选的 `resolveModelInfo().reasoning.efforts` 缺失或明确不支持它，则删掉该字段再发（元数据缺失时让适配器用默认档位，避免回退请求直接失败）；
+- 副本是普通对象，不带 DSH 内部的 `markAgentLoopRequest` 身份标记；DSH 0.2.2 没有该标记的消费者，暂无影响。
 
 ### R5：什么时候绝不切换
 
 - 已经产生可见文本、推理或工具调用；
 - `ABORTED` 或调用方 signal 已取消；
-- 错误码不在 `QUOTA` / `ACCOUNT_QUOTA` / `INVALID_CREDENTIAL`；
+- 错误码不在 `QUOTA` / `ACCOUNT_QUOTA` / 鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`INVALID_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）；
 - 尝试预算用完（默认 3 次切换）；
 - 无法确认尝试为空。
 
-“空尝试”判断：先看本次流是否出现过可见 chunk；没有流时再看 `agent.session.snapshotEvents()` 里有没有 `assistant/attempt` / `assistant/message`。两者都不能证明为空时，保守不切。
+“空尝试”判断：只看本次流在失败前有没有出现过可见 chunk。引擎不读取会话事件（`attemptIsEmpty()` 仅作为旧版辅助函数保留，传输层切换不依赖它），因此“没有流、也没有可见输出”的失败会按空尝试处理。
 
 ### R6：预算
 
@@ -283,10 +297,10 @@ opencode-go / command-code / glm / <自定义 usage>
 当前服务商在标题右侧显示蓝色“当前”徽标，所在卡片的上边框同步高亮；自动切换后徽标跟着移动到新的服务商。
 
 - 标记来自 `failover.current`（最近一次前台请求的 provider/model/usage）；
-- 只在主对话/前台请求更新，`session-title`、压缩摘要等后台请求不会让标记跳动；
+- 带 `purpose` 的后台请求（`session-title`、压缩摘要等）不会让标记跳动；agent loop 自身的请求（含子代理）没有 `purpose`，也会更新这个全局标记；
 - 组件可见时每 5 秒读取一次 `/provider-usage/failover` 的轻量状态，切换后最多约 5 秒跟随；
 - 这个轮询只读内存状态，不重新请求服务商的用量接口；
-- fallback 生效时，底部同时显示当前自动路由；没有生效时显示正常状态。
+- 标题行在「服务商用量」右侧显示一行自动切换状态（待命/已切至/已恢复/探测中/被阻断），窄侧栏下截断，悬停可看完整阻断详情。
 
 数据也随 `/provider-usage/usage` 的 `failover` 字段下发，供其他界面复用。
 
@@ -346,7 +360,7 @@ opencode-go / command-code / glm / <自定义 usage>
 | `RATE_LIMIT` / 网络错误 | 不切换；这是重试策略的职责 |
 | 空响应 `EMPTY_RESPONSE` | 当前不在切换码内；避免把模型质量问题误判成额度问题 |
 | 流在 finish 前结束 | 合成 `UNKNOWN` 失败；空尝试时按预算处理 |
-| `prepareCall` 阶段凭证失败 | 流还没建立，`agent/request-error` 只记健康，本次不重试；下一次请求会避开 |
+| 流内凭证失败（`AUTH` / `MISSING_CREDENTIAL` 等） | 空尝试时切换并冷却 24 小时；已有可见输出时不切换，只记健康。`prepareCall` 阶段的异常不会发出 `agent/request-error`，也不在本插件的兜底范围内 |
 | 图片请求 | 无 image 模态的候选被跳过；未知模态放行 |
 | 超长上下文 | 上下文窗口不足的候选被跳过；未知窗口放行 |
 | 所有候选都不可用 | 返回最后一个真实失败，不伪造成功 |
@@ -355,8 +369,8 @@ opencode-go / command-code / glm / <自定义 usage>
 | 元数据解析失败 | 主模型允许，回退候选跳过 |
 | 多会话并发 | 健康全局共享，路由状态按 sessionId 隔离 |
 | session-title 并发 | 请求级 tried/attempts，互不偷预算 |
-| 插件重载/进程重启 | 健康状态在内存中，重启后清零；这是有意的 fail-open |
-| 健康记录很多 | 会话状态 LRU 上限 500；健康按服务商数量自然有限 |
+| 插件重载/进程重启 | 健康状态持久化到 profile 的 `failover-health.json` 并在启动时恢复；文件缺失/损坏/写入失败时按 fail-open 处理，退化为进程内冷却 |
+| 健康记录很多 | 会话状态 LRU 上限 500；健康按服务商数量自然有限，恢复时最多 64 条 |
 
 ## 9. 可观测性
 
@@ -368,6 +382,7 @@ opencode-go / command-code / glm / <自定义 usage>
 - `balancePolicy`：当前余额策略，正常为 `never`；
 - `current`：最近一次前台请求使用的 `provider/model/usage/at`，首次请求前为 `null`；
 - `health`：每个用量服务商的冷却/探测状态；
+- `persistence`：健康持久化状态（`enabled` / `restored` / `restoredAt` / `savedAt`，时间均为 ISO 字符串或 `null`）；
 - `active`：所有有路由状态的会话（`sessionId` / `primary` / `active` / `reason` / `attempts`）；
 - `lastDecision`：最近一次切换（from/to/reason/balance/at）；
 - `lastError`：最近一次内部错误（枚举、刷新等）。
@@ -378,7 +393,7 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**272/272 通过**。
+`node test/run.mjs`：**353/353 通过**。
 
 覆盖：
 
@@ -389,18 +404,50 @@ opencode-go / command-code / glm / <自定义 usage>
 - 可见文本 / aborted / `RATE_LIMIT`：不切换；
 - 预算 1：p2 失败后停，返回 p2 的真实错误；
 - 冷却 0：恢复 primary 并清 active；
-- 请求头回放 active：走 `next()`，不重复派发；
+- synthetic：`resolved === active`（用户手选 fallback）走 `next()`，不重复派发；
 - 第三条路由：重置 primary/active；
 - 自动发现：从目录选出另一服务商的近似模型；
 - 图片/上下文：跳过不满足的候选；
 - `resolveModelInfo` 返回 null：回退候选跳过；
 - 余额策略：默认 never，显式 when-all-blocked 才启用；
 - half-open：并发请求只有一个拿探测租约；
-- 当前服务商：前台请求切换后更新，`session-title` 不改变标记；
+- 当前服务商：前台请求切换后更新，带 `purpose` 的后台请求不改变标记；
 - 侧栏徽标：只标记当前服务商，状态轮询能跟随自动切换；
-- 设置页：总开关 + 只读显示当前使用，没有链编辑器；关闭后不发切换请求。
+- 设置页：总开关 + 只读显示当前使用，没有链编辑器；关闭后不发切换请求；
+- 健康持久化：store 原子读写与无残留临时文件、损坏/缺失/写入失败、恢复校验与 64 条上限、重启后跳过阻断路由、成功与重置清空、空表重置不写文件、HTTP 路由写入/恢复 profile。
 
-另有 3 个状态路由测试和客户端渲染/轮询测试。
+### 10.1.1 2026-12 补充的边界/健康测试
+
+在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，总计 353 个：
+
+- `test/failover-edge.test.mjs`（40 个）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、24 小时冷却与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
+- `test/failover-health.test.mjs`（23 个）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
+
+这次补充测试顺带修掉五个引擎缺陷（`lib/failover.js`）：
+
+1. 预算用尽时最后一条失败没有写入健康，下一次请求还会再撞一次；现在先记录健康再判断是否继续；
+2. sticky 请求会把 `reason` 覆盖成 `proactive`/`balance`，看起来像刚刚切换过；现在只有真正产生新决策时才更新；
+3. 会话的 `attempts` 只在重试时写入，下一次请求的状态会沿用上一次的计数；现在每个请求开始时归零；
+4. 默认切换码漏掉真实鉴权失败码：DSH 把 HTTP 401/403 映射为 `AUTH`，无 key 映射为 `MISSING_CREDENTIAL`，第一方账号是 `ACCOUNT_SIGN_IN_REQUIRED` / `ACCOUNT_TOKEN_INVALID`，而旧默认只认几乎不会出现的 `INVALID_CREDENTIAL`，导致主 key 失效时零配置切换完全不生效；现在鉴权族全部默认切换并共享 24 小时冷却；
+5. `agent/request-error` 的事件只带选中的 provider（通常是 primary），fallback 终态失败可能被重复记到 primary 名下；现在流包装器把实际失败路由记在会话状态里，监听器跳过已记录的失败，并把 `next()` 放进 try，下游抛错也不丢健康记录。
+
+### 10.1.2 2026-12 优化
+
+在补齐测试之后又做了一轮实现优化（`lib/failover.js`），每项都有对应测试：
+
+1. 模型元数据 TTL 缓存：成功 5 分钟、失败 60 秒，过期重新解析；一次瞬时 `resolveModelInfo()` 失败不再永久禁用回退路由；
+2. 会话状态 LRU：命中会话时刷新顺序，500 条上限淘汰最久未用，而不是最早创建；
+3. 冷却窗口内失败合并：并发/在途请求的重复失败不叠加 `strikes`、不延长冷却（鉴权冷却不漂移）；额度冷却期间发现鉴权失败则升级为鉴权冷却；
+4. 无候选时观察强制透传流：成功清除陈旧健康，失败按实际路由归因，不再依赖 `agent/request-error` 的选中 provider；
+5. 去掉候选元数据的重复预取，删除已不再使用的会话级 `tried` 字段。
+
+### 10.1.3 2026-12 完善：健康状态跨重启持久化
+
+新增 `lib/failover-health-store.js` 与 `test/failover-persistence.test.mjs`（17 个用例）：
+
+- store：无 profile 目录返回 `null`；写入后 roundtrip、原子替换不留临时文件；文件缺失/损坏/结构非法时返回空且只 warn 一次；写入失败被吞掉；
+- 引擎：失败立即落盘（strikes、冷却、code、message）；重启恢复后直接跳过阻断路由；过期、非法、超 30 天未来时间的记录被丢弃；strike 窗口内记录保留且下一次失败继续升级；half-open 成功与手动重置清空持久化；store 抛错不影响路由；`status.persistence` 字段形状；恢复上限 64 条保留最新；恢复的探测租约让路由保持跳过；空表重置不写文件；
+- 装配：真实 `apply()` 后 HTTP `GET /provider-usage/failover` 能看到恢复计数，`POST {action:"reset"}` 清空 profile 文件；测试套件把 `DSH_PROFILE_DIR` 重定向到临时目录，避免写入真实 profile。
 
 ### 10.2 零配置 E2E
 
@@ -427,6 +474,41 @@ dsh --profile e2e headless --json 'Say only the marker from the active model.'
 
 这证明：不配置候选链、不写 provider/model 列表，也能自动切换。
 
+### 10.2.1 2026-12 多场景 E2E 矩阵
+
+独立夹具：`/tmp/dsh-failover-matrix`（独立 HOME、端口 18120+、假 adapter 三供应商），复跑：
+
+```bash
+cd /tmp/dsh-failover-matrix && node run-matrix.mjs
+SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
+```
+
+13 个场景全部通过，机器结果在 `results/summary.json`，完整报告 `REPORT.md`：
+
+| 场景 | 结果 |
+| --- | --- |
+| s1 前台 `QUOTA` | primary → backup（重放），`E2E_OK`，decision=quota，health 记录 |
+| s2 连续两次失败 | primary → backup → tertiary，沿冻结链继续 |
+| s3 `INVALID_CREDENTIAL` | primary → backup，decision reason=auth |
+| s4 `RATE_LIMIT`（不在 onCodes） | 不切换，原样返回错误，health 为空 |
+| s5 已输出可见文本后 `QUOTA` | 不切换，0 个 backup 请求；headless 最终 text 为空与 failover 关闭时一致（app 行为） |
+| s6 `failoverEnabled:false` | 只请求 primary，状态 enabled=false、chain/health/active 为空 |
+| s7 仅 session-title 撞额度 | 标题请求切到 backup；前台 primary 成功；`current` 不被后台请求移动 |
+| s8 同 session 两次 resume | 两个进程都先重试 primary 再切换；该轮 E2E 运行时健康尚未持久化（现已支持，见 §5.3） |
+| s9 混合失败 | primary `QUOTA` → backup `INVALID_CREDENTIAL` → tertiary 成功，两条健康都记录 |
+| s10 全部失败 | 恰好 3 次尝试（maxAttempts=3），不重复，返回最后一个 `QUOTA` |
+| s11 `ACCOUNT_QUOTA` | primary → backup，decision reason=quota |
+| s12 failover 关闭 + s5 脚本对照 | 只请求 primary，行为与 s5 相同，证明 s5 不是插件导致的输出丢失 |
+| s13 真实鉴权码 `AUTH`（HTTP 401） | 默认配置下 primary → backup，decision reason=auth，health 记录 `AUTH` 并 blocked（验证鉴权族默认切换） |
+
+2026-12 修复后已用同一夹具复跑：13/13 通过，证据在 `rerun2.log` 与 `results/s13/`。
+
+已知观察（非功能性 bug）：
+
+- 主请求与 session-title 并发撞同一额度时，冷却窗口内的第二个失败不再叠加 `strikes`（2026-12 优化），冷却不会因并发翻倍；
+- 健康状态现在持久化到 profile（§5.3），重启后仍在冷却的服务商会被跳过；只有 profile 不可用时才退化为先重试 primary。上表 E2E 矩阵是在持久化之前跑的；
+- 可见文本在 headless 最终输出中丢失是 app 层行为，与 failover 无关。
+
 ### 10.3 更新插件后需要重启 DSH
 
 插件由 host 半和 client 半组成。`lib/index.js` 的路由和 `llm/stream` 监听器属于 host 半，页面刷新不会重新加载；只有 client 半会随页面刷新更新。
@@ -447,11 +529,11 @@ dsh --profile e2e headless --json 'Say only the marker from the active model.'
 2. **同服务商内换模型不解决额度。**  
    健康键按订阅，自动链也排除同订阅；这是有意的，避免“看起来切了但还撞同一个窗口”。
 
-3. **请求头回放导致主服务商不自动抢回。**  
-   如果 DSH 持久化的请求头一直把 active 当 resolved，插件会保持 active，直到用户重新选择主模型或新会话。R1/R2 的 sticky 规则优先避免误改用户选择。
+3. **自动切换不写回会话选型。**  
+   DSH 每个 step 在 `agent/request` 前固定选型，fallback 路由不会持久化；下一个 step 仍先解析 primary。切换的持续性与恢复靠健康冷却：冷却期内跳过失败路由，冷却到期先试 primary。手动重置健康会立即重试 primary；进程重启会恢复持久化健康，文件不可用时才退化为立即重试 primary，再按需切换。
 
-4. **同一主服务商重选不可观察。**  
-   用户在 fallback 生效时又选了同一个主模型，插件无法与请求头回放区分。
+4. **用户手选 fallback 与自动 active 不可区分。**  
+   `resolved === active` 会被当作 sticky（不提升为 primary），这是为了尊重用户选择；自动切换本身不会产生这种状态。
 
 5. **当前标记是全局最近前台路由。**  
    多个会话可能同时使用不同服务商；侧栏只有一个徽标，显示最近一次前台请求的服务商，而不是每个会话各一个。需要逐会话状态时用 `failover.active`。
@@ -462,14 +544,14 @@ dsh --profile e2e headless --json 'Say only the marker from the active model.'
 7. **工具能力无法过滤。**  
    `LlmModelInfo` 没有 tools 字段；如果候选不支持某工具，只能在实际调用时失败。
 
-8. **凭证预检缺失。**  
-   `prepareCall` 在流建立前的失败只能记录健康，不能在同一请求内重试。
+8. **凭证失败在流内才可见。**  
+   `prepareCall` 阶段的异常不会发出 `agent/request-error`，插件无法在流建立前切换；真实凭证失败发生在适配器流内，会以 `AUTH` / `MISSING_CREDENTIAL` 等 finish 失败到达，空尝试时可在同一请求内切换。
 
-9. **健康状态不持久化。**  
-   重启后清零，会重新撞一次已耗尽的订阅；随后的事后切换会再次生效。
-
-10. **AI 评分 / AI 裁判 / bandit 未实现。**  
+9. **AI 评分 / AI 裁判 / bandit 未实现。**  
    设计见 [自动候选与可选的 AI 判断](failover-candidates.md)；当前版本不调用任何 judge 模型。
+
+10. **`agent/request-error` 只带选中的 provider。**  
+   该事件由 agent loop 在终态 finish 后发出，`payload.provider` 是 step 选型（通常是 primary），不是实际失败路由；插件用会话内的最近终态失败记录做去重，避免把 fallback 的失败记到 primary 名下。
 
 ## 12. 验收清单
 
@@ -479,14 +561,16 @@ dsh --profile e2e headless --json 'Say only the marker from the active model.'
 - [x] 同名 > 同档位 > 同家族排序，最多 4 条；
 - [x] 图片/上下文能力过滤，未知放行；
 - [x] 每个请求冻结候选，不重复排序；
-- [x] 事后空尝试 `QUOTA` / 凭证错误切换；
+- [x] 事后空尝试 `QUOTA` / 鉴权族错误切换；
 - [x] 可见输出 / aborted / 非额度错误不切换；
 - [x] 健康冷却、指数退避、half-open 探测、成功清零；
 - [x] 请求级预算，session-title 并发不互偷；
-- [x] 当前服务商徽标跟随前台自动切换，后台请求不改变标记；
+- [x] 当前服务商徽标跟随前台自动切换，带 `purpose` 的后台请求不改变标记；
 - [x] 设置页总开关 + 只读状态，无链编辑器；关闭后保持原模型；
 - [x] 状态路由、命令、重置健康；
-- [x] 272/272 测试通过；
+- [x] 模型元数据 TTL 缓存、会话状态 LRU、冷却窗口内并发失败合并；
+- [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
+- [x] 353/353 测试通过（含 40 个边界用例、23 个健康状态用例、17 个持久化用例与 1 个客户端服务商图标用例）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

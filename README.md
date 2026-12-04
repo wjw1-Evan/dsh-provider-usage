@@ -29,8 +29,9 @@ the DSH sidebar:
 
 
 - **Three providers, one column.** All enabled providers are stacked vertically;
-  each header carries a health dot, the provider's primary percentage and its
-  top-up balance. Click a provider header to collapse/expand that provider's
+  each header carries the provider's primary percentage and its top-up balance,
+  and the provider's mark greys out when that provider is unavailable (error,
+  disabled or unknown). Click a provider header to collapse/expand that provider's
   plan windows, quota bars and time bars; the collapse state is remembered
   locally, so any subset can stay folded.
 - **OpenCode GO** — 5-hour, weekly and monthly windows (the API calls the 5-hour field `rolling`). Prefers the live
@@ -133,8 +134,8 @@ the DSH sidebar:
 - **Failure isolation** — one broken provider never hides the other two. The
   route answers `200` while any provider succeeds and `502` only when all
   enabled providers fail. Partial endpoint failures that need attention keep
-  the provider's numbers but turn its health dot amber and name the failed calls
-  in the tooltip; transient ones are suppressed (see above).
+  the provider's numbers but name the failed calls in the tooltip; transient ones
+  are suppressed (see above).
 - **Settings shortcut** — the widget header's **Settings** button opens this
   bundle's page in the sidebar **Plugins** panel, directly on the configuration
   page below.
@@ -410,7 +411,7 @@ account, it answers with that read (`servedStale: true`) and retries on the next
 refresh, so the sidebar keeps its last known numbers instead of
 `Command Code: Command Code /alpha/whoami: fetch failed; …`. The rule is
 provider-wide, not Command Code-only. A transient *partial* failure is left out
-of `meta.errors` as well, so the health dot and the tooltip stay quiet. Genuine
+of `meta.errors` as well, so the tooltip stays quiet. Genuine
 failures are never hidden: a missing key, a `401`/`403`, a vendor
 `{ success: false }` envelope, or any provider with no successful read yet still
 renders its error card (and a real failure also invalidates the remembered
@@ -645,8 +646,7 @@ provider still answers `ok`); `meta.balanceSetup` (`no-credential`, `api-key` or
 `expired`) marks a failure the user can fix by signing in again;
 `meta.balanceMissing` marks a Command Code credits response without
 purchased/free pools. `meta.errors` lists partial Command Code endpoint
-failures worth showing: the numbers stay, the health dot turns amber, and the
-tooltip names the failed calls (transient ones — timeout, `5xx`, `429` — are
+failures worth showing: the numbers stay and the tooltip names the failed calls (transient ones — timeout, `5xx`, `429` — are
 not listed; see the stale fallback above). Error cards keep the plan they
 already resolved.
 

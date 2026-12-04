@@ -120,7 +120,7 @@ test("normalization is zero-config by default and still accepts explicit routes"
 	assert.equal(defaults.maxAttempts, 3);
 	assert.equal(defaults.proactive, true);
 	assert.equal(defaults.balancePolicy, "never");
-	assert.deepEqual(defaults.onCodes, ["QUOTA", "ACCOUNT_QUOTA", "INVALID_CREDENTIAL"]);
+	assert.deepEqual(defaults.onCodes, [...FAILOVER_DEFAULTS.onCodes]);
 
 	const custom = normalizeFailoverConfig({
 		failoverChain: [{ provider: " a ", model: " m " }, { provider: "", model: "bad" }, { provider: "a", model: "m" }],
