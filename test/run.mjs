@@ -23,4 +23,6 @@ import "./desktop-usage.test.mjs";
 import "./desktop-server.test.mjs";
 import "./desktop-install.test.mjs";
 import "./desktop-build.test.mjs";
+import "./desktop-cli.test.mjs";
+import "./desktop-macos.test.mjs";
 import "./desktop-ui.test.mjs";

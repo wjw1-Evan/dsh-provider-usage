@@ -40,22 +40,59 @@ const HELP = [
 	"read from the DSH credential store; this CLI never prints them."
 ].join("\n");
 
+/** Flags that may take their value from the following argument. */
+const VALUE_FLAGS = new Set(["--output"]);
+
+/** "-x", "--x" and "--x=y" are flags; a bare "-" stays positional. */
+function isFlagToken(argument) {
+	return typeof argument === "string" && argument.startsWith("-") && argument !== "-";
+}
+
 function parseFlags(args) {
 	const flags = new Set();
 	const values = new Map();
 	for (let index = 0; index < args.length; index += 1) {
 		const argument = args[index];
-		if (!argument.startsWith("--")) continue;
+		if (!isFlagToken(argument)) continue;
 		const equals = argument.indexOf("=");
 		if (equals !== -1) {
 			values.set(argument.slice(0, equals), argument.slice(equals + 1));
-		} else if (index + 1 < args.length && !args[index + 1].startsWith("--") && ["--output"].includes(argument)) {
+		} else if (index + 1 < args.length && !isFlagToken(args[index + 1]) && VALUE_FLAGS.has(argument)) {
 			values.set(argument, args[++index]);
 		} else {
 			flags.add(argument);
 		}
 	}
 	return { flags, values };
+}
+
+/**
+ * Split argv into the command word, boolean flags and flag values.
+ *
+ * Flags may precede the command: `--json status` must run status, not fall
+ * back to a silent install. The command is therefore the first argument that
+ * is neither a flag nor a consumed flag value, and `-h` is a flag, not an
+ * unknown command word.
+ */
+export function parseArgv(argv) {
+	const commandIndex = commandIndexIn(argv);
+	const command = commandIndex === -1 ? "install" : argv[commandIndex];
+	const rest = commandIndex === -1
+		? argv.slice()
+		: [...argv.slice(0, commandIndex), ...argv.slice(commandIndex + 1)];
+	const { flags, values } = parseFlags(rest);
+	return { command, rest, flags, values };
+}
+
+function commandIndexIn(argv) {
+	for (let index = 0; index < argv.length; index += 1) {
+		const argument = argv[index];
+		if (!isFlagToken(argument)) return index;
+		// `--output <path>` consumes the next token as its value, so a command
+		// name after it must not be mistaken for that value's flag.
+		if (!argument.includes("=") && VALUE_FLAGS.has(argument)) index += 1;
+	}
+	return -1;
 }
 
 function printStatus(status) {
@@ -74,10 +111,8 @@ function printStatus(status) {
 	console.log(lines.join("\n"));
 }
 
-async function main(argv) {
-	const command = argv[0] && !argv[0].startsWith("--") ? argv[0] : "install";
-	const rest = command === argv[0] ? argv.slice(1) : argv;
-	const { flags, values } = parseFlags(rest);
+export async function main(argv) {
+	const { command, rest, flags, values } = parseArgv(argv);
 	const json = flags.has("--json");
 
 	if (flags.has("--help") || flags.has("-h") || command === "help") {
