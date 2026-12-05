@@ -644,7 +644,11 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 443 个测试（其中 117 个是服务商自动切换的边界、健康状态与持久化用例）。
+调用 macOS API。共 498 个测试（其中 137 个是服务商自动切换的边界、健康状态与持久化用例）。
+
+发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
+自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见
+[docs/release.md](docs/release.md)。
 
 ## 许可证
 
