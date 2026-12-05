@@ -4,13 +4,16 @@
 // bearer-token contract, the forced-refresh queue and preference normalisation.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { banner, parts } from "../desktop/ui/app-parts/index.mjs";
+import { banner as styleBanner, parts as styleParts } from "../desktop/ui/style-parts/index.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "app.js"), "utf8");
+const STYLE_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "style.css"), "utf8");
 const INDEX_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "index.html"), "utf8");
 const UNAUTHORIZED_EN = "Unauthorized: open this page inside the desktop app";
 const UNAUTHORIZED_ZH = "未授权：请在 DSH Provider Usage 桌面应用中打开此页面";
@@ -482,3 +485,31 @@ function providerChips(harness) {
 		.flatMap((head) => head.children.filter((child) => String(child.className).indexOf("provider-chip") >= 0))
 		.map((chip) => chip.className + ":" + chip.textContent);
 }
+
+test("desktop/ui/app.js is a fresh concatenation of desktop/ui/app-parts/*.js", () => {
+	// app.js is generated: a banner plus the ordered fragments from the manifest.
+	// It is committed and copied into the .app bundle, so the shipped script can go
+	// stale the moment a part is edited without a rebuild.
+	const partsDir = join(HERE, "..", "desktop", "ui", "app-parts");
+	const listed = new Set(parts);
+	const stray = readdirSync(partsDir)
+		.filter((name) => name.endsWith(".js") && !listed.has(name))
+		.sort();
+	assert.deepEqual(stray, [], "desktop/ui/app-parts holds fragments missing from desktop/ui/app-parts/index.mjs — add them to the manifest or delete them");
+	const fresh = banner.join("\n") + parts.map((name) => readFileSync(join(partsDir, name), "utf8")).join("");
+	assert.equal(APP_SOURCE, fresh, "desktop/ui/app.js is stale — run npm run build:desktop-ui and commit the result");
+});
+
+test("desktop/ui/style.css is a fresh concatenation of desktop/ui/style-parts/*.css", () => {
+	// style.css is generated the same way: a banner plus the ordered fragments from
+	// the manifest. It is committed and copied into the .app bundle, and a fragment
+	// edited without a rebuild would ship a stale stylesheet.
+	const partsDir = join(HERE, "..", "desktop", "ui", "style-parts");
+	const listed = new Set(styleParts);
+	const stray = readdirSync(partsDir)
+		.filter((name) => name.endsWith(".css") && !listed.has(name))
+		.sort();
+	assert.deepEqual(stray, [], "desktop/ui/style-parts holds fragments missing from desktop/ui/style-parts/index.mjs — add them to the manifest or delete them");
+	const fresh = styleBanner.join("\n") + styleParts.map((name) => readFileSync(join(partsDir, name), "utf8")).join("");
+	assert.equal(STYLE_SOURCE, fresh, "desktop/ui/style.css is stale — run npm run build:desktop-ui and commit the result");
+});

@@ -1,17 +1,18 @@
 // The committed lib/client.min.js must always be a fresh minification of
 // lib/client.js: DSH serves the file the `./client` export points to
-// verbatim, and this plugin's own auto-update fast-forwards clean checkouts
-// without running npm install — so the built artifact travels with the
+// verbatim, and a checkout updated by DSH's plugin manager or the plugin
+// market never re-runs npm install — so the built artifact travels with the
 // source. Rebuilding with the same esbuild version must reproduce the
 // committed bytes; esbuild is a devDependency, so a checkout whose
 // devDependencies are absent (e.g. fast-forwarded in place) skips the check
 // and trusts the committed artifact.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
+import { banner, parts } from "../lib/client/index.js";
 
 test("lib/client.min.js is a fresh minification of lib/client.js", async (t) => {
 	let esbuild;
@@ -40,6 +41,21 @@ test("lib/client.min.js is a fresh minification of lib/client.js", async (t) => 
 	}
 });
 
+test("lib/client.js is a fresh concatenation of lib/client/parts/*.js", () => {
+	// lib/client.js is generated: a banner plus the ordered fragments from the
+	// manifest. It is committed, so it can go stale the moment a part is edited
+	// without a rebuild.
+	const partsDir = path.resolve("lib", "client", "parts");
+	const listed = new Set(parts);
+	const stray = readdirSync(partsDir)
+		.filter((name) => name.endsWith(".js") && !listed.has(name))
+		.sort();
+	assert.deepEqual(stray, [], "lib/client/parts holds fragments missing from lib/client/index.js — add them to the manifest or delete them");
+	const fresh = banner.join("\n") + parts.map((name) => readFileSync(path.join(partsDir, name), "utf8")).join("");
+	const committed = readFileSync(path.resolve("lib/client.js"), "utf8");
+	assert.equal(committed, fresh, "lib/client.js is stale — run npm run build:client and commit the result");
+});
+
 test("scripts/build-client.mjs rebuilds from a checkout path containing spaces", async (t) => {
 	try {
 		await import("esbuild");
@@ -47,20 +63,21 @@ test("scripts/build-client.mjs rebuilds from a checkout path containing spaces",
 		t.skip("esbuild is not installed; trusting the committed artifact");
 		return;
 	}
-	// The script resolves its entry/outfile from import.meta.url, so the copy
-	// must mirror the repo layout under a directory with a space.
+	// The script resolves its entry/outfile from import.meta.url and reads the
+	// fragments through lib/client/index.js, so the copy must mirror the repo
+	// layout — including lib/client/ — under a directory with a space.
 	const root = path.resolve("node_modules", ".cache", "build-space-check");
 	const work = path.join(root, "with space");
 	mkdirSync(path.join(work, "scripts"), { recursive: true });
 	mkdirSync(path.join(work, "lib"), { recursive: true });
 	try {
 		copyFileSync(path.resolve("scripts", "build-client.mjs"), path.join(work, "scripts", "build-client.mjs"));
-		copyFileSync(path.resolve("lib", "client.js"), path.join(work, "lib", "client.js"));
+		cpSync(path.resolve("lib", "client"), path.join(work, "lib", "client"), { recursive: true });
 		execFileSync(process.execPath, [path.join(work, "scripts", "build-client.mjs")], { cwd: work, encoding: "utf8" });
 		const built = readFileSync(path.join(work, "lib", "client.min.js"), "utf8");
 		assert.equal(built, readFileSync(path.resolve("lib", "client.min.js"), "utf8"), "the space-path build is byte-identical to the committed bundle");
+		assert.equal(readFileSync(path.join(work, "lib", "client.js"), "utf8"), readFileSync(path.resolve("lib", "client.js"), "utf8"), "the space-path build regenerates lib/client.js byte-identically");
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
 });
-

@@ -21,6 +21,31 @@ export const APP_BUNDLE_NAME = "DSH Provider Usage.app";
 export const APP_EXECUTABLE_NAME = "DSHProviderUsage";
 export const BUNDLE_IDENTIFIER = "com.dsh.provider-usage.desktop";
 
+/**
+ * Ordered list of the Swift sources compiled into the native shell. The module
+ * is built as one unit, so declaration order does not matter; the names are
+ * kept explicit (and main.swift first) because top-level code is only legal in
+ * the file literally named main.swift. Add a new file here when splitting more
+ * of the shell out.
+ */
+export const SWIFT_SOURCES = [
+	"main.swift",
+	"app-delegate.swift",
+	"launch-plan.swift",
+	"shell-support.swift",
+	"status-item.swift",
+	"panel-window.swift",
+	"panel-resize.swift",
+	"web-view.swift",
+	"token-bridge.swift",
+	"server-process.swift"
+];
+
+/** Absolute paths of the Swift sources, in compile order. @param {string} [root] */
+export function swiftSourcePaths(root = PACKAGE_DIR) {
+	return SWIFT_SOURCES.map((name) => join(root, "desktop", "macos", name));
+}
+
 /** @param {string} [root] */
 export function defaultAppPath(root = PACKAGE_DIR) {
 	return join(root, "desktop", "build", APP_BUNDLE_NAME);
@@ -185,9 +210,22 @@ export function buildDesktopApp(options = {}) {
 	}
 
 	// Provider adapters. desktop/lib/usage.mjs imports ../../lib/providers.js,
-	// which resolves to Contents/Resources/lib/providers.js.
+	// which resolves to Contents/Resources/lib/providers.js and re-exports the
+	// adapters from Contents/Resources/lib/providers/*.js.
 	for (const name of ["providers.js", "opencode-console.js", "util.js"]) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
+	}
+	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });
+	for (const name of ["catalog.js", "common.js", "registry.js", "opencode-go.js", "command-code.js", "glm.js"]) {
+		copyFile(join(root, "lib", "providers", name), join(resourceDir, "lib", "providers", name));
+	}
+	mkdirSync(join(resourceDir, "lib", "providers", "glm"), { recursive: true });
+	for (const name of ["account.js", "bases.js", "constants.js", "limits.js", "messages.js", "monitor.js", "read.js", "regions.js"]) {
+		copyFile(join(root, "lib", "providers", "glm", name), join(resourceDir, "lib", "providers", "glm", name));
+	}
+	mkdirSync(join(resourceDir, "lib", "opencode-console"), { recursive: true });
+	for (const name of ["balance.js", "constants.js", "credentials.js", "http.js", "numeric.js", "status.js", "store.js", "url.js", "usage.js"]) {
+		copyFile(join(root, "lib", "opencode-console", name), join(resourceDir, "lib", "opencode-console", name));
 	}
 	copyFile(join(root, "package.json"), join(resourceDir, "package.json"));
 
@@ -201,7 +239,7 @@ export function buildDesktopApp(options = {}) {
 		"-framework", "WebKit",
 		"-framework", "CoreGraphics",
 		"-o", executablePath,
-		join(root, "desktop", "macos", "main.swift")
+		...swiftSourcePaths(root)
 	];
 	if (!options.quiet) console.log("Compiling native shell…");
 	const compileOutput = run("xcrun", compileArgs);

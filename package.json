@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "OpenCode GO, Command Code and GLM Code Plan quotas and top-up balances in one view, with automatic failover when a subscription is exhausted: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
   "type": "module",
   "main": "lib/index.js",
@@ -26,7 +26,8 @@
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "prepublishOnly": "npm run build:client",
+    "build:desktop-ui": "node scripts/build-desktop-ui.mjs",
+    "prepublishOnly": "npm run build:client && npm run build:desktop-ui",
     "test": "node test/run.mjs",
     "desktop:build": "node desktop/build.mjs",
     "desktop:install": "node desktop/cli.mjs install",

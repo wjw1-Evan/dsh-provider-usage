@@ -1,3 +1,5 @@
+/* GENERATED FILE - do not edit; edit desktop/ui/style-parts/*.css and run: npm run build:desktop-ui
+   (see desktop/ui/style-parts/index.mjs for the ordered part list) */
 /* Desktop companion for dsh-multi-provider-usage.
    The Swift shell gives this page a transparent, rounded panel; the page
    supplies its own glassy background so it also reads well in a browser. */
@@ -159,7 +161,7 @@ html.browser .panel {
 	box-shadow: var(--shadow);
 }
 
-/* The top strip is the native drag handle (see PanelWindow in main.swift).
+/* The top strip is the native drag handle (see PanelWindow in panel-window.swift).
    Keep it free of controls. */
 .drag-strip {
 	flex: 0 0 20px;

@@ -71,8 +71,10 @@ the DSH sidebar:
   the countdown to the next switch. The hint explains the schedule only — it
   never changes the reported percentages. Credit-based plans (`CREDIT_LIMIT`)
   show the absolute credits used / cap and the remaining pool per window, and
-  the card carries a seven-day summary line (cache hit rate and off-peak usage
-  share) whose popover names the total tokens and top models. When the account
+  the card's first layer shows only the seven-day total token count in the same
+  `Token: …` wording as the monthly rows; the seven-day range, cache hit rate
+  and off-peak usage share live in the popover, which also splits the total into
+  input, output and cached tokens (`meta.usage.totals`) and names the top models. When the account
   holds available reset cards, a reset-card segment on the same row shows the
   5-hour/weekly card counts and the earliest expiry; the row keeps both segments
   side by side when the card is wide enough and wraps the second one onto its
@@ -95,8 +97,11 @@ the DSH sidebar:
   provider returns a quota or credential error before any visible output, the
   plugin retries on another provider/model discovered from the installed LLM
   adapters. It excludes the same subscription, prefers the same model name on
-  another provider, and freezes the candidate order per request. The provider in
-  use carries a **Current** badge that moves with each automatic switch. A status
+  another provider, and freezes the candidate order per request. Before the four
+  slots are filled it also drops any subscription whose quota is currently spent
+  (unless a top-up balance keeps it usable), so later subscriptions backfill the
+  chain and every listed candidate can actually take over. The provider in use
+  carries a **Current** badge that moves with each automatic switch. A status
   line beside the header title reports the failover state; hovering or focusing it
   opens the candidate chain, health, current route and last decision, and a click
   pins the detail. Failed providers cool down with a single half-open probe
@@ -104,7 +109,11 @@ the DSH sidebar:
   covered too: a first-party `ACCOUNT_QUOTA` exhaustion switches automatically
   and is remembered instead of being retried on every request, and a provider
   whose snapshot shows no subscription window and a spent pay-as-you-go balance
-  is skipped before dispatch. The settings page offers a
+  is skipped before dispatch. The DeepSeek pay-as-you-go account
+  (`deepseek-account`) is checked through the desktop account service: while its
+  wallets are known to be empty it is dropped from automatic candidates and is
+  never offered as a fallback; unknown, failed, or stale reads are ignored
+  rather than treated as zero. The settings page offers a
   default-on master switch, and the optional `failoverAllowedProviders` config
   field restricts which providers may take over (empty = all). An entry may name
   either a usage provider (`glm`, `opencode-go`, `command-code`) or one of its
@@ -117,23 +126,18 @@ the DSH sidebar:
   while a refresh is still in flight, the widget header shows a small **Cached**
   chip; the refresh button's tooltip names the last fresh update time, so stale
   numbers are never mistaken for a fresh read.
-- **Auto-update** — on boot and every configured interval the host asks the
-  npm registry, the npmmirror mirror and the GitHub release feed. A release is
-  installed only when at least two sources report the same newest semver
-  version, and its tarball is downloaded from a registry host and checked
-  against the confirming registries' `dist.integrity` (sha512/sha384/sha256/
-  sha1) before any file is replaced; GitHub is a discovery source only because
-  its archives carry no comparable integrity. Prerelease and build-suffixed
-  versions are never installed automatically, and a release only one source
-  reports shows as "unconfirmed" (retried after an hour) instead of being
-  trusted. A local `link:`/`file:` checkout is fast-forwarded when it is on
-  `main`, has no tracked changes (untracked files are fine), and a strict
-  fast-forward. An npm / market / tarball copy replaces each packaged file
-  (`lib/`, `package.json`, `cordis.patch.yml`, `docs/`) through a temp file and
-  rename, deletes files the new release no longer ships, and leaves pnpm's
-  hardlinked store untouched. Either way the running Host keeps the old module
-  graph, so the widget/settings show "updated — restart DSH". The plugin never
-  restarts DSH by itself.
+- **Update badge, DSH does the update** — when the npm registry lists a higher
+  version, the widget header shows a **vX available** badge. One click arms the
+  confirmation, the next calls DSH's plugin manager `updateBundle` (showing
+  check/remove/install/rollback steps); success asks for a page reload and a
+  restart-needing update says "restart to apply". The plugin itself never
+  downloads or replaces files: DSH's plugin manager or the plugin market stays
+  the single writer, which avoids version ping-pong, installs rolled back as
+  `unexpected-package`, and stale modules running against new files. When this
+  DSH build exposes no update API — or the plugin is a local `link:` checkout
+  (development mode) — the badge opens the official Plugins detail page instead,
+  then falls back to the npm package page; `/provider-usage` still prints a
+  one-line notice.
 - **Balance-change animation** — the widget polls on its normal interval; when
   a provider's balance differs from the previous poll, the number counts from
   the old value to the refreshed one while a red/green delta chip (for example
@@ -561,9 +565,11 @@ rows carry their used/cap credit pair with a "plan credits" tooltip instead of
 looking like token counts. **GLM credit plans and usage stats (since 0.8.13)**:
 `CREDIT_LIMIT` windows carry `used` / `cap` / `remaining` credits (unit
 `credits`), so the row shows the absolute pool and the tooltip adds the
-remainder. The card's `meta.usage` seven-day summary (cache hit rate, off-peak
-usage share, total tokens, top models) renders as a compact line with an
-instant popover; available reset cards add a segment on that row (5-hour/weekly
+remainder. The card's first layer shows only the `meta.usage` seven-day total in
+the monthly rows' `Token: …` wording (K/M/B or 万/亿); the range, cache hit rate
+and off-peak share live in the instant popover, which also adds the
+input/output/cached split (`meta.usage.totals`, summed from each model's usage
+series) and the top models; available reset cards add a segment on that row (5-hour/weekly
 counts and the earliest expiry, one tooltip line per card; it wraps onto a
 second line only when the card is too narrow), and `meta.resetCards` carries
 only the cards currently available (grant type and expiry). `meta.subscription` (product, billing cycle, next renewal) enriches
@@ -602,9 +608,7 @@ the settings page and the auto-generated form hot-apply.
 | `glmBaseUrl` | `""` | Optional base override |
 | `glmRegion` | `"auto"` | `auto`, `zai`, `bigmodel`, `custom` |
 | `cacheMs` | `30000` | Per-provider host cache TTL |
-| `updateCheck` | `true` | npm update check (24 h) |
-| `autoUpdate` | `true` | Check npm, npmmirror and GitHub; install only a release at least two sources agree on, with registry integrity; fast-forward a clean checkout, otherwise replace the installed package |
-| `autoUpdateCheckHours` | `6` | Hours between auto-update checks (1–168) |
+| `updateCheck` | `true` | npm newer-version hint (24 h) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | all three ids | Provider display order in the widget; drag the cards in the plugin settings to reorder |
 | `failoverEnabled` | `true` | Switch to another provider/model on quota or credential failure |
@@ -745,17 +749,18 @@ Cross-origin writes are refused with `403`. The usage route is read-only.
 
 | Half | File | Role |
 |---|---|---|
-| host (Node) | `lib/index.js` | Config schema, routes, command, settings/detection, cache, session fix |
-| host adapters | `lib/providers.js` | Canonical window shape and the three vendor adapters |
-| console balance | `lib/opencode-console.js` | OpenCode console token discovery + billing status |
+| host (Node) | `lib/index.js` | Public entry; re-exports the config schema and registry, delegates to the modules in `lib/host/*` (common, normalize, probe, registry, usage, render, routes, apply) |
+| host adapters | `lib/providers.js` | Canonical window shape and the three vendor adapters; barrel over `lib/providers/*` (catalog, common, registry, opencode-go, command-code, glm) and `lib/providers/glm/*` (bases, regions, messages, limits, monitor, account, read, constants) |
+| failover engine | `lib/failover.js` | Zero-setting provider failover; barrel over `lib/failover/*` (constants, routes, health, selection, model-info, stream, util, and `install/` with state, session, health-writes, discovery, stream, listeners, status) |
+| console balance | `lib/opencode-console.js` | OpenCode console token discovery + billing status; barrel over `lib/opencode-console/*` (constants, http, url, numeric, store, credentials, status, balance, usage) |
 | session fix | `lib/opencode-session.js` | `globalThis.fetch` wrapper + `llm/stream` ALS context |
-| browser | `lib/client.js` | Hand-authored `window.__ModuleLoader__.load({ id, factory })` bundle: widget, settings page, locale dictionaries |
+| browser | `lib/client.js` (generated) | Hand-authored `window.__ModuleLoader__.load({ id, factory })` bundle: widget, settings page, locale dictionaries. Generated by `scripts/build-client.mjs` from the ordered fragments in `lib/client/parts/*.js` (manifest: `lib/client/index.js`) |
 | bundle patch | `cordis.patch.yml` | Inserts the profile entry |
-| desktop shell | `desktop/macos/main.swift` | AppKit status item, floating panel, WebKit host; spawns and watches the local server |
+| desktop shell | `desktop/macos/*.swift` | AppKit status item, floating panel, WebKit host; spawns and watches the local server. `main.swift` holds the entry point, the rest is split by role (app-delegate, launch-plan, status-item, panel-window, panel-resize, web-view, token-bridge, server-process, shell-support) and compiled by `desktop/build.mjs` as one module |
 | desktop host | `desktop/server.mjs` | Loopback JSON API and static panel UI; reuses the provider adapters |
 | desktop helpers | `desktop/lib/*.mjs` | Paths, settings, credentials, login item, runtime, standalone usage cache |
 | desktop build/install | `desktop/build.mjs`, `desktop/install.mjs`, `desktop/cli.mjs` | Swift build, app bundle install, LaunchAgent, CLI |
-| desktop UI | `desktop/ui/*` | Framework-free HTML/CSS/JS panel |
+| desktop UI | `desktop/ui/*` | Framework-free HTML/CSS/JS panel; `app.js` and `style.css` are generated by `scripts/build-desktop-ui.mjs` from the ordered parts in `desktop/ui/app-parts/*` and `desktop/ui/style-parts/*` |
 
 The desktop server shares only `lib/providers.js` and the credential store with
 the plugin; its UI, cache, and settings are standalone.
@@ -800,7 +805,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 498 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 490 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

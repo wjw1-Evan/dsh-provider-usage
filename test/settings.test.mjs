@@ -30,7 +30,6 @@ function boot({ config = {}, entries = [], credentialMap = CREDS, settings, serv
 	if (resolved.cacheMs === undefined) resolved.cacheMs = 0;
 	if (resolved.commandCodeAuthFile === undefined) resolved.commandCodeAuthFile = "/nonexistent/commandcode-auth.json";
 	if (resolved.opencodeConsoleEnabled === undefined) resolved.opencodeConsoleEnabled = false;
-	if (resolved.autoUpdate === undefined) resolved.autoUpdate = false;
 	host.apply(ctx, resolved);
 	return { ctx, routes, commands, config: resolved, wire };
 }

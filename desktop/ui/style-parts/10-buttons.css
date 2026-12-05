@@ -1,0 +1,38 @@
+.button {
+	height: 28px;
+	padding: 0 13px;
+	border-radius: 7px;
+	font-size: 10.5px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: transform 0.12s ease, background 0.16s ease;
+}
+
+.button:active {
+	transform: scale(0.97);
+}
+
+.button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.button-primary {
+	color: #fff;
+	background: var(--accent);
+}
+
+.button-primary:hover {
+	filter: brightness(1.06);
+}
+
+.button-ghost {
+	color: var(--muted);
+	border: 1px solid var(--line);
+}
+
+.button-ghost:hover {
+	color: var(--fg);
+	background: var(--control);
+}
+

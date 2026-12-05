@@ -89,6 +89,7 @@ function harness(options = {}) {
 		readConfig: () => options.config ?? {},
 		getUsageSnapshot: () => options.snapshot ?? null,
 		refreshUsage: options.refreshUsage ?? null,
+		accountGate: options.accountGate ?? null,
 		logger: ctx.logger,
 		now: () => state.clock
 	});
@@ -184,6 +185,33 @@ test("model description and automatic chain rank affinity, exclude the same subs
 		{ provider: "zai-coding-cn", model: "glm-5.4" }
 	);
 	assert.deepEqual(glm, [{ provider: "p2", model: "x-flash" }], "all GLM aliases share one subscription");
+});
+
+test("automatic chains drop spent subscriptions before the cap and backfill the slot", () => {
+	const resolved = { provider: "opencode-go", model: "deepseek/deepseek-v4.1-flash" };
+	const routes = [
+		{ provider: "command-code", model: "deepseek-v4.1-flash" },
+		{ provider: "zai-coding-cn", model: "glm-5.3-flash" },
+		{ provider: "p4", model: "other-flash" },
+		{ provider: "p5", model: "other2-flash" },
+		{ provider: "p6", model: "other3-flash" }
+	];
+	const label = (route) => `${route.provider}/${route.model}`;
+	assert.deepEqual(autoChainFor(routes, resolved).map(label), [
+		"command-code/deepseek-v4.1-flash",
+		"zai-coding-cn/glm-5.3-flash",
+		"p4/other-flash",
+		"p5/other2-flash"
+	], "without a usage snapshot the structural ranking still fills four slots");
+	const filtered = autoChainFor(routes, resolved, {}, {
+		blocked: (route) => route.provider === "zai-coding-cn"
+	});
+	assert.deepEqual(filtered.map(label), [
+		"command-code/deepseek-v4.1-flash",
+		"p4/other-flash",
+		"p5/other2-flash",
+		"p6/other3-flash"
+	], "a blocked subscription frees its slot for the next candidate");
 });
 
 test("visible-output helpers recognize text, reasoning, tool calls and durable attempts", () => {
@@ -369,6 +397,93 @@ test("auto discovery picks a similar model on another subscription with no confi
 		"zai-coding-cn/glm-5.3-flash"
 	]);
 	assert.deepEqual(status.chain.map((route) => route.usage), ["command-code", "glm"]);
+});
+
+test("auto discovery never offers a subscription whose weekly quota is spent", async () => {
+	const h = harness({
+		config: { failoverEnabled: true },
+		providers: ["opencode-go", "command-code", "zai-coding-cn", "p4"],
+		models: {
+			"opencode-go": ["deepseek/deepseek-v4.1-flash"],
+			"command-code": ["deepseek-v4.1-flash"],
+			"zai-coding-cn": ["glm-5.3-flash", "glm-5.4"],
+			p4: ["other-flash"]
+		},
+		snapshot: snapshotOf([
+			{ id: "opencode-go", status: "ok", windows: [windowOf(10)] },
+			{ id: "command-code", status: "ok", windows: [windowOf(20)] },
+			{
+				id: "glm",
+				status: "ok",
+				windows: [
+					{ key: "5h", status: "ok", percent: 25, resetsAt: new Date(T0 + 60_000).toISOString() },
+					{ key: "weekly", status: "exceeded", percent: 100, resetsAt: new Date(T0 + 86_400_000).toISOString() }
+				]
+			}
+		])
+	});
+	// The primary still has quota, so the request is not switched before
+	// dispatch; the QUOTA failure makes the engine walk the discovered chain.
+	const chunks = await h.run(
+		{ provider: "opencode-go", model: "deepseek/deepseek-v4.1-flash", sessionId: "weekly", messages: [] },
+		{ throw: quotaError() }
+	);
+	assert.match(JSON.stringify(chunks), /fallback:command-code\/deepseek-v4.1-flash/);
+	assert.deepEqual(h.calls.map((call) => `${call.provider}/${call.model}`), ["command-code/deepseek-v4.1-flash"]);
+	const status = h.failover.getStatus();
+	assert.deepEqual(status.chain.map((route) => `${route.provider}/${route.model}`), [
+		"command-code/deepseek-v4.1-flash",
+		"p4/other-flash"
+	], "the exhausted GLM plan is skipped and a later subscription backfills the chain");
+	assert.equal(status.chain.some((route) => route.usage === "glm"), false);
+	assert.equal(status.current.provider, "command-code");
+});
+
+test("auto discovery never offers a DeepSeek account with an empty wallet", async () => {
+	let refreshes = 0;
+	const h = harness({
+		config: { failoverEnabled: true },
+		providers: ["opencode-go", "deepseek-account"],
+		models: {
+			"opencode-go": ["deepseek/deepseek-v4.1-flash"],
+			"deepseek-account": ["deepseek-v4.1-flash"]
+		},
+		accountGate: {
+			blocked: (provider) => provider === "deepseek-account",
+			refresh: async () => {
+				refreshes += 1;
+			}
+		}
+	});
+	const chunks = await h.run(
+		{ provider: "opencode-go", model: "deepseek/deepseek-v4.1-flash", sessionId: "wallet", messages: [] },
+		{ throw: quotaError() }
+	);
+	assert.deepEqual(h.calls, [], "the empty wallet is never dispatched");
+	assert.match(JSON.stringify(chunks), /QUOTA/, "the primary error is surfaced when no fallback can pay");
+	assert.deepEqual(h.failover.getStatus().chain, [], "the published chain omits the empty account");
+	assert.ok(refreshes >= 1, "the request path refreshes the wallet");
+});
+
+test("an explicit chain still skips a known-empty DeepSeek account when selecting", async () => {
+	const h = harness({
+		config: {
+			...BASE,
+			failoverProactive: true,
+			failoverChain: [{ provider: "deepseek-account", model: "deepseek-v4.1-flash" }]
+		},
+		accountGate: {
+			blocked: (provider) => provider === "deepseek-account",
+			refresh: async () => {}
+		}
+	});
+	const chunks = await h.run(
+		{ provider: "p1", model: "m1", sessionId: "wallet-explicit", messages: [] },
+		{ throw: quotaError() }
+	);
+	assert.deepEqual(h.calls, [], "an explicit chain may name it, but selection skips it");
+	assert.match(JSON.stringify(chunks), /QUOTA/);
+	assert.deepEqual(h.failover.getStatus().chain, []);
 });
 
 test("image and oversized requests skip routes that cannot serve them", async () => {

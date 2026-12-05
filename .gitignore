@@ -3,3 +3,7 @@ node_modules/
 *.log
 .verify-live/
 desktop/build/
+# local tool state (zcode / harness scratch), never part of the package
+.local/
+.v2c/
+.zcode/

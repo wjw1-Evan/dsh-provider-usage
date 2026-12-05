@@ -1,0 +1,67 @@
+* {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	overflow: hidden;
+}
+
+html {
+	font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", sans-serif;
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+}
+
+html.native,
+html.native body {
+	background: transparent;
+}
+
+html.browser body {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px 16px;
+	background:
+		radial-gradient(1200px 600px at 12% 0%, rgba(88, 86, 214, 0.22), transparent 60%),
+		radial-gradient(900px 500px at 100% 100%, rgba(10, 132, 255, 0.18), transparent 55%),
+		#e9e9ee;
+}
+
+@media (prefers-color-scheme: dark) {
+	html.browser body {
+		background:
+			radial-gradient(1200px 600px at 12% 0%, rgba(94, 92, 230, 0.24), transparent 60%),
+			radial-gradient(900px 500px at 100% 100%, rgba(10, 132, 255, 0.16), transparent 55%),
+			#111114;
+	}
+}
+
+button,
+select,
+input {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	border: 0;
+	background: transparent;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+code:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+[hidden] {
+	display: none !important;
+}
+

@@ -31,8 +31,6 @@ test("the exported Config schema carries every provider knob", () => {
 		"glmRegion",
 		"cacheMs",
 		"updateCheck",
-		"autoUpdate",
-		"autoUpdateCheckHours",
 		"injectSessionHeader",
 		"providerOrder",
 		"failoverAllowedProviders"

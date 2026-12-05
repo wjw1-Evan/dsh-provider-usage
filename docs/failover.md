@@ -1,7 +1,7 @@
 # 订阅额度用尽后自动切换（零设置）
 
 > 状态：**已实现；默认开启；设置页可关闭；可用 failoverAllowedProviders 限定服务商；其余不需要配置**  
-> 代码：[lib/failover.js](../lib/failover.js)、[lib/index.js](../lib/index.js)、[lib/client.js](../lib/client.js)  
+> 代码：[lib/failover.js](../lib/failover.js)（barrel，实体在 [lib/failover/](../lib/failover/)）、[lib/index.js](../lib/index.js)（barrel，实体在 [lib/host/](../lib/host/)）、[lib/client.js](../lib/client.js)  
 > 适用：`dsh-multi-provider-usage` 0.9.x / DSH 0.2.x（peer `@deepseek-ai/dsh >= 0.1.7-rc.1`）  
 > 范围：只改本插件，不改 DSH 核心。
 
@@ -127,6 +127,8 @@ llm/stream(request)
 
 因此“换服务商”是真的换订阅，而不是换一个同样会 429 的模型名。
 
+除结构性过滤外，候选还会在截断到 4 条之前剔除**当前额度或钱包已不够用**的订阅（额度窗口见 §4.2.2，DeepSeek 账户钱包见 §4.2.3）；额度属于订阅，一个订阅超限就整体退出候选，不会用一个换名的模型占住名额。
+
 ### 4.2.1 可选白名单
 
 插件 Config 里的 `failoverAllowedProviders` 在硬过滤之后再限定“谁能接管”：
@@ -136,6 +138,27 @@ llm/stream(request)
 - 用户自己在「模型」页选中的路由不受白名单限制（否则关掉白名单反而连主路由都用不了）；
 - 两个命名空间都不认识的 id 会被丢弃；全被丢弃时列表为空，退回“不限制”，避免一个拼写错误让整个功能失效；
 - 归一化在 `readConfig` 和 `installFailover` 内部各做一次，两次都必须保留模型线路 id，否则白名单会在生产链路上被清空而失效（见 `test/failover-route.test.mjs` 的回归用例）。
+
+### 4.2.2 额度感知（超额订阅不占名额）
+
+构建候选链时会读一次用量快照，在截断到 4 条**之前**剔除当前额度不够用的订阅：
+
+- 快照新鲜（默认 10 分钟）且 `proactive` 开启时，任何窗口 `status = "exceeded"` 或 `percent >= switchAtPercent`（默认 100）的订阅直接剔除，即使它某条线路的相似度排名很靠前；
+- 被剔除的名额由后面的订阅补位，因此链里列出的都是“现在真能接管”的线路；
+- `when-all-blocked` 余额兜底且该订阅仍有可用余额时例外（GLM 按订阅计费，永不因余额放行）；
+- 快照缺失或过期时不做此判断：宁可展示候选，也不凭陈旧数据误删；此时派发阶段仍会按 R3 跳过。
+
+状态接口展示的链还会按**当前**快照再过滤一次：请求冻结后额度才耗尽（例如 GLM 周窗口刚满）的订阅会立即从列表消失，不必等到下一次请求；但不会重排或补位，下一次请求才重新构建。
+
+### 4.2.3 DeepSeek 账户钱包（余额不足不占名额）
+
+`deepseek-account` 是充值制账户，用量注册表里没有它的订阅窗口；插件改为读取宿主可选的 `deepseekAccount` 服务（Platform 钱包 `getBalance`），缓存 60 秒，并在建链、派发选路和状态展示时同步读取缓存：
+
+- 充值钱包与赠送钱包（`value` + `bonusWallets`，CNY 或 USD）任一余额为正 → 可用；全部可解析且小于等于 0 → 余额不足，在截断前剔除，由后面的订阅补位；
+- 服务不存在、未登录、读取失败、状态不是 `ready`、余额字符串无法解析 → 视为**未知，不剔除**；读取失败保留上次结果，超过 10 分钟视为过期，避免一次网络故障永久封禁账户；
+- 与 §4.2.2 一样只在 `proactive` 开启时生效（默认开启）；状态接口展示时按当前钱包再过滤一次；
+- 显式 `failoverChain` 不受建链过滤，但 `proactive` 开启时派发选路与状态展示仍会跳过已知空钱包的 `deepseek-account`；
+- 请求路径与状态轮询只触发后台刷新，钱包读取绝不阻塞请求；同一 60 秒窗口内最多读一次。
 
 ### 4.3 相似度排序
 
@@ -150,7 +173,7 @@ llm/stream(request)
 | 30 | 同家族 | 同系列但档位不同 |
 | 40 | 其他 | 最后的合法候选 |
 
-同分时按服务商优先级：`opencode-go` → `command-code` → `glm` → `zai-coding-cn` → `zai` → `bigmodel`，再按路由键稳定排序。最多保留 4 条。
+同分时按服务商优先级：`opencode-go` → `command-code` → `glm` → `zai-coding-cn` → `zai` → `bigmodel`，再按路由键稳定排序。排序后先剔除额度或钱包不足的订阅（§4.2.2、§4.2.3），再保留最多 4 条；空出的名额由后面的订阅补位。
 
 这意味着：主模型是 `deepseek-v4.1-flash` 时，会优先找另一家的 `deepseek-v4.1-flash`；找不到就找同为 flash 档的模型；再找不到才退到同家族或其他模型。
 
@@ -169,7 +192,7 @@ llm/stream(request)
 
 ### 4.5 每个请求冻结
 
-`failoverStream` 在第一次 `await effectiveChain()` 后把链写入闭包，并把 `lastChain` 留给状态接口展示。后续重试只在这条链上继续，不重新发现、不重新排序。
+`failoverStream` 在第一次 `await effectiveChain()` 后把链写入闭包，并把 `lastChain` 留给状态接口展示。后续重试只在这条链上继续，不重新发现、不重新排序。冻结时链里已经剔除了额度或钱包不足的订阅；状态接口展示时还会按**当前**快照与钱包再过滤一次（§4.2.2、§4.2.3），因此「本次自动候选」反映的是此刻仍可接管的线路。
 
 显式传入非空 `failoverChain` 时使用显式链。这是测试和程序化调用用的后门；正常安装的插件 Config 只暴露 `failoverEnabled` 与 `failoverAllowedProviders`，读不到链和其他调优字段。
 
@@ -254,7 +277,10 @@ opencode-go / command-code / glm / <自定义 usage>
 1. 本次请求已经试过的路由；
 2. 能力不符（图片/上下文/元数据解析失败的回退路由）；
 3. 健康冷却或探测租约；
-4. 订阅窗口超限（除非是已启用且当前仍可用的余额路由）。
+4. 订阅窗口超限（除非是已启用且当前仍可用的余额路由）；
+5. DeepSeek 账户钱包已知为空（§4.2.3）。
+
+候选链在构建时就已经剔除超额或空钱包的订阅（§4.2.2、§4.2.3），所以这里第 4、5 条主要兜住显式链，以及链冻结之后才耗尽/花光的情况。
 
 ### R4：传输层循环
 
@@ -420,7 +446,7 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**476 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个）。
+`node test/run.mjs`：**490 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个；测试文件按主题拆分后用例数不变，新增的只有各生成文件的「是否最新」校验）。
 
 覆盖：
 
@@ -434,6 +460,8 @@ opencode-go / command-code / glm / <自定义 usage>
 - synthetic：`resolved === active`（用户手选 fallback）走 `next()`，不重复派发；
 - 第三条路由：重置 primary/active；
 - 自动发现：从目录选出另一服务商的近似模型；
+- 额度感知候选：周窗口超额的订阅不占名额、由后续订阅补位；冻结后才超额会立即从展示链消失；快照过期或退回非 proactive 时不做该判断；`when-all-blocked` 且余额可用时保留；
+- DeepSeek 账户钱包：空钱包不进入自动链、不派发、不展示；正余额/赠送余额/未知状态不误删；读取失败保留旧结果、10 分钟过期、60 秒节流、强制刷新与 `clear()`；显式链在选路时仍跳过；
 - 图片/上下文：跳过不满足的候选；
 - `resolveModelInfo` 返回 null：回退候选跳过；
 - 余额策略：默认 never，显式 when-all-blocked 才启用；
@@ -446,10 +474,10 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
-在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 353 个；当前完整套件为 443 个（后续新增健康持久化、桌面构建与面板用例）：
+在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 353 个；当前完整套件为 490 个（后续新增健康持久化、桌面构建与面板用例）：
 
-- `test/failover-edge.test.mjs`（40 个）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
-- `test/failover-health.test.mjs`（23 个）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
+- `test/failover-edge-{chain,health,stream}.test.mjs`（52 个：chain 21 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
+- `test/failover-health-{backoff,state}.test.mjs`（27 个：backoff 15 / state 12）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
 
 这次补充测试顺带修掉五个引擎缺陷（`lib/failover.js`）：
 
@@ -606,7 +634,7 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 模型元数据 TTL 缓存、会话状态 LRU、冷却窗口内并发失败合并；
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
 - [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
-- [x] 476 个用例通过（含边界、健康状态、持久化、选型写回、桌面构建与面板用例）；
+- [x] 490 个用例通过（含边界、健康状态、持久化、选型写回、DeepSeek 账户钱包、桌面构建与面板用例）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

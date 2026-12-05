@@ -1,3 +1,5 @@
+// GENERATED FILE - do not edit; edit desktop/ui/app-parts/*.js and run: npm run build:desktop-ui
+// (see desktop/ui/app-parts/index.mjs for the ordered part list)
 /* Desktop companion for dsh-multi-provider-usage.
    Runs both inside the native panel and in a normal browser. */
 (() => {

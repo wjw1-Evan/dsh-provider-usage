@@ -14,7 +14,7 @@ import path from "node:path";
 register("./loader.mjs", import.meta.url);
 
 // The host prefers DSH_PROFILE_DIR over the context profile for durable state
-// (auto-update, failover health). A developer shell may point that at the real
+// (failover health). A developer shell may point that at the real
 // profile, so redirect it to a throwaway directory: the suite must never write
 // into the user's profile.
 const TEST_PROFILE_DIR = mkdtempSync(path.join(tmpdir(), "dsh-test-profile-"));
@@ -161,8 +161,26 @@ export function glmUsageDetailFixture() {
 			modelUsage: {
 				totalUsage: { totalTokens: 300000, totalCredits: "12000" },
 				modelDataList: [
-					{ modelName: "GLM-5.4", sortOrder: 1, totalTokensUsage: [100000, 100000], totalCreditsUsage: ["4000", "4000"] },
-					{ modelName: "GLM-5.3-Flash", sortOrder: 2, totalTokensUsage: [100000], totalCreditsUsage: ["4000"] }
+					{
+						modelName: "GLM-5.4",
+						sortOrder: 1,
+						uncachedInputTokensUsage: [120000, 40000],
+						cachedInputTokensUsage: [15000, 5000],
+						inputTokensUsage: [135000, 45000],
+						outputTokensUsage: [10000, 10000],
+						totalTokensUsage: [145000, 55000],
+						totalCreditsUsage: ["4000", "4000"]
+					},
+					{
+						modelName: "GLM-5.3-Flash",
+						sortOrder: 2,
+						uncachedInputTokensUsage: [70000],
+						cachedInputTokensUsage: [10000],
+						inputTokensUsage: [80000],
+						outputTokensUsage: [20000],
+						totalTokensUsage: [100000],
+						totalCreditsUsage: ["4000"]
+					}
 				]
 			}
 		}

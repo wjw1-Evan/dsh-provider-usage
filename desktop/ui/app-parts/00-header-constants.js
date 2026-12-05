@@ -1,0 +1,50 @@
+/* Desktop companion for dsh-multi-provider-usage.
+   Runs both inside the native panel and in a normal browser. */
+(() => {
+	"use strict";
+
+	const NATIVE = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dshDesktop);
+	const PANEL = document.getElementById("panel");
+	const PROVIDERS_EL = document.getElementById("providers");
+	const STATUS_LINE = document.getElementById("status-line");
+	const STATUS_DOT = document.getElementById("status-dot");
+	const UPDATED_EL = document.getElementById("updated");
+	const STALE_BADGE = document.getElementById("stale-badge");
+	const EXPECTED_LEGEND = document.getElementById("expected-legend");
+	const REFRESH_BUTTON = document.getElementById("refresh-button");
+	const SETTINGS_BUTTON = document.getElementById("settings-button");
+	const HIDE_BUTTON = document.getElementById("hide-button");
+	const SETTINGS_EL = document.getElementById("settings");
+	const SETTINGS_FORM = document.getElementById("settings-form");
+	const SETTINGS_CLOSE = document.getElementById("settings-close");
+	const SETTINGS_CANCEL = document.getElementById("settings-cancel");
+	const SETTINGS_SAVE = document.getElementById("settings-save");
+	const SETTINGS_STATUS = document.getElementById("settings-status");
+	const SETTINGS_PATH = document.getElementById("config-path");
+	const PROVIDER_NOTE_OPENCODE = document.getElementById("provider-note-opencode-go");
+	const PROVIDER_NOTE_COMMAND = document.getElementById("provider-note-command-code");
+	const PROVIDER_NOTE_GLM = document.getElementById("provider-note-glm");
+	const PROVIDER_OPENCODE = document.getElementById("provider-opencode-go");
+	const PROVIDER_COMMAND = document.getElementById("provider-command-code");
+	const PROVIDER_GLM = document.getElementById("provider-glm");
+	const REFRESH_SELECT = document.getElementById("refresh-select");
+	const CACHE_SELECT = document.getElementById("cache-select");
+	const SHOW_BALANCES = document.getElementById("show-balances");
+	const LOCALE_SELECT = document.getElementById("locale-select");
+	const LAUNCH_TOGGLE = document.getElementById("launch-toggle");
+	const LAUNCH_NOTE = document.getElementById("launch-note");
+	const CREDENTIAL_NOTE = document.getElementById("credential-note");
+	const TOAST = document.getElementById("toast");
+
+	const PROVIDER_META = [
+		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 0 },
+		{ id: "command-code", name: "Command Code", short: "CC", order: 1 },
+		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 }
+	];
+	const PROVIDER_INDEX = {};
+	for (const item of PROVIDER_META) PROVIDER_INDEX[item.id] = item;
+
+	const REFRESH_VALUES = [15000, 30000, 60000, 120000, 300000];
+	const CACHE_VALUES = [0, 15000, 30000, 60000, 300000];
+	const DEFAULT_REFRESH_MS = 60000;
+

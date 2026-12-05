@@ -1,13 +1,13 @@
 # 发布流程（GitHub Release 自动发布 npm）
 
 > 状态：**已实现；发布 Release 即自动发 npm，无需本地 npm 登录；本文记录链路、验证步骤与一次误判教训**  
-> 代码：[.github/workflows/publish.yml](../.github/workflows/publish.yml)、[lib/auto-update.js](../lib/auto-update.js)  
+> 代码：[.github/workflows/publish.yml](../.github/workflows/publish.yml)\
 > 适用：`dsh-multi-provider-usage` 0.14.x 起
 > 首次实录：v0.14.0（2026-12-04）
 
 ## 1. 结论
 
-**打 tag、发 GitHub Release，其余全自动：** publish 工作流自动跑测试并发布到 npm（trusted publishing，不依赖本地登录），npmmirror 分钟级自动同步；插件自动更新要求 npm + npmmirror 双源确认，两源就绪后已安装的插件自动升级。
+**打 tag、发 GitHub Release，其余全自动：** publish 工作流自动跑测试并发布到 npm（trusted publishing，不依赖本地登录），npmmirror 分钟级自动同步；已安装用户由插件的 `updateCheck` 提示新版本（组件徽标 + 命令一行提示），点击徽标两次即调用 DSH 插件管理器的 `updateBundle` 完成升级，实际安装始终由 DSH 插件管理器或插件市场执行。
 
 ## 2. 发布步骤
 
@@ -25,7 +25,7 @@
 - 步骤：checkout → Node 24（registry-url 指向 npmjs）→ `npm install` → `npm test` → `npm publish --access public --provenance`；
 - 凭证：仓库配置了 `NPM_TOKEN` secret 则直接使用；为空时 `unset NODE_AUTH_TOKEN` 回退 trusted publishing（job 用 OIDC token 换短期凭证，仓库无需长期 secret）。
 
-## 4. 验证与自动更新链路
+## 4. 验证与发版后提示
 
 发布后依次确认：
 
@@ -35,12 +35,13 @@ npm view dsh-multi-provider-usage version
 curl -s https://registry.npmmirror.com/dsh-multi-provider-usage/latest | head -c 200
 ```
 
-自动更新侧（lib/auto-update.js）的约束，决定了"npm 发了才算交付"：
+插件不再自更新，只负责提示并驱动 DSH 的更新接口，因此"npm 上能读到新版本"就是交付标准：
 
-- GitHub 只是发现源（`releases/latest`），其档案没有 published integrity，绝不作为下载源；
-- tarball 只接受 `registry.npmjs.org` / `registry.npmmirror.com` / `cdn.npmmirror.com`；
-- 版本必须被 ≥2 个确认源报告且全部通过 registry integrity 校验；单源版本 `confirmed: false`，停在 "waiting for a second source to confirm it before installing"（lib/auto-update.js:753）；
-- npmmirror 自动同步（分钟级），两源就绪后已装插件自动升级。
+- 插件只查 `https://registry.npmjs.org/dsh-multi-provider-usage/latest`（成功缓存 24 小时，失败 1 小时重试）；
+- npm 出现更高版本后，组件标题栏显示「新版本 vX」徽标；第一次点击进入确认态，第二次经客户端 `remote.pluginManager.updateBundle` 让 DSH 执行更新（进度事件 `plugin-manager/update-state`），成功提示刷新页面、需要重启时提示「重启后生效」，`/provider-usage` 命令打印一行提示；
+- DSH 没有该接口或插件是本地 `link:` 检出时，徽标打开官方插件详情页，再退回 npm 包页面；
+- 用户实际升级仍走 DSH 插件管理器或插件市场（它们拥有 profile 的 `package.json` 与 `pnpm-lock.yaml`，单一写者不会与插件冲突）；
+- npmmirror 自动同步（分钟级）只影响国内用户手动安装的速度，不影响提示。
 
 ## 5. v0.14.0 实录与教训
 

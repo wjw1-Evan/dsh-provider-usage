@@ -53,8 +53,9 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
   底部还会标出 Z.ai 的高峰时段（周一至周五 14:00–18:00，UTC+8；0.8.10 起），并用「高峰中 /
   非高峰」小标签实时显示当前状态；悬停可看到北京时间与距离下次切换的倒计时。该提示
   只解释时段，不改变接口返回的配额百分比。Credit 制套餐（`CREDIT_LIMIT`）直接显示
-  已用/上限积分与剩余积分；卡片底部还有一行近 7 天摘要（缓存命中率与非高峰用量占比），
-  悬停/点击可看到总 token 与主要模型。账号还有可用重置卡时，同一行会多出一段「重置卡」
+  已用/上限积分与剩余积分；卡片第一层只显示近 7 天总 token（其他卡片月窗口同款
+  `Token：<数字>`，万/亿紧凑格式），悬停/点击可看到「近 7 天」范围、缓存命中率、
+  非高峰占比、输入/输出/缓存细分与主要模型。账号还有可用重置卡时，同一行会多出一段「重置卡」
   （0.15.0 起）：显示 5 小时卡/周卡的数量与最早到期日；空间足够时两段并排，空间不足时
   「重置卡」自动换到第二行。悬停或点击可逐张查看授予方式与到期时刻（北京时间，UTC+8）。
   套餐徽章的 tooltip 会带上订阅产品名、计费周期和下次续费日；`TIME_LIMIT` 套餐的
@@ -69,13 +70,19 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
   灰色「无充值额度」。
 - **零设置自动切换** — 订阅窗口已耗尽，或服务商在任何可见输出之前返回额度/凭据
   错误时，插件会从已安装的 LLM 适配器自动发现另一个服务商/模型并重试；排除同一
-  订阅，优先另一家的同名模型，每个请求冻结候选顺序。当前使用的服务商会显示「当前」
-  徽标，自动切换时徽标跟着移动。标题右侧另有一行自动切换状态，悬停或键盘聚焦时
+  订阅，优先另一家的同名模型，每个请求冻结候选顺序。候选链在截断名额之前就会跳过
+  当前已超额或余额耗尽的订阅（启用余额兜底且仍有可用额度时除外），空出的名额由
+  后面的订阅补位，因此面板里列出的候选都是此刻真能接管的线路。当前使用的服务商
+  会显示「当前」徽标，自动切换时徽标跟着移动。标题右侧另有一行自动切换状态，悬停
+  或键盘聚焦时
   立即弹出候选链、健康状态、当前路由与最近切换/错误的详情，点击可固定。失败的
   服务商进入冷却（凭据失效默认 30 分钟），冷却结束后只放一个探测请求；冷却状态
   持久化到 profile，重启后不会重新撞已耗尽的服务商。余额不足同样在处理范围内：
   第一方账号 `ACCOUNT_QUOTA` 额度耗尽会自动切换并记住，候选恢复前不再每个请求
   重复撞墙；用量快照显示按量余额花光且无订阅窗口的服务商会在派发前直接跳过。
+  DeepSeek 充值账户（`deepseek-account`）通过桌面账户服务读取钱包：已知余额为 0
+  时不会进入自动候选，也不会被当作回退线路；服务缺失、读取失败或数据过期都按
+  未知处理，绝不会当成 0 余额误删。
   设置页提供一枚默认开启的总开关，并只读展示当前路由、自动候选和健康状态；可选的
   `failoverAllowedProviders` 配置字段限定哪些服务商可以接管（留空 = 全部），
   条目可以写用量服务商（`glm`、`opencode-go`、`command-code`），也可以写它旗下的
@@ -84,17 +91,14 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
   详见 [docs/failover.md](docs/failover.md)。
 - **数据新鲜度** — 宿主在后台刷新、先用上次成功数据应答时，组件标题栏显示小的
   「缓存」标签；刷新按钮的 tooltip 给出上次成功更新时间，避免把旧数字当成新读取。
-- **自动更新** — 宿主启动后以及按配置的间隔查询 npm registry、npmmirror 镜像与
-  GitHub Release。只有至少两个源报告同一个最新 semver 版本时才会安装；tarball 只从
-  registry 主机下载，并用确认源提供的 `dist.integrity`（sha512/sha384/sha256/sha1）
-  校验通过后才替换文件，GitHub 仅作为发现源（其归档没有可比的完整性元数据）。
-  预发布版和带构建后缀的版本不会自动安装；只有一个源报告的版本标记为「未确认」
-  （一小时后重试），不会直接信任。本地 `link:`/`file:` 目录检出在「main 分支、
-  无已跟踪改动（未跟踪文件不影响）、可严格 fast-forward」时直接 `git pull`；
-  npm / 市场 / tarball 安装的副本先写临时文件再 `rename` 覆盖 `lib/`、
-  `package.json`、`cordis.patch.yml` 等打包文件，删除新版本不再包含的旧文件，
-  不会就地改写 pnpm store 的硬链接。两种方式完成后，运行中的宿主仍持有旧模块，
-  所以组件/设置页显示“已更新到 vX，重启 DSH 生效”；插件不会自行重启 DSH。
+- **新版本提示与 DSH 更新** — npm registry 上出现更高版本时，组件标题栏显示
+  「新版本 vX」徽标；点击一次进入确认态，再点一次就通过 DSH 插件管理器的
+  `updateBundle` 接口执行更新（显示检查/移除/安装/回滚步骤），成功后提示刷新页面，
+  需要重启时提示「重启后生效」。插件本身不下载、不替换任何文件——安装始终由
+  DSH 插件管理器/插件市场这一个写者完成，避免版本回弹、`unexpected-package` 回滚
+  以及运行中旧模块与磁盘新文件混版。当前 DSH 不支持该接口、或插件是本地 `link:`
+  检出（开发模式）时，徽标改开官方插件详情页，再退回 npm 包页面；`/provider-usage`
+  命令同样打印一行提示。
 - **余额变化动画** — 组件按正常轮询周期刷新；某个服务商的余额相比上一次轮询
   发生变化时，数字会从旧值滚动到新值，同时一个红色/绿色差值（例如 `-0.1`）
   向上飘走并淡出。没有弹窗，也不依赖对话轮次事件；动画最多可能晚一个轮询周期。
@@ -433,8 +437,12 @@ tooltip 会按 `usageDetails` 列出各工具的分项调用数。**滚动积分
 5 小时/周窗口显示已用/上限积分,并用「套餐额度（积分）」tooltip 说明单位,避免被误认为
 token。**GLM credit 套餐与用量统计(0.8.13 起)**:`CREDIT_LIMIT` 窗口携带
 `used` / `cap` / `remaining` 积分(unit 为 `credits`),行内显示绝对额度,tooltip 带剩余
-积分;卡片的 `meta.usage` 近 7 天摘要(缓存命中率、非高峰用量占比、总 token、主要模型)
-以紧凑一行显示,悬停/点击弹出详情;账号有可用重置卡时,同一行再显示一段重置卡
+积分;卡片第一层只显示 `meta.usage` 的 7 天总 token(沿用其他卡片月窗口的
+`Token：<数字>` 写法,万/亿紧凑格式),「近 7 天」范围、缓存命中率与非高峰占比
+都收进详情;悬停/点击弹出的详情依次给出「近 7 天」、`Token 用量`、
+输入/输出/缓存细分(`meta.usage.totals.tokensIn` / `tokensOut` /
+`tokensCached`,由各模型用量序列累加,三者之和等于供应商总量)、缓存命中率、
+非高峰占比与主要模型及占比;账号有可用重置卡时,同一行再显示一段重置卡
 (5 小时卡/周卡的数量与最早到期日,空间不足时自动换行,悬停/点击列出每张卡的授予方式与到期时刻);`meta.resetCards`
 只携带当前可用的卡(授予方式与到期时刻),没有可用卡时不出现;`meta.subscription`(产品名、
 计费周期、下次续费)用于丰富套餐徽章的 tooltip。**充值链接(0.8.3 起)**:OpenCode
@@ -470,9 +478,7 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `glmBaseUrl` | `""` | 可选接口地址覆盖 |
 | `glmRegion` | `"auto"` | `auto`、`zai`、`bigmodel`、`custom` |
 | `cacheMs` | `30000` | 单个服务商的宿主缓存 TTL |
-| `updateCheck` | `true` | npm 新版本检查（24 小时） |
-| `autoUpdate` | `true` | 查询 npm / npmmirror / GitHub；仅安装至少两个源一致且有 registry integrity 的版本；无已跟踪改动的 checkout 快进，否则替换已安装副本 |
-| `autoUpdateCheckHours` | `6` | 自动更新检查间隔（1–168 小时） |
+| `updateCheck` | `true` | npm 新版本提示（24 小时） |
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |
 | `providerOrder` | 三个 id 全集 | 组件中的显示顺序；在插件设置里拖动卡片调整 |
 | `failoverEnabled` | `true` | 额度或凭据失败时切换到其他服务商/模型 |
@@ -602,17 +608,18 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 
 | 端 | 文件 | 职责 |
 |---|---|---|
-| 宿主（Node） | `lib/index.js` | 配置 schema、路由、命令、设置/检测、缓存、会话头修复 |
-| 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 三个服务商适配器 |
-| 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status |
+| 宿主（Node） | `lib/index.js` | 公开入口；再导出配置 schema 与服务商注册表，其余实现拆分到 `lib/host/*`（common、normalize、probe、registry、usage、render、routes、apply） |
+| 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 三个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、registry、opencode-go、command-code、glm）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants） |
+| 切换引擎 | `lib/failover.js` | 零配置额度用尽切换；barrel，实体在 `lib/failover/*`（constants、routes、health、selection、model-info、stream、util，以及 `install/` 下的 state、session、health-writes、discovery、stream、listeners、status） |
+| 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status；barrel，实体在 `lib/opencode-console/*`（constants、http、url、numeric、store、credentials、status、balance、usage） |
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
-| 浏览器 | `lib/client.js` | 手写 `window.__ModuleLoader__.load({ id, factory })` bundle：组件、设置页、i18n |
+| 浏览器 | `lib/client.js`（生成） | 手写 `window.__ModuleLoader__.load({ id, factory })` bundle：组件、设置页、i18n；由 `scripts/build-client.mjs` 按 `lib/client/index.js` 清单拼接 `lib/client/parts/*.js` 片段生成 |
 | bundle patch | `cordis.patch.yml` | 插入 profile 条目 |
-| 桌面外壳 | `desktop/macos/main.swift` | AppKit 状态栏、悬浮面板、WebKit 宿主；启动并守护本地服务 |
+| 桌面外壳 | `desktop/macos/*.swift` | AppKit 状态栏、悬浮面板、WebKit 宿主；启动并守护本地服务。`main.swift` 只放入口，其余按职责拆分（app-delegate、launch-plan、status-item、panel-window、panel-resize、web-view、token-bridge、server-process、shell-support），由 `desktop/build.mjs` 作为一个模块编译 |
 | 桌面宿主 | `desktop/server.mjs` | 回环 JSON 接口与静态面板 UI；复用服务商适配器 |
 | 桌面辅助 | `desktop/lib/*.mjs` | 路径、设置、凭据、登录项、运行时、独立用量缓存 |
 | 桌面构建/安装 | `desktop/build.mjs`、`desktop/install.mjs`、`desktop/cli.mjs` | Swift 构建、应用安装、LaunchAgent、CLI |
-| 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板 |
+| 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板；`app.js` 与 `style.css` 由 `scripts/build-desktop-ui.mjs` 按 `desktop/ui/app-parts/*`、`desktop/ui/style-parts/*` 顺序拼接生成 |
 
 桌面服务只与插件共用 `lib/providers.js` 和凭据库；它的 UI、缓存与设置都是独立的。
 
@@ -649,7 +656,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 498 个测试（其中 137 个是服务商自动切换的边界、健康状态与持久化用例）。
+调用 macOS API。共 490 个测试（其中 144 个是服务商自动切换的边界、健康状态与持久化用例）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见
