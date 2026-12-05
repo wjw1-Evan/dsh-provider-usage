@@ -421,6 +421,59 @@ test("served-stale data keeps the cached state and the data's own timestamp", as
 		"the stamp shows when the numbers were read, not when the poll ran");
 });
 
+test("a GLM card lists available reset cards with their expiries", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "glm",
+		status: "ok",
+		windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10 }],
+		meta: {
+			resetCards: {
+				fiveHour: [
+					{ recordId: 2, grantType: "DIRECT", expireTime: "2026-12-10 10:00:00" },
+					{ recordId: 3, grantType: "DIRECT", expireTime: "2026-12-20 10:00:00" },
+				],
+				week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-01-03 23:59:59" }],
+			},
+		},
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = harness.elements.get("providers").children.find((child) => child.className === "provider provider-glm");
+	assert.ok(card, "the GLM card rendered");
+	const line = card.children.find((child) => child.className === "provider-resets");
+	assert.ok(line, "available reset cards render as their own line");
+	assert.equal(line.textContent, "Reset cards 5h card ×2 · Weekly card ×1 · expires 2026-12-10");
+	assert.deepEqual(line.title.split("\n"), [
+		"GLM reset cards (available)",
+		"5h card · DIRECT · 2026-12-10 10:00:00 (UTC+8)",
+		"5h card · DIRECT · 2026-12-20 10:00:00 (UTC+8)",
+		"Weekly card · GLOBAL · 2027-01-03 23:59:59 (UTC+8)",
+		"Using one restores that allowance in full and restarts its period; only cards available now are listed.",
+	]);
+});
+
+test("providers without available reset cards render no reset line", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "glm",
+		status: "ok",
+		windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10 }],
+		meta: { resetCards: { fiveHour: [], week: [{ recordId: 1, grantType: "GLOBAL", available: false }] } },
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = harness.elements.get("providers").children.find((child) => child.className === "provider provider-glm");
+	assert.ok(card);
+	assert.equal(card.children.some((child) => child.className === "provider-resets"), false);
+});
+
 /** Chip nodes across every rendered provider card, as "class:text". */
 function providerChips(harness) {
 	return harness.elements.get("providers").children

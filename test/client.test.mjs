@@ -1646,6 +1646,43 @@ test("the GLM card shows the seven-day cache and off-peak summary", () => {
 	);
 });
 
+test("the GLM card keeps the summary and reset lines on one wrapping row", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			status: "ok",
+			account: null,
+			plan: { name: "pro" },
+			fallback: null,
+			balance: null,
+			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
+			meta: {
+				usage: { rangeDays: 7, cacheHitRate: 98.1, offPeakUsageRate: 80.5, totalTokens: 1179706638 },
+				resetCards: {
+					fiveHour: [],
+					week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-01-03 23:59:59" }]
+				}
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	const row = findClassName(renderWidgetData(data, tt), "dpu-glm-meta");
+	assert.ok(row !== null, "both metric lines share one row container");
+	assert.deepEqual(
+		row.props.children.map((child) => child.props.className),
+		["dpu-glm-stats", "dpu-glm-stats"],
+		"the summary and the reset inventory are the two row items"
+	);
+	assert.match(row.props.children[0].props.children, /glm\.stats\.cache/, "the seven-day summary comes first");
+	assert.match(row.props.children[1].props.children, /glm\.reset\.label/, "the reset inventory follows");
+	// The row is a plain flex container: flex-wrap moves the second metric
+	// onto its own line on a narrow card instead of truncating either one.
+	const style = styleTags.map((tag) => tag.textContent).join("");
+	assert.match(style, /\.dpu-glm-meta\{display:flex;flex-wrap:wrap/, "the row wraps instead of clipping");
+});
+
 test("the GLM plan badge tooltip names the subscription and renewal", () => {
 	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
 	const data = {
@@ -2668,6 +2705,53 @@ test("the GLM card shows the peak window and flips with the Beijing clock", () =
 	} finally {
 		Date.now = realNow;
 	}
+});
+
+test("the GLM card lists available reset cards and hides an empty inventory", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const base = {
+		id: "glm",
+		name: "GLM Code Plan",
+		status: "ok",
+		account: null,
+		plan: null,
+		fallback: null,
+		balance: null,
+		windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12, status: "ok", resetsAt: null, windowMs: null }]
+	};
+	const withCards = {
+		providers: [{
+			...base,
+			meta: {
+				resetCards: {
+					fiveHour: [
+						{ recordId: 3, grantType: "DIRECT", expireTime: "2026-12-20 10:00:00" },
+						{ recordId: 2, grantType: "DIRECT", expireTime: "2026-12-10 10:00:00" }
+					],
+					week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-01-03 23:59:59" }]
+				}
+			}
+		}],
+		defaultProvider: "auto"
+	};
+	const reset = findClassName(renderWidgetData(withCards, tt), "dpu-glm-stats");
+	assert.ok(reset !== null, "the reset inventory renders under the quota rows");
+	const visible = reset.props.children;
+	assert.match(visible, /glm\.reset\.label/);
+	assert.match(visible, /glm\.reset\.count:\{"type":"glm\.reset\.fiveHour","count":2\}/, "both five-hour cards are counted");
+	assert.match(visible, /glm\.reset\.count:\{"type":"glm\.reset\.week","count":1\}/);
+	assert.match(visible, /glm\.reset\.expires:\{"date":"2026-12-10"\}/, "the earliest expiry is the visible deadline");
+	const tip = reset.props.text;
+	assert.match(tip, /glm\.reset\.title/, "the popover is titled");
+	assert.match(tip, /glm\.reset\.card:\{"type":"glm\.reset\.fiveHour","grantType":"DIRECT","expireTime":"2026-12-10 10:00:00"\}/);
+	assert.match(tip, /2027-01-03 23:59:59/, "the weekly card keeps its full timestamp");
+	assert.match(tip, /glm\.reset\.note/, "the popover explains what a card does");
+
+	const withoutCards = { providers: [{ ...base, meta: {} }], defaultProvider: "auto" };
+	assert.equal(findClassName(renderWidgetData(withoutCards, tt), "dpu-glm-stats"), null, "no cards means no line");
+	const emptyCards = { providers: [{ ...base, meta: { resetCards: { fiveHour: [], week: [] } } }], defaultProvider: "auto" };
+	assert.equal(findClassName(renderWidgetData(emptyCards, tt), "dpu-glm-stats"), null, "an empty inventory is hidden too");
 });
 
 test("Command Code DeepSeek peak state follows the UTC+8 workday windows", () => {

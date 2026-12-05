@@ -193,6 +193,29 @@ export function glmModelUsageFixture() {
 	};
 }
 
+/** A GLM reset-card inventory payload: one expired five-hour card and one available weekly card. */
+export function glmResetFixture(overrides = {}) {
+	return {
+		code: 200,
+		success: true,
+		data: {
+			customerId: 1681781574835384,
+			targetType: "PERSONAL",
+			organizationId: null,
+			projectId: null,
+			lastFiveHourResetTime: "2026-12-05 17:49:41",
+			lastWeekResetTime: "2026-10-16 14:27:53",
+			fiveHourResets: [
+				{ recordId: 3080107, grantType: "DIRECT", expireTime: "2026-12-02 20:07:30", available: false }
+			],
+			weekResets: [
+				{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-01-03 23:59:59", available: true }
+			],
+			...overrides
+		}
+	};
+}
+
 /** A GLM subscription list payload. */
 export function glmSubscriptionFixture() {
 	return {
@@ -261,6 +284,7 @@ export function consoleUsageFixture() {
  *   commandCodeFailError?: Error | null,
  *   glm?: { zai?: object | null, bigmodel?: object | null },
  *   glmMonitor?: { usageDetail?: object | null, modelUsage?: object | null, subscription?: object | null } | null,
+ *   glmReset?: object | null,
  * }} [options]
  */
 export function installWire(options = {}) {
@@ -298,7 +322,10 @@ export function installWire(options = {}) {
 		// adapter). `null` makes every optional call fail.
 		glmMonitor: options.glmMonitor === undefined
 			? { usageDetail: glmUsageDetailFixture(), modelUsage: glmModelUsageFixture(), subscription: glmSubscriptionFixture() }
-			: options.glmMonitor
+			: options.glmMonitor,
+		// The reset-card inventory is a separate best-effort read; no cards by
+		// default (the endpoint answers 500 when it is absent on a base).
+		glmReset: options.glmReset ?? null
 	};
 	/** @type {Array<{ url: string, method: string, headers: Headers }>} */
 	const requests = [];
@@ -352,6 +379,11 @@ export function installWire(options = {}) {
 		if (url.includes("/api/biz/subscription/list")) {
 			const fixture = state.glmMonitor?.subscription ?? null;
 			if (fixture === null) return jsonResponse({ code: 500, success: false, msg: "no plan" }, 500);
+			return jsonResponse(fixture);
+		}
+		if (url.includes("/api/biz/customer-package-reset/list")) {
+			const fixture = state.glmReset ?? null;
+			if (fixture === null) return jsonResponse({ code: 500, success: false, msg: "no reset data" }, 500);
 			return jsonResponse(fixture);
 		}
 		throw new Error(`unexpected fetch in hermetic test: ${url}`);

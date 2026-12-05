@@ -10,6 +10,7 @@ import {
 	commandCodeFixture,
 	glmCreditFixture,
 	glmFixture,
+	glmResetFixture,
 	glmUsageDetailFixture,
 	installWire,
 	jsonResponse,
@@ -210,8 +211,8 @@ test("readGlm reads the host-ordered credential when both GLM keys exist", async
 	assert.ok(wire.requests.length > 0);
 });
 
-test("readGlm exposes credit pools, seven-day stats and subscription details", async () => {
-	installWire({ glm: { zai: glmCreditFixture(), bigmodel: null } });
+test("readGlm exposes credit pools, seven-day stats, subscription details and reset cards", async () => {
+	installWire({ glm: { zai: glmCreditFixture(), bigmodel: null }, glmReset: glmResetFixture() });
 	const result = await providers.readGlm({
 		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
 		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
@@ -244,6 +245,12 @@ test("readGlm exposes credit pools, seven-day stats and subscription details", a
 		nextRenewTime: "2026-12-25",
 		autoRenew: false,
 		status: "VALID"
+	});
+	// Only the card the server still marks available survives; the expired
+	// five-hour card from the fixture is dropped.
+	assert.deepEqual(result.meta.resetCards, {
+		fiveHour: [],
+		week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-01-03 23:59:59" }]
 	});
 });
 
@@ -290,7 +297,58 @@ test("GLM quota survives a failing monitor and subscription plane", async () => 
 	assert.equal(result.meta.regionKind, "zai");
 	assert.equal(result.meta.usage, undefined);
 	assert.equal(result.meta.subscription, undefined);
+	assert.equal(result.meta.resetCards, undefined, "an absent reset endpoint leaves no trace");
 	assert.ok(result.windows.length > 0, "the quota itself still renders");
+});
+
+test("readGlm keeps only available reset cards, earliest expiry first, and asks for personal cards", async () => {
+	const wire = installWire({
+		glm: { zai: glmCreditFixture(), bigmodel: null },
+		glmReset: glmResetFixture({
+			fiveHourResets: [
+				{ recordId: 3, grantType: "DIRECT", expireTime: "2026-12-20 10:00:00", available: true },
+				{ recordId: 2, grantType: "DIRECT", expireTime: "2026-12-10 10:00:00", available: true },
+				{ recordId: 1, grantType: "DIRECT", expireTime: "2026-12-01 10:00:00", available: false },
+				{ recordId: 4, grantType: "DIRECT", available: true }
+			],
+			weekResets: [
+				{ recordId: 9, grantType: "GLOBAL", expireTime: "2026-11-01 10:00:00", available: false }
+			]
+		})
+	});
+	const result = await providers.readGlm({
+		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
+	});
+
+	assert.deepEqual(result.meta.resetCards, {
+		fiveHour: [
+			{ recordId: 2, grantType: "DIRECT", expireTime: "2026-12-10 10:00:00" },
+			{ recordId: 3, grantType: "DIRECT", expireTime: "2026-12-20 10:00:00" }
+		],
+		week: []
+	});
+	const call = wire.requests.find((request) => request.url.includes("/api/biz/customer-package-reset/list"));
+	assert.ok(call, "the reset inventory is read from the answered host");
+	assert.ok(call.url.includes("targetType=PERSONAL"), "personal cards are the documented shape");
+	assert.equal(call.headers.get("authorization"), "sk-glm", "the reset read sends the raw token too");
+});
+
+test("readGlm hides an empty or unusable reset inventory", async () => {
+	installWire({
+		glm: { zai: glmFixture(), bigmodel: null },
+		glmReset: {
+			code: 200,
+			success: true,
+			data: { fiveHourResets: [], weekResets: [{ recordId: 1, grantType: "GLOBAL", expireTime: "2026-11-01 10:00:00", available: false }] }
+		}
+	});
+	const result = await providers.readGlm({
+		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
+	});
+	assert.equal(result.status, "ok");
+	assert.equal(result.meta.resetCards, undefined, "no usable card means no inventory to render");
 });
 
 test("readCommandCode derives the monthly, 5-hour and weekly windows", async () => {

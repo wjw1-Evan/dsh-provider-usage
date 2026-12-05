@@ -54,8 +54,11 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
   非高峰」小标签实时显示当前状态；悬停可看到北京时间与距离下次切换的倒计时。该提示
   只解释时段，不改变接口返回的配额百分比。Credit 制套餐（`CREDIT_LIMIT`）直接显示
   已用/上限积分与剩余积分；卡片底部还有一行近 7 天摘要（缓存命中率与非高峰用量占比），
-  悬停/点击可看到总 token 与主要模型。套餐徽章的 tooltip 会带上订阅产品名、计费周期和
-  下次续费日；`TIME_LIMIT` 套餐的工具额度 tooltip 会列出各 MCP 工具的分项用量。
+  悬停/点击可看到总 token 与主要模型。账号还有可用重置卡时，同一行会多出一段「重置卡」
+  （0.15.0 起）：显示 5 小时卡/周卡的数量与最早到期日；空间足够时两段并排，空间不足时
+  「重置卡」自动换到第二行。悬停或点击可逐张查看授予方式与到期时刻（北京时间，UTC+8）。
+  套餐徽章的 tooltip 会带上订阅产品名、计费周期和下次续费日；`TIME_LIMIT` 套餐的
+  工具额度 tooltip 会列出各 MCP 工具的分项用量。
 - **订阅外充值余额** — OpenCode GO 显示 OpenCode Zen 预付费余额，Command Code 显示
   购买额度 + 免费额度的 “Extra Credits” 余额；两者都显示在账号/套餐旁，并出现在
   `/provider-usage` 文本中。OpenCode 控制台令牌依次从 `OPENCODE_CONSOLE_TOKEN`、
@@ -431,8 +434,10 @@ tooltip 会按 `usageDetails` 列出各工具的分项调用数。**滚动积分
 token。**GLM credit 套餐与用量统计(0.8.13 起)**:`CREDIT_LIMIT` 窗口携带
 `used` / `cap` / `remaining` 积分(unit 为 `credits`),行内显示绝对额度,tooltip 带剩余
 积分;卡片的 `meta.usage` 近 7 天摘要(缓存命中率、非高峰用量占比、总 token、主要模型)
-以紧凑一行显示,悬停/点击弹出详情;`meta.subscription`(产品名、计费周期、下次续费)
-用于丰富套餐徽章的 tooltip。**充值链接(0.8.3 起)**:OpenCode
+以紧凑一行显示,悬停/点击弹出详情;账号有可用重置卡时,同一行再显示一段重置卡
+(5 小时卡/周卡的数量与最早到期日,空间不足时自动换行,悬停/点击列出每张卡的授予方式与到期时刻);`meta.resetCards`
+只携带当前可用的卡(授予方式与到期时刻),没有可用卡时不出现;`meta.subscription`(产品名、
+计费周期、下次续费)用于丰富套餐徽章的 tooltip。**充值链接(0.8.3 起)**:OpenCode
 预付余额偏低且控制台标记可充值时,徽章直接链接到
 [opencode.ai/console](https://opencode.ai/console)。
 

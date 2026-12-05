@@ -72,7 +72,12 @@ the DSH sidebar:
   never changes the reported percentages. Credit-based plans (`CREDIT_LIMIT`)
   show the absolute credits used / cap and the remaining pool per window, and
   the card carries a seven-day summary line (cache hit rate and off-peak usage
-  share) whose popover names the total tokens and top models. The plan badge
+  share) whose popover names the total tokens and top models. When the account
+  holds available reset cards, a reset-card segment on the same row shows the
+  5-hour/weekly card counts and the earliest expiry; the row keeps both segments
+  side by side when the card is wide enough and wraps the second one onto its
+  own line when it is not (since 0.15.0). Hovering or clicking the segment lists
+  each card's grant type and expiry (Beijing time, UTC+8). The plan badge
   tooltip adds the subscription product, billing cycle and next renewal, and
   `TIME_LIMIT` plans list the per-tool MCP breakdown in the tool quota's
   tooltip.
@@ -558,8 +563,11 @@ looking like token counts. **GLM credit plans and usage stats (since 0.8.13)**:
 `credits`), so the row shows the absolute pool and the tooltip adds the
 remainder. The card's `meta.usage` seven-day summary (cache hit rate, off-peak
 usage share, total tokens, top models) renders as a compact line with an
-instant popover, and `meta.subscription` (product, billing cycle, next
-renewal) enriches the plan badge tooltip.
+instant popover; available reset cards add a segment on that row (5-hour/weekly
+counts and the earliest expiry, one tooltip line per card; it wraps onto a
+second line only when the card is too narrow), and `meta.resetCards` carries
+only the cards currently available (grant type and expiry). `meta.subscription` (product, billing cycle, next renewal) enriches
+the plan badge tooltip.
 **Recharge link (since 0.8.3)**: a low OpenCode
 prepaid balance that the console marks purchasable links straight to
 [opencode.ai/console](https://opencode.ai/console) from the badge.

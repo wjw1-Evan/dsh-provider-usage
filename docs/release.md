@@ -2,7 +2,7 @@
 
 > 状态：**已实现；发布 Release 即自动发 npm，无需本地 npm 登录；本文记录链路、验证步骤与一次误判教训**  
 > 代码：[.github/workflows/publish.yml](../.github/workflows/publish.yml)、[lib/auto-update.js](../lib/auto-update.js)  
-> 适用：`dsh-multi-provider-usage` 0.14.x  
+> 适用：`dsh-multi-provider-usage` 0.14.x 起
 > 首次实录：v0.14.0（2026-12-04）
 
 ## 1. 结论

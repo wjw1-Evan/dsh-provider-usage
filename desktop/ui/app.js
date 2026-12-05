@@ -89,6 +89,15 @@
 			"balance.extra": "额外余额",
 			"balance.generic": "余额",
 			"provider.noData": "没有可显示的额度窗口",
+			"glm.reset.label": "重置卡",
+			"glm.reset.fiveHour": "5 小时卡",
+			"glm.reset.week": "周卡",
+			"glm.reset.count": "{type} ×{count}",
+			"glm.reset.expires": "{date} 到期",
+			"glm.reset.title": "GLM 重置卡（可用）",
+			"glm.reset.card": "{type} · {grantType} · {expireTime}（UTC+8）",
+			"glm.reset.cardPlain": "{type} · {expireTime}（UTC+8）",
+			"glm.reset.note": "使用后恢复该额度满额并重新计时；仅列出当前可用的卡。",
 			"provider.retry": "重试",
 			"provider.error": "读取失败",
 			"provider.disabled": "已停用",
@@ -175,6 +184,15 @@
 			"balance.extra": "Extra balance",
 			"balance.generic": "Balance",
 			"provider.noData": "No quota windows to show",
+			"glm.reset.label": "Reset cards",
+			"glm.reset.fiveHour": "5h card",
+			"glm.reset.week": "Weekly card",
+			"glm.reset.count": "{type} ×{count}",
+			"glm.reset.expires": "expires {date}",
+			"glm.reset.title": "GLM reset cards (available)",
+			"glm.reset.card": "{type} · {grantType} · {expireTime} (UTC+8)",
+			"glm.reset.cardPlain": "{type} · {expireTime} (UTC+8)",
+			"glm.reset.note": "Using one restores that allowance in full and restarts its period; only cards available now are listed.",
 			"provider.retry": "Retry",
 			"provider.error": "Read failed",
 			"provider.disabled": "Disabled",
@@ -656,6 +674,51 @@
 		return block;
 	}
 
+	// Available GLM reset cards live under meta.resetCards, read best-effort by
+	// the provider. They are not quota windows, so they render as their own
+	// compact line: a visible summary plus one tooltip line per card. Expiry
+	// times arrive as Beijing time without a zone marker, so the tooltip labels
+	// them UTC+8 instead of letting the browser guess the local zone.
+	function renderResetCards(provider) {
+		const meta = provider && typeof provider.meta === "object" && provider.meta !== null ? provider.meta : null;
+		const cards = meta && typeof meta.resetCards === "object" && meta.resetCards !== null ? meta.resetCards : null;
+		if (!cards) return null;
+		const read = (list) => (Array.isArray(list) ? list : []).filter((card) => {
+			return card && typeof card === "object" && typeof card.expireTime === "string" && card.expireTime.length >= 10;
+		});
+		const groups = [
+			{ type: t("glm.reset.fiveHour"), cards: read(cards.fiveHour) },
+			{ type: t("glm.reset.week"), cards: read(cards.week) }
+		];
+		let total = 0;
+		let earliest = "";
+		for (const group of groups) {
+			total += group.cards.length;
+			for (const card of group.cards) {
+				if (!earliest || card.expireTime < earliest) earliest = card.expireTime;
+			}
+		}
+		if (!total) return null;
+		const parts = [];
+		for (const group of groups) {
+			if (group.cards.length) parts.push(t("glm.reset.count", { type: group.type, count: group.cards.length }));
+		}
+		parts.push(t("glm.reset.expires", { date: earliest.slice(0, 10) }));
+		const line = el("p", "provider-resets", t("glm.reset.label") + " " + parts.join(" · "));
+		const tip = [t("glm.reset.title")];
+		for (const group of groups) {
+			for (const card of group.cards) {
+				const grantType = typeof card.grantType === "string" ? card.grantType.trim() : "";
+				tip.push(grantType
+					? t("glm.reset.card", { type: group.type, grantType: grantType, expireTime: card.expireTime })
+					: t("glm.reset.cardPlain", { type: group.type, expireTime: card.expireTime }));
+			}
+		}
+		tip.push(t("glm.reset.note"));
+		line.title = tip.join("\n");
+		return line;
+	}
+
 	function createProviderCard(provider) {
 		const meta = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const card = el("article", "provider provider-" + provider.id);
@@ -676,6 +739,9 @@
 		} else if (provider.status !== "error") {
 			card.appendChild(el("p", "provider-meta", t("provider.noData")));
 		}
+
+		const resets = renderResetCards(provider);
+		if (resets) card.appendChild(resets);
 
 		if (!state.config || state.config.showBalances !== false) {
 			const balance = createBalanceRow(provider.balance);
