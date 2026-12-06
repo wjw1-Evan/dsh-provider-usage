@@ -43,9 +43,12 @@ test("the current-provider marker follows the failover status poll", async () =>
 		assert.match(JSON.stringify(engine.tree), /widget\.current/);
 		assert.match(JSON.stringify(engine.tree), /model-one/);
 
+		// The 5 s rhythm is what makes a switch land quickly; it repeats twice
+		// before the marker falls back to the idle cadence.
 		await fireTimer(engine, timersWithDelay(5_000)[0]);
 		assert.equal(engine.peek(0).failover.current.model, "model-two", "the next status read follows an automatic switch");
 		assert.match(JSON.stringify(engine.tree), /model-two/);
+		assert.equal(timersWithDelay(5_000).length, 1, "the fast rhythm is still armed after one read");
 	} finally {
 		net.restore();
 		resetTimers();
@@ -460,3 +463,59 @@ test("a slow overlapping poll cannot overwrite a newer snapshot", async () => {
 		resetTimers();
 	}
 });
+
+test("the current-provider marker backs off once the route stops changing", async () => {
+	// A visible widget must not wake the renderer every 5 s forever. Two fast
+	// reads cover a just-happened switch; then the marker falls back to the idle
+	// rhythm, and a visibility catch-up puts the fast rhythm back.
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const initial = usageBody();
+	initial.failover = { enabled: true, current: null };
+	const status = (model, at) => ({
+		ok: true,
+		status: { enabled: true, current: { provider: "command-code", model, usage: "command-code", at } }
+	});
+	const net = installFetch([
+		{ status: 200, body: initial },
+		{ status: 200, body: status("model-one", "2026-12-03T14:00:00.000Z") },
+		{ status: 200, body: status("model-one", "2026-12-03T14:00:00.000Z") },
+		{ status: 200, body: status("model-two", "2026-12-03T14:00:20.000Z") },
+		{ status: 200, body: status("model-two", "2026-12-03T14:00:20.000Z") },
+		{ status: 200, body: status("model-two", "2026-12-03T14:00:20.000Z") },
+		{ status: 200, body: status("model-two", "2026-12-03T14:00:20.000Z") }
+	]);
+	try {
+		await engine.mount(exports.Widget, { wide: true, t: (key) => key });
+		assert.equal(engine.peek(0).failover.current.model, "model-one", "the boot read seeds the marker");
+		assert.equal(timersWithDelay(5_000).length, 1, "the first read arms the fast rhythm");
+
+		await fireTimer(engine, timersWithDelay(5_000)[0]);
+		assert.equal(timersWithDelay(5_000).length, 1, "the second read is still fast");
+
+		await fireTimer(engine, timersWithDelay(5_000)[0]);
+		assert.equal(timersWithDelay(5_000).length, 0, "an unchanged route stops the 5 s wakeups");
+		assert.equal(timersWithDelay(15_000).length, 1, "and settles into a slower step");
+
+		// The slower step still follows a switch.
+		await fireTimer(engine, timersWithDelay(15_000)[0]);
+		assert.equal(engine.peek(0).failover.current.model, "model-two", "the slower step still follows a switch");
+
+		// Coming back to the visible tab re-reads immediately and restarts fast,
+		// dropping the pending slow step instead of waiting it out.
+		document.hidden = false;
+		const markerReads = () => net.requests.filter((request) => request.url === "/provider-usage/failover").length;
+		const before = markerReads();
+		for (const listener of documentListeners.get("visibilitychange") ?? []) listener();
+		assert.equal(timersWithDelay(5_000).length, 1, "the catch-up re-arms the fast rhythm");
+		assert.equal(timersWithDelay(15_000).length, 0, "and drops the pending slow step");
+		await engine.paint();
+		assert.equal(markerReads() - before, 1, "while re-reading the marker exactly once");
+	} finally {
+		net.restore();
+		resetTimers();
+		document.hidden = false;
+	}
+});
+

@@ -31,6 +31,9 @@ test("lib/client.min.js is a fresh minification of lib/client.js", async (t) => 
 			outfile: path.join(dir, "client.min.js"),
 			minify: true,
 			legalComments: "none",
+			// Keep in step with scripts/build-client.mjs: UTF-8 output avoids
+			// six-byte escapes for every non-ASCII label.
+			charset: "utf8",
 			logLevel: "silent"
 		});
 		const fresh = readFileSync(path.join(dir, "client.min.js"), "utf8");

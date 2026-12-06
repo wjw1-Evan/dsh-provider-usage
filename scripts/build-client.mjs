@@ -33,6 +33,11 @@ await build({
 	outfile,
 	minify: true,
 	legalComments: "none",
+	// esbuild defaults to ASCII output, which turns every Chinese label and
+	// emoji into a six-byte \uXXXX escape. The browser decodes the bundle as
+	// UTF-8 anyway, so emitting the characters verbatim is ~7 KB (6%) less
+	// source to transfer and parse on every client boot.
+	charset: "utf8",
 	logLevel: "warning"
 });
 console.log("built lib/client.min.js");
