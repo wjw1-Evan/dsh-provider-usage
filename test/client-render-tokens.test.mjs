@@ -242,7 +242,7 @@ test("GLM credit windows show their pool and remaining, and MCP rows list tools"
 	);
 });
 
-test("the GLM card shows only the seven-day token total on its first layer", () => {
+test("the GLM card shows only the subscription-period token total on its first layer", () => {
 	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
 	const data = {
 		providers: [{
@@ -256,7 +256,9 @@ test("the GLM card shows only the seven-day token total on its first layer", () 
 			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {
 				usage: {
-					rangeDays: 7,
+					rangeDays: 30,
+					rangeStart: "2026-11-25",
+					rangeEnd: "2026-12-25",
 					cacheHitRate: 98.49,
 					offPeakUsageRate: 77.58,
 					totalTokens: 1179706638,
@@ -279,13 +281,34 @@ test("the GLM card shows only the seven-day token total on its first layer", () 
 	assert.equal(
 		stats.props.children,
 		'widget.tokens.metric:{"v":"1.2B"}',
-		"the first layer is the token metric alone; the seven-day context stays in the popover"
+		"the first layer is the token metric alone; the range context stays in the popover"
 	);
 	assert.equal(
 		stats.props.text,
-		'glm.stats.range:{"days":7}\nwindow.tokens.title: 1.2B\nwindow.tokens.breakdown.cached:{"in":"700M","out":"120M","cached":"359.7M"}\nwindow.tokens.cacheHit:{"rate":"98.5"}\nglm.stats.offPeakDetail:{"rate":"77.6"}\nwindow.models.text:{"models":"GLM-5.4 66.5%"}\nGLM-5.3-Flash 33.5%',
-		"the popover adds the in/out/cache split, cache hit rate and top models"
+		'glm.stats.period:{"start":"2026-11-25","end":"2026-12-25"}\nwindow.tokens.title: 1.2B\nwindow.tokens.breakdown.cached:{"in":"700M","out":"120M","cached":"359.7M"}\nwindow.tokens.cacheHit:{"rate":"98.5"}\nglm.stats.offPeakDetail:{"rate":"77.6"}\nwindow.models.text:{"models":"GLM-5.4 66.5%"}\nGLM-5.3-Flash 33.5%',
+		"the popover names the subscription period and adds the split, cache hit rate and top models"
 	);
+});
+
+test("the GLM card falls back to the seven-day wording without a subscription period", () => {
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			status: "ok",
+			account: null,
+			plan: { name: "pro" },
+			fallback: null,
+			balance: null,
+			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
+			meta: { usage: { rangeDays: 7, totalTokens: 1179706638 } }
+		}],
+		defaultProvider: "auto"
+	};
+	const stats = findClassName(renderWidgetData(data, tt), "dpu-glm-stats");
+	assert.ok(stats, "the summary line renders in the GLM card");
+	assert.match(stats.props.text, /^glm\.stats\.range:\{"days":7\}/, "the fallback keeps the range wording");
 });
 
 test("the GLM card keeps the summary and reset lines on one wrapping row", () => {

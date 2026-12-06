@@ -72,9 +72,9 @@ the DSH sidebar:
   the countdown to the next switch. The hint explains the schedule only — it
   never changes the reported percentages. Credit-based plans (`CREDIT_LIMIT`)
   show the absolute credits used / cap and the remaining pool per window, and
-  the card's first layer shows only the seven-day total token count in the same
-  `Token: …` wording as the other cards' bottom summary; the seven-day range,
-  cache hit rate
+  the card's first layer shows only the subscription-period total token count in the same
+  `Token: …` wording as the other cards' bottom summary; the subscription-period
+  range, cache hit rate
   and off-peak usage share live in the popover, which also splits the total into
   input, output and cached tokens (`meta.usage.totals`) and names the top models. When the account
   holds available reset cards, a reset-card segment on the same row shows the
@@ -196,7 +196,7 @@ the DSH sidebar:
   refreshing when DSH is closed. It reads the same credential store as the
   plugin and mirrors the widget's card details (the header percentage and
   low-balance-toned balance, absolute used/cap or token totals, projected
-  run-out dates, GLM seven-day stats and reset cards, live peak/off-peak chips,
+  run-out dates, GLM subscription-period stats and reset cards, live peak/off-peak chips,
   folding, and instant click-pinnable tooltips). The panel has its own app-only
   updater; DSH failover status and the plugin's own update badge stay in the
   plugin. See [macOS desktop companion](#macos-desktop-companion).
@@ -302,10 +302,10 @@ bars span the full row width. The cards
 mirror the sidebar widget: click a provider header to fold its rows (remembered
 across launches), read the header percentage from the busiest window, the
 absolute used/cap pair beside each label, and the month's token total in a
-summary line at the bottom of the card (like GLM's seven-day total); hover
+summary line at the bottom of the card (like GLM's subscription-period total); hover
 or click a metric for an instant, pinnable breakdown (billing period,
 in/out/cache split, cache hit rate, top models, requests, GLM reset cards and
-seven-day stats). A low balance turns amber at 5 and red at 1, a changed balance
+subscription-period stats). A low balance turns amber at 5 and red at 1, a changed balance
 counts to its new value with a floating delta, and GLM / Command Code cards
 carry a live peak-hours chip computed on the Beijing clock.
 
@@ -600,7 +600,7 @@ rows carry their used/cap credit pair with a "plan credits" tooltip instead of
 looking like token counts. **GLM credit plans and usage stats (since 0.8.13)**:
 `CREDIT_LIMIT` windows carry `used` / `cap` / `remaining` credits (unit
 `credits`), so the row shows the absolute pool and the tooltip adds the
-remainder. The card's first layer shows only the `meta.usage` seven-day total in
+remainder. The card's first layer shows only the `meta.usage` subscription-period total in
 the other cards' bottom-summary `Token: …` wording (K/M/B or 万/亿); the range,
 cache hit rate
 and off-peak share live in the instant popover, which also adds the
@@ -608,7 +608,12 @@ input/output/cached split (`meta.usage.totals`, summed from each model's usage
 series) and the top models; available reset cards add a segment on that row (5-hour/weekly
 counts and the earliest expiry, one tooltip line per card; it wraps onto a
 second line only when the card is too narrow), and `meta.resetCards` carries
-only the cards currently available (grant type and expiry). `meta.subscription` (product, billing cycle, next renewal) enriches
+only the cards currently available (grant type and expiry). The stats window
+follows the running subscription period: `meta.subscription.currentRenewTime`
+through `nextRenewTime` on the vendor's UTC+8 calendar (capped at the vendor's
+31-day limit), so `meta.usage.rangeStart`/`rangeEnd` name that period; only
+when the subscription cannot be read does it fall back to the last seven days.
+`meta.subscription` (product, billing cycle, current and next renewal) enriches
 the plan badge tooltip.
 **Recharge link (since 0.8.3)**: a low OpenCode
 prepaid balance that the console marks purchasable links straight to

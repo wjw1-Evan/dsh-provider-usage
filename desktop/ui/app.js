@@ -110,6 +110,8 @@
 			"window.totals.text": "{requests} 次请求 · 成功率 {rate}%",
 			"window.source.workspace": "工作区 {name}",
 			"glm.stats.range": "近 {days} 天",
+			"glm.stats.period": "本订阅周期 {start} 至 {end}",
+			"glm.stats.periodPartial": "本订阅周期最近 {days} 天",
 			"glm.stats.offPeakDetail": "非高峰用量 {rate}%",
 			"plan.monthly": "月付",
 			"plan.yearly": "年付",
@@ -290,6 +292,8 @@
 			"window.totals.text": "{requests} requests · {rate}% success",
 			"window.source.workspace": "Workspace {name}",
 			"glm.stats.range": "Last {days} days",
+			"glm.stats.period": "Subscription period {start} → {end}",
+			"glm.stats.periodPartial": "Last {days} days of this subscription period",
 			"glm.stats.offPeakDetail": "off-peak usage {rate}%",
 			"plan.monthly": "monthly",
 			"plan.yearly": "yearly",
@@ -1128,7 +1132,7 @@
 		return extras.length === 0 ? base : base + "\n" + extras.join("\n");
 	}
 
-	// ── GLM seven-day stats ───────────────────────────────────────────
+	// ── GLM usage stats ───────────────────────────────────────────────
 	function glmStatsTokenText(meta) {
 		const usage = meta && typeof meta === "object" && meta.usage && typeof meta.usage === "object" ? meta.usage : null;
 		if (usage === null) return "";
@@ -1142,7 +1146,15 @@
 		const tokenText = glmStatsTokenText(meta);
 		if (tokenText === "") return "";
 		const days = numberOf(usage.rangeDays) ?? 7;
-		const lines = [t("glm.stats.range", { days })];
+		// The stats cover the running subscription period; the seven-day wording
+		// only survives when the subscription could not be read.
+		const rangeStart = typeof usage.rangeStart === "string" ? usage.rangeStart : "";
+		const rangeEnd = typeof usage.rangeEnd === "string" ? usage.rangeEnd : "";
+		const partial = usage.periodPartial === true;
+		const rangeText = rangeStart !== "" && rangeEnd !== ""
+			? t(partial ? "glm.stats.periodPartial" : "glm.stats.period", partial ? { days } : { start: rangeStart, end: rangeEnd })
+			: t("glm.stats.range", { days });
+		const lines = [rangeText];
 		lines.push(t("window.tokens.title") + ": " + tokenText);
 		const totals = usage.totals && typeof usage.totals === "object" ? usage.totals : null;
 		const tokensIn = totals ? numberOf(totals.tokensIn) : null;

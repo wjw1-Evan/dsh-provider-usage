@@ -748,7 +748,7 @@ test("OpenCode GO's monthly token total is a bottom summary, like GLM's", async 
 	assert.match(line.title, /4.8K requests/);
 });
 
-test("a GLM card shows the seven-day token total and a live peak hint", async () => {
+test("a GLM card falls back to the seven-day token total without a subscription period", async () => {
 	const payload = usagePayload();
 	payload.providers = [{
 		id: "glm",
@@ -774,7 +774,7 @@ test("a GLM card shows the seven-day token total and a live peak hint", async ()
 	await settle();
 	const card = providerCard(harness, "glm");
 	const stats = findByClass(card, "provider-token-stats");
-	assert.ok(stats, "the seven-day token line rendered");
+	assert.ok(stats, "the fallback token line rendered");
 	assert.equal(stats.textContent, "Token: 8.9B");
 	assert.match(stats.title, /Last 7 days/);
 	assert.match(stats.title, /cache hit 98.5%/);
@@ -790,6 +790,34 @@ test("a GLM card shows the seven-day token total and a live peak hint", async ()
 
 	const region = findByClass(card, "provider-meta-part");
 	assert.ok(region);
+});
+
+test("a GLM card names the subscription period in its token stats", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "glm",
+		status: "ok",
+		windows: [{ key: "five-hour", percent: 10 }],
+		meta: {
+			usage: {
+				rangeDays: 30,
+				rangeStart: "2026-11-25",
+				rangeEnd: "2026-12-25",
+				totalTokens: 8920000000,
+				cacheHitRate: 98.5,
+			},
+		},
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const stats = findByClass(providerCard(harness, "glm"), "provider-token-stats");
+	assert.ok(stats, "the token line rendered");
+	assert.equal(stats.textContent, "Token: 8.9B");
+	assert.match(stats.title, /^Subscription period 2026-11-25 → 2026-12-25/);
+	assert.doesNotMatch(stats.title, /Last 7 days/);
 });
 
 test("collapsing a provider is remembered for the next panel launch", async () => {

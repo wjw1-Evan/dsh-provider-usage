@@ -139,8 +139,8 @@ test("readGlm reads the host-ordered credential when both GLM keys exist", async
 	assert.ok(wire.requests.length > 0);
 });
 
-test("readGlm exposes credit pools, seven-day stats, subscription details and reset cards", async () => {
-	installWire({ glm: { zai: glmCreditFixture(), bigmodel: null }, glmReset: glmResetFixture() });
+test("readGlm exposes credit pools, subscription-period stats, subscription details and reset cards", async () => {
+	const wire = installWire({ glm: { zai: glmCreditFixture(), bigmodel: null }, glmReset: glmResetFixture() });
 	const result = await providers.readGlm({
 		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
 		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
@@ -170,9 +170,18 @@ test("readGlm exposes credit pools, seven-day stats, subscription details and re
 		{ model: "GLM-5.4", tokensUsed: 200000, credits: 8000, share: 66.66666666666666 },
 		{ model: "GLM-5.3-Flash", tokensUsed: 100000, credits: 4000, share: 33.33333333333333 }
 	]);
+	assert.equal(result.meta.usage.rangeDays, 30);
+	assert.equal(result.meta.usage.rangeStart, "2026-11-25");
+	assert.equal(result.meta.usage.rangeEnd, "2026-12-25");
+	assert.equal(result.meta.usage.periodPartial, undefined, "a monthly period fits the vendor's limit whole");
+	// The stats request covers the subscription period, not the last seven days.
+	const detail = new URL(wire.requests.find((request) => request.url.includes("/usage-detail")).url);
+	assert.equal(detail.searchParams.get("startTime"), "2026-11-25 00:00:00");
+	assert.equal(detail.searchParams.get("endTime"), "2026-12-24 23:59:59");
 	assert.deepEqual(result.meta.subscription, {
 		productName: "GLM Coding Pro",
 		billingCycle: "monthly",
+		currentRenewTime: "2026-11-25",
 		nextRenewTime: "2026-12-25",
 		autoRenew: false,
 		status: "VALID"
@@ -185,7 +194,41 @@ test("readGlm exposes credit pools, seven-day stats, subscription details and re
 	});
 });
 
-test("a GLM token plan's seven-day summary keeps its single total and no split", async () => {
+test("glmUsageRange covers the current subscription period and clamps long cycles", () => {
+	const monthly = providers.glmUsageRange({
+		currentRenewTime: "2026-11-25",
+		nextRenewTime: "2026-12-25"
+	}, Date.parse("2026-12-07T00:00:00Z"));
+	assert.equal(monthly.rangeStart, "2026-11-25");
+	assert.equal(monthly.rangeEnd, "2026-12-25", "the label names the renewal date");
+	assert.equal(monthly.rangeDays, 30);
+	assert.equal(monthly.partial, false);
+	assert.equal(providers.glmMonitorStamp(monthly.start), "2026-11-25 00:00:00");
+	assert.equal(providers.glmMonitorStamp(monthly.end), "2026-12-24 23:59:59");
+
+	// A yearly cycle exceeds the vendor's 31-day cap: keep the last 31 days and
+	// flag the partial window so the tooltip does not claim the whole period.
+	const yearly = providers.glmUsageRange({
+		currentRenewTime: "2026-01-01",
+		nextRenewTime: "2027-01-01"
+	}, Date.parse("2026-12-07T00:00:00Z"));
+	assert.equal(yearly.partial, true);
+	assert.equal(yearly.rangeDays, 31);
+	assert.equal(yearly.rangeStart, "2026-12-01");
+	assert.equal(yearly.rangeEnd, "2027-01-01");
+	assert.equal(providers.glmMonitorStamp(yearly.start), "2026-12-01 00:00:00");
+	assert.equal(providers.glmMonitorStamp(yearly.end), "2026-12-31 23:59:59");
+
+	// Without a period the reader keeps its seven-day fallback.
+	const fallback = providers.glmUsageRange(null, Date.parse("2026-12-07T12:00:00Z"));
+	assert.equal(fallback.rangeDays, 7);
+	assert.equal(fallback.rangeStart, null);
+	assert.equal(fallback.rangeEnd, null);
+	assert.equal(providers.glmMonitorStamp(fallback.start), "2026-12-01 00:00:00");
+	assert.equal(providers.glmMonitorStamp(fallback.end), "2026-12-07 23:59:59");
+});
+
+test("a GLM token plan's subscription-period summary keeps its single total and no split", async () => {
 	installWire({ glm: { zai: glmFixture(), bigmodel: null } });
 	const result = await providers.readGlm({
 		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
@@ -502,8 +545,9 @@ test("P-L8 the GLM monitor window is stamped on the vendor's UTC+8 calendar, not
 		}
 		assert.deepEqual([...stamps], ["2026-12-05 02:00:00"]);
 
-		// The seven-day request window ends 23:59:59 today and starts 00:00:00
-		// six days earlier on that calendar, whatever the host's zone says.
+		// Without a subscription period the fallback window ends 23:59:59 today
+		// and starts 00:00:00 six days earlier on that calendar, whatever the
+		// host's zone says.
 		const urls = [];
 		const fetchImpl = async (url) => {
 			urls.push(String(url));

@@ -244,6 +244,7 @@ export function glmSubscriptionFixture() {
 			status: "VALID",
 			inCurrentPeriod: true,
 			billingCycle: "monthly",
+			currentRenewTime: "2026-11-25",
 			nextRenewTime: "2026-12-25",
 			autoRenew: 0
 		}]
