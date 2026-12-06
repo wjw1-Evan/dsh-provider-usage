@@ -31,6 +31,32 @@ test("the widget renders a collapsed rail and an expanded panel", () => {
 	assert.equal(panel.props.className, "dpu-widget");
 });
 
+test("the provider header follows the most constrained window", () => {
+	const data = {
+		providers: [{
+			id: "glm",
+			name: "GLM Code Plan",
+			short: "GLM",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [
+				{ key: "five-hour", labelKey: "window.five-hour", percent: 0, status: "ok", resetsAt: null, windowMs: null },
+				{ key: "weekly", labelKey: "window.weekly", percent: 100, status: "exceeded", resetsAt: null, windowMs: null }
+			],
+			meta: {}
+		}],
+		failover: { enabled: false }
+	};
+	const tree = renderWidgetData(data, (key) => key);
+	const providers = tree.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+	const header = providers.props.children[0].props.children[0];
+	const pct = findClassName(header, "dpu-provider-pct");
+	assert.equal(pct.props.children, "100%");
+});
+
 test("all providers render in one column and each header collapses independently", () => {
 	const exports = loadExports();
 	const provider = (id, name, percent, amount) => ({

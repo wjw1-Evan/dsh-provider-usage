@@ -164,6 +164,7 @@ function createHarness(options = {}) {
 		},
 		clearTimeout: () => {},
 	};
+	if (options.storage !== undefined) sandbox.localStorage = options.storage;
 	vm.runInNewContext(APP_SOURCE, sandbox, { filename: "app.js" });
 	return { window, document, elements, panelInputs, fetchCalls, posted, timers };
 }
@@ -183,6 +184,27 @@ function withTimeout(promise, ms = 2000) {
 		Promise.resolve(promise),
 		new Promise((_, reject) => setTimeout(() => reject(new Error("timed out waiting for the panel")), ms)),
 	]);
+}
+
+/** Depth-first search for a node whose className contains `className`. */
+function findByClass(node, className) {
+	if (!node || !node.children) return null;
+	for (const child of node.children) {
+		if (child && typeof child.className === "string" && child.className.split(/\s+/).includes(className)) return child;
+		const nested = findByClass(child, className);
+		if (nested) return nested;
+	}
+	return null;
+}
+
+/** The rendered provider card for `id`, or undefined. */
+function providerCard(harness, id) {
+	return harness.elements.get("providers").children.find((child) => child.className === "provider provider-" + id);
+}
+
+function headerPart(harness, id, className) {
+	const card = providerCard(harness, id);
+	return card ? findByClass(card, className) : null;
 }
 
 const usageCalls = (harness) => harness.fetchCalls.filter((call) => call.path.startsWith("/api/usage"));
@@ -447,7 +469,7 @@ test("a GLM card lists available reset cards with their expiries", async () => {
 	await settle();
 	const card = harness.elements.get("providers").children.find((child) => child.className === "provider provider-glm");
 	assert.ok(card, "the GLM card rendered");
-	const line = card.children.find((child) => child.className === "provider-resets");
+	const line = findByClass(card, "provider-resets");
 	assert.ok(line, "available reset cards render as their own line");
 	assert.equal(line.textContent, "Reset cards 5h card ×2 · Weekly card ×1 · expires 2026-12-10");
 	assert.deepEqual(line.title.split("\n"), [
@@ -474,17 +496,288 @@ test("providers without available reset cards render no reset line", async () =>
 	await settle();
 	const card = harness.elements.get("providers").children.find((child) => child.className === "provider provider-glm");
 	assert.ok(card);
-	assert.equal(card.children.some((child) => child.className === "provider-resets"), false);
+	assert.equal(findByClass(card, "provider-resets"), null);
 });
 
 /** Chip nodes across every rendered provider card, as "class:text". */
 function providerChips(harness) {
 	return harness.elements.get("providers").children
 		.filter((card) => String(card.className).indexOf("provider ") === 0)
-		.flatMap((card) => card.children.filter((child) => String(child.className).indexOf("provider-head") >= 0))
-		.flatMap((head) => head.children.filter((child) => String(child.className).indexOf("provider-chip") >= 0))
+		.flatMap((card) => {
+			const head = findByClass(card, "provider-head");
+			return head ? head.children.filter((child) => String(child.className).indexOf("provider-chip") >= 0) : [];
+		})
 		.map((chip) => chip.className + ":" + chip.textContent);
 }
+
+test("a credit window row carries its used/cap pair, projection and exceeded chip", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "command-code",
+		status: "ok",
+		windows: [
+			{ key: "five-hour", labelKey: "window.five-hour", percent: 0, used: 0, cap: 14, unit: "credits" },
+			{ key: "weekly", labelKey: "window.weekly", percent: 79.3, used: 27.7, cap: 35, unit: "credits", status: "exceeded" },
+			{ key: "monthly", labelKey: "window.monthly", percent: 39.6, tokensUsed: 1100000000 },
+		],
+		meta: {
+			projection: { runsOutInDays: 12.5 },
+			monthly: { remaining: 20.4, cap: 35 },
+			totals: { requests: 1200, successRate: 99.1, tokensIn: 800, tokensOut: 200 },
+			period: { start: "2026-12-01T00:00:00.000Z", end: "2027-01-01T00:00:00.000Z" },
+		},
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = providerCard(harness, "command-code");
+	assert.ok(card, "the card rendered");
+	const windows = findByClass(card, "provider-windows");
+	assert.ok(windows);
+	const rows = windows.children;
+	assert.equal(rows.length, 3);
+
+	const firstLabel = findByClass(rows[0], "window-label");
+	assert.equal(findByClass(firstLabel, "window-label-name").textContent, "5-hour window");
+	assert.equal(findByClass(firstLabel, "window-metric").textContent, "0 / 14");
+
+	const weeklyMetric = findByClass(rows[1], "window-metric");
+	assert.equal(weeklyMetric.textContent, "27.7 / 35");
+	assert.match(weeklyMetric.title, /Plan credits/);
+
+	const weeklyStatus = findByClass(rows[1], "window-status");
+	assert.ok(weeklyStatus);
+	assert.equal(weeklyStatus.textContent, "exceeded");
+
+	const monthlyLabel = findByClass(rows[2], "window-label");
+	assert.equal(findByClass(monthlyLabel, "window-metric").textContent, "Token: 1.1B");
+	assert.match(findByClass(monthlyLabel, "window-projection").textContent, /runs out ~/);
+	const tokenTip = findByClass(monthlyLabel, "window-metric").title;
+	assert.match(tokenTip, /Token usage: 1.1B/);
+	assert.match(tokenTip, /800 in · 200 out/);
+	assert.match(tokenTip, /Plan credits left 20.4 \/ 35/);
+	assert.match(tokenTip, /1.2K requests/);
+	assert.match(tokenTip, /2026-12-01 → 2027-01-01/);
+});
+
+test("the provider header carries the primary percentage and a toned balance badge", async () => {
+	const payload = usagePayload();
+	payload.enabled = ["opencode-go", "command-code", "glm"];
+	payload.providers = [
+		{
+			id: "opencode-go",
+			status: "ok",
+			windows: [{ key: "monthly", percent: 32.1 }],
+			balance: { amount: 0.47, currency: "USD", labelKey: "balance.zen", source: "console", details: { canPurchaseCredits: true } },
+		},
+		{
+			id: "command-code",
+			status: "ok",
+			windows: [{ key: "monthly", percent: 39.6 }],
+			balance: { amount: 5.11, currency: "USD", labelKey: "balance.extra", source: "credits", details: { purchased: 4, free: 1.11 } },
+		},
+		{
+			id: "glm",
+			status: "ok",
+			windows: [{ key: "five-hour", percent: 0 }],
+			balance: { amount: 5, currency: "USD", labelKey: "balance.generic", source: "test" },
+		},
+	];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	assert.equal(findByClass(providerCard(harness, "opencode-go"), "provider-pct").textContent, "32.1%");
+	assert.equal(findByClass(providerCard(harness, "command-code"), "provider-pct").textContent, "39.6%");
+	assert.equal(findByClass(providerCard(harness, "glm"), "provider-pct").textContent, "0%");
+
+	const critical = findByClass(providerCard(harness, "opencode-go"), "provider-balance");
+	assert.equal(critical.textContent, "$0.47");
+	assert.match(critical.className, /is-critical/);
+	// A low balance the console says can be topped up links straight to it.
+	assert.equal(critical.tagName, "A");
+	assert.equal(critical.href, "https://opencode.ai/console");
+	assert.equal(critical.title, "Open the OpenCode Console to top up");
+	const healthy = findByClass(providerCard(harness, "command-code"), "provider-balance");
+	assert.equal(healthy.textContent, "$5.11");
+	assert.doesNotMatch(healthy.className, /is-critical|is-low/);
+	assert.match(healthy.title, /purchased \$4\.00 \+ free \$1\.11/);
+	const low = findByClass(providerCard(harness, "glm"), "provider-balance");
+	assert.match(low.className, /is-low/);
+});
+
+test("the header follows the most constrained window, not a just-reset one", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "glm",
+		status: "ok",
+		windows: [
+			{ key: "five-hour", labelKey: "window.five-hour", percent: 0, used: 0, cap: 12000, unit: "credits" },
+			{ key: "weekly", labelKey: "window.weekly", percent: 100, used: 60012, cap: 60000, unit: "credits", status: "exceeded" },
+		],
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = providerCard(harness, "glm");
+	// The weekly window is what blocks the account; showing the fresh 0% 5-hour
+	// window in the header made "0% + exceeded" look like a calculation bug.
+	assert.equal(findByClass(card, "provider-pct").textContent, "100%");
+	assert.equal(findByClass(card, "provider-chip").textContent, "Exceeded");
+	const weekly = findByClass(card, "provider-windows").children[1];
+	assert.equal(findByClass(weekly, "window-status").textContent, "exceeded");
+});
+
+test("the countdown sits before the percentage on one right-hand line", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "command-code",
+		status: "ok",
+		windows: [
+			{ key: "five-hour", labelKey: "window.five-hour", percent: 0, used: 0, cap: 14, unit: "credits" },
+			{ key: "weekly", labelKey: "window.weekly", percent: 50, used: 7, cap: 14, unit: "credits", resetsAt: new Date(Date.now() + 3600e3).toISOString() },
+		],
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const rows = findByClass(providerCard(harness, "command-code"), "provider-windows").children;
+	assert.equal(rows.length, 2);
+	// The countdown and percentage share the right column; the countdown comes
+	// first, so the time no longer needs a separate line below the bars.
+	for (const row of rows) {
+		assert.equal(findByClass(row, "window-meta"), null, "the old bars+time wrapper is gone");
+		assert.ok(row.children.some((child) => child.className === "window-bars"), "bars are a direct row child");
+		const value = findByClass(row, "window-value");
+		assert.ok(value);
+		assert.equal(value.children[0].className, "window-reset", "time comes first");
+		assert.equal(value.children[1].tagName, "B", "percentage follows the time");
+	}
+	const empty = findByClass(rows[0], "window-reset");
+	assert.ok(empty, "the empty countdown span is still rendered");
+	assert.equal(empty.textContent, "");
+	const filled = findByClass(rows[1], "window-reset");
+	assert.ok(filled);
+	assert.notEqual(filled.textContent, "");
+	assert.match(STYLE_SOURCE, /\.window-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/s);
+	assert.match(STYLE_SOURCE, /\.window-value\s*\{[^}]*grid-column:\s*2/s);
+	assert.match(STYLE_SOURCE, /\.window-value\s*\{[^}]*justify-content:\s*flex-end/s);
+	assert.match(STYLE_SOURCE, /\.window-bars\s*\{[^}]*grid-column:\s*1 \/ -1/s);
+	assert.doesNotMatch(STYLE_SOURCE, /\.window-reset\s*\{[^}]*grid-column/s);
+	assert.doesNotMatch(STYLE_SOURCE, /\.window-meta\s*\{/);
+});
+
+
+test("a GLM card shows the seven-day token total and a live peak hint", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "glm",
+		status: "ok",
+		windows: [{ key: "five-hour", percent: 10, resetsAt: "2026-12-06T10:00:00.000Z" }],
+		meta: {
+			regionKind: "bigmodel",
+			region: "https://open.bigmodel.cn",
+			usage: {
+				rangeDays: 7,
+				totalTokens: 8920000000,
+				cacheHitRate: 98.5,
+				offPeakUsageRate: 77,
+				totals: { tokensIn: 7000000000, tokensOut: 920000000, tokensCached: 1000000000 },
+				models: [{ model: "GLM-5.3", share: 60 }, { model: "GLM-4.7", share: 40 }],
+			},
+		},
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = providerCard(harness, "glm");
+	const stats = findByClass(card, "provider-glm-stats");
+	assert.ok(stats, "the seven-day token line rendered");
+	assert.equal(stats.textContent, "Token: 8.9B");
+	assert.match(stats.title, /Last 7 days/);
+	assert.match(stats.title, /cache hit 98.5%/);
+	assert.match(stats.title, /off-peak usage 77%/);
+	assert.match(stats.title, /Top models GLM-5.3 60%/);
+
+	const peak = findByClass(card, "provider-peak");
+	assert.ok(peak, "the peak footer rendered");
+	assert.equal(findByClass(peak, "provider-peak-window").textContent, "Peak hours · Mon–Fri 14:00–18:00 (UTC+8)");
+	assert.match(findByClass(peak, "provider-peak-chip").textContent, /^(Peak|Off-peak)$/);
+	assert.match(peak.title, /GLM Code Plan/);
+	assert.match(peak.title, /UTC\+8/);
+
+	const region = findByClass(card, "provider-meta-part");
+	assert.ok(region);
+});
+
+test("collapsing a provider is remembered for the next panel launch", async () => {
+	const map = new Map();
+	const storage = {
+		getItem: (key) => (map.has(key) ? map.get(key) : null),
+		setItem: (key, value) => map.set(key, String(value)),
+		removeItem: (key) => map.delete(key),
+	};
+	const payload = usagePayload();
+	payload.providers = [{ id: "command-code", status: "ok", windows: [{ key: "monthly", percent: 20 }] }];
+	const respond = (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload));
+	const first = createHarness({ token: "abc", storage, respond });
+	await settle();
+	const card = providerCard(first, "command-code");
+	const head = findByClass(card, "provider-head");
+	await head.dispatch("click", { target: head });
+	assert.equal(card.classList.contains("is-collapsed"), true);
+	assert.equal(head.getAttribute("aria-expanded"), "false");
+	assert.deepEqual(JSON.parse(map.get("dsh-provider-usage.desktop.collapsed")), ["command-code"]);
+
+	const second = createHarness({ token: "abc", storage, respond });
+	await settle();
+	const restored = providerCard(second, "command-code");
+	assert.equal(restored.classList.contains("is-collapsed"), true);
+	assert.equal(findByClass(restored, "provider-head").getAttribute("aria-expanded"), "false");
+});
+
+test("a changed balance counts to the new value and floats a signed delta", async () => {
+	let usageSeen = 0;
+	const provider = (amount) => ({
+		id: "command-code",
+		status: "ok",
+		windows: [{ key: "monthly", percent: 20 }],
+		balance: { amount, currency: "USD", labelKey: "balance.extra", source: "credits" },
+	});
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsPayload();
+			usageSeen += 1;
+			const payload = usagePayload();
+			payload.providers = [provider(usageSeen <= 1 ? 5.11 : 4.85)];
+			return ok(payload);
+		},
+	});
+	await settle();
+	let card = providerCard(harness, "command-code");
+	assert.equal(findByClass(card, "provider-balance").textContent, "$5.11");
+	assert.equal(findByClass(card, "balance-delta"), null);
+
+	harness.timers[0]();
+	await settle(60);
+	card = providerCard(harness, "command-code");
+	assert.equal(findByClass(card, "provider-balance").textContent, "$4.85");
+	const delta = findByClass(card, "balance-delta");
+	assert.ok(delta, "the delta chip rendered");
+	assert.equal(delta.textContent, "-0.26");
+	assert.match(delta.className, /is-down/);
+	assert.match(delta.title, /\$5\.11 → \$4\.85/);
+});
 
 test("desktop/ui/app.js is a fresh concatenation of desktop/ui/app-parts/*.js", () => {
 	// app.js is generated: a banner plus the ordered fragments from the manifest.

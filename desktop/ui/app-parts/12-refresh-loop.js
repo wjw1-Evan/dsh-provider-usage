@@ -36,6 +36,11 @@
 		state.inflight = (async () => {
 			try {
 				const usage = await api(force ? "/api/usage?refresh=1" : "/api/usage");
+				const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+				// Compare before replacing the snapshot: the renderer consumes the
+				// deltas once and clears them, so they never replay on a re-render.
+				state.pendingDeltas = balanceDeltasBetween(state.balances, providers);
+				state.balances = balancesFromProviders(providers);
 				state.usage = usage;
 				state.fetchError = null;
 				state.unauthorized = false;
@@ -73,5 +78,18 @@
 		})();
 
 		return state.inflight;
+	}
+
+	/**
+	 * Keep the peak / off-peak chips honest between provider polls: the state
+	 * changes on the Beijing clock, which a five-minute refresh interval could
+	 * miss. The refresh loop re-renders the cards, but this only rewrites two
+	 * text nodes, so it never disturbs a pinned tooltip or the scroll position.
+	 */
+	function startPeakTicker() {
+		if (state.peakTimer !== null || typeof setInterval !== "function") return;
+		state.peakTimer = setInterval(() => {
+			if (!document.hidden) updatePeakHints();
+		}, 30000);
 	}
 

@@ -9,20 +9,33 @@
 		return timeFormatter().format(date);
 	}
 
+	/**
+	 * Countdown to a window reset, worded like the DSH widget: minutes under an
+	 * hour, then hours + minutes, then days + hours. The absolute reset time
+	 * stays in the hover title so the shorter text loses no information.
+	 */
 	function resetLabel(iso) {
 		if (!iso) return "";
 		const date = new Date(iso);
 		if (Number.isNaN(date.getTime())) return "";
 		const diff = date.getTime() - Date.now();
-		if (diff <= 0) return t("window.resetsSoon");
-		if (diff < 3600000) {
-			return t("window.resetsIn", { time: t("time.minutes", { n: Math.max(1, Math.ceil(diff / 60000)) }) });
+		if (diff < 60000) return t("time.soon");
+		const minutes = Math.floor(diff / 60000);
+		if (minutes < 60) return t("time.minutes", { n: minutes });
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
+		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+	}
+
+	function resetTitle(iso) {
+		if (!iso) return "";
+		const date = new Date(iso);
+		if (Number.isNaN(date.getTime())) return "";
+		try {
+			return t("time.resetsAt", { time: date.toLocaleString(locale) });
+		} catch (error) {
+			return date.toISOString();
 		}
-		const sameDay = date.toDateString() === new Date().toDateString();
-		const options = sameDay
-			? { hour: "2-digit", minute: "2-digit" }
-			: { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-		return t("window.resetsAt", { time: new Intl.DateTimeFormat(locale, options).format(date) });
 	}
 
 	// Fraction of a quota window still left if the quota were spent evenly.
@@ -53,8 +66,91 @@
 	function formatPercent(percent) {
 		const value = numberOf(percent);
 		if (value === null) return t("window.noData");
-		if (value > 0 && value < 1) return "<1%";
-		return Math.round(value) + "%";
+		if (value > 0 && value < 0.05) return "<0.1%";
+		// One decimal, with a trailing ".0" stripped: 39.6% like the DSH widget,
+		// not a rounded 40% that hides a small change.
+		return String(Math.round(value * 10) / 10) + "%";
+	}
+
+	/** Rate text without the "%" sign (the calling template appends it). */
+	function formatRate(rate) {
+		const value = numberOf(rate);
+		if (value === null) return "";
+		if (value > 0 && value < 0.05) return "<0.1";
+		return String(Math.round(value * 10) / 10);
+	}
+
+	/** zh counts in 万/亿; en counts in K/M/B. */
+	function unitLocale() {
+		return lang === "zh" ? "zh" : "en";
+	}
+
+	/** Full count with thousands separators. */
+	function formatTokens(value) {
+		const number = numberOf(value);
+		if (number === null || number < 0) return "";
+		return String(Math.round(number)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+	}
+
+	function compactText(value, scale) {
+		return (Math.round(value / scale * 10) / 10).toFixed(1).replace(/\.0$/, "");
+	}
+
+	/** Compact number with a unit ("19.8亿" / "2B"); "" for invalid input. */
+	function formatCompact(value) {
+		const number = numberOf(value);
+		if (number === null || number < 0) return "";
+		if (unitLocale() === "zh") {
+			if (number >= 999.5e9) return compactText(number, 1e12) + "万亿";
+			if (number >= 9999.5e4) return compactText(number, 1e8) + "亿";
+			if (number >= 9999.5) return compactText(number, 1e4) + "万";
+		} else {
+			if (number >= 999.5e9) return compactText(number, 1e12) + "T";
+			if (number >= 999.5e6) return compactText(number, 1e9) + "B";
+			if (number >= 999.5e3) return compactText(number, 1e6) + "M";
+			if (number >= 999.5) return compactText(number, 1e3) + "K";
+		}
+		return formatTokens(number);
+	}
+
+	/** Credit amount with enough precision for small fractional usage. */
+	function formatCreditValue(value) {
+		const number = numberOf(value);
+		if (number === null || number < 0) return "";
+		if (number === 0) return "0";
+		if (number >= 1000) return formatTokens(number);
+		if (number >= 10) return String(Math.round(number * 10) / 10);
+		if (number >= 1) return String(Math.round(number * 100) / 100);
+		return String(Math.round(number * 1000) / 1000);
+	}
+
+	/** Compact "used / cap" pair for credit and tool-call windows. */
+	function formatUsagePair(window) {
+		const used = numberOf(window && window.used);
+		const cap = numberOf(window && window.cap);
+		if (used === null || used < 0 || cap === null || cap <= 0) return "";
+		if (window.unit === "credits") return formatCreditValue(used) + " / " + formatCreditValue(cap);
+		return formatCompact(used) + " / " + formatCompact(cap);
+	}
+
+	/** Compact signed delta without a currency symbol, e.g. -0.1. */
+	function formatDeltaShort(change) {
+		if (!change || numberOf(change.amount) === null) return "";
+		const amount = Math.abs(change.amount) < 0.005 ? 0 : change.amount;
+		const text = Math.abs(amount).toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+		return (amount < 0 ? "-" : "+") + text;
+	}
+
+	/**
+	 * Balance tone: at or below 1 reads as critical (red), at or below 5 as low
+	 * (amber), otherwise the normal green. Thresholds are in the currency unit.
+	 */
+	function balanceTone(balance) {
+		const amount = balance ? numberOf(balance.amount) : null;
+		if (amount === null) return "";
+		if (amount <= 1) return "is-critical";
+		if (amount <= 5) return "is-low";
+		return "";
 	}
 
 	function formatMoney(amount, currency) {

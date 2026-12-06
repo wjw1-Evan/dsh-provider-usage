@@ -73,6 +73,22 @@ test("readGlm asks the hinted Code Plan host first and records why", async () =>
 	assert.equal(result.meta.regionHintFrom, "route:zai-coding-cn");
 });
 
+test("readGlm infers the plan from a direct caller's China credential", async () => {
+	const wire = installWire({ glm: { zai: glmFixture(), bigmodel: glmFixture() } });
+	const result = await providers.readGlm({
+		config: { region: "auto" },
+		refs: ["ZAI_CODING_CN_API_KEY", "ZAI_API_KEY"],
+		resolveCredential: resolver({ ZAI_CODING_CN_API_KEY: "sk-cn", ZAI_API_KEY: "sk-intl" })
+	});
+	const quotaCalls = wire.requests.filter((request) => request.url.includes("/monitor/usage/quota/limit"));
+	assert.match(quotaCalls[0].url, /open\.bigmodel\.cn/, "the China-named credential is asked first");
+	assert.equal(result.account.ref, "ZAI_CODING_CN_API_KEY");
+	assert.equal(result.meta.region, "https://open.bigmodel.cn");
+	assert.equal(result.meta.regionKind, "bigmodel");
+	assert.equal(result.meta.regionHint, "bigmodel");
+	assert.equal(result.meta.regionHintFrom, "credential");
+});
+
 test("readGlm leaves a pinned region alone and survives a broken hint", async () => {
 	const wire = installWire({ glm: { zai: glmFixture(), bigmodel: glmFixture() } });
 	let asked = false;

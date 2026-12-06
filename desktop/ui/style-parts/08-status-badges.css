@@ -23,6 +23,37 @@
 	background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
 
+/* Instant, click-pinnable detail popovers. The background is opaque so the
+   panel's glass layer and the card behind it never wash the text out. */
+.instant-tip {
+	position: fixed;
+	z-index: 9999;
+	display: none;
+	max-width: 300px;
+	padding: 7px 9px;
+	border: 1px solid var(--tip-line);
+	border-radius: 8px;
+	background: var(--tip-bg);
+	color: var(--tip-fg);
+	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+	font-size: 10px;
+	font-weight: 450;
+	line-height: 1.45;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+	pointer-events: none;
+}
+
+.has-tip {
+	cursor: help;
+	outline: none;
+}
+
+.has-tip:focus-visible {
+	outline: 1px dotted var(--accent);
+	outline-offset: 1px;
+}
+
 .skeleton-card {
 	height: 112px;
 	flex: 0 0 auto;

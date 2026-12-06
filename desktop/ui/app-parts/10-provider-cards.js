@@ -1,36 +1,85 @@
-	function createProviderCard(provider) {
-		const meta = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
+	function createProviderCard(provider, deltas) {
+		const info = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const card = el("article", "provider provider-" + provider.id);
+		const collapsed = collapsedProviders().has(provider.id);
+		if (collapsed) card.classList.add("is-collapsed");
+
+		// The collapse button and the balance controls are siblings: a link or a
+		// role="button" tooltip must never nest inside the header button.
+		const top = el("div", "provider-top");
 		const head = el("div", "provider-head");
-		head.appendChild(el("div", "provider-badge", meta.short));
+		head.setAttribute("role", "button");
+		head.setAttribute("tabindex", "0");
+		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		// A provider that is not usable right now (error, disabled, unknown) is
+		// greyed out while keeping the same shape; partial failures still read ok.
+		const badge = el("div", "provider-badge", info.short);
+		if (provider.status !== "ok") badge.classList.add("is-muted");
+		head.appendChild(badge);
+
 		const title = el("div", "provider-title");
-		title.appendChild(el("h2", null, meta.name));
-		const parts = providerMetaParts(provider);
-		if (parts.length) title.appendChild(el("p", "provider-meta", parts.join(" · ")));
+		title.appendChild(el("h2", null, info.name));
 		head.appendChild(title);
+
 		const chip = providerChip(provider);
 		if (chip) head.appendChild(chip);
-		card.appendChild(head);
 
+		const percent = primaryPercent(provider);
+		head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
+		top.appendChild(head);
+
+		const side = createProviderSide(provider, deltas);
+		if (side) top.appendChild(side);
+		card.appendChild(top);
+
+		// Plan/account/region stay visible when the card is folded, and their
+		// tooltips are outside the collapse control.
+		const metaLine = providerMetaLine(provider);
+		if (metaLine) card.appendChild(metaLine);
+
+		const body = el("div", "provider-body");
 		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		if (windows.length) {
-			card.appendChild(renderWindows(windows));
+			body.appendChild(renderWindows(windows, provider));
 		} else if (provider.status !== "error") {
-			card.appendChild(el("p", "provider-meta", t("provider.noData")));
+			body.appendChild(el("p", "provider-meta", t("provider.noData")));
 		}
+
+		const stats = renderGlmStats(provider);
+		if (stats) body.appendChild(stats);
 
 		const resets = renderResetCards(provider);
-		if (resets) card.appendChild(resets);
+		if (resets) body.appendChild(resets);
 
-		if (!state.config || state.config.showBalances !== false) {
-			const balance = createBalanceRow(provider.balance);
-			if (balance) card.appendChild(balance);
-		}
+		const peak = renderPeak(provider);
+		if (peak) body.appendChild(peak);
 
 		if (provider.status === "error" || provider.error) {
-			card.appendChild(createErrorBlock(provider));
+			body.appendChild(createErrorBlock(provider));
 		}
+		card.appendChild(body);
+
+		head.addEventListener("click", (event) => {
+			const target = event && event.target;
+			// Tooltips, links and buttons inside the header own their clicks.
+			if (target && typeof target.closest === "function" && target.closest(".has-tip, button, a")) return;
+			toggleProviderCard(card, head, provider.id);
+		});
+		head.addEventListener("keydown", (event) => {
+			if (!event) return;
+			if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+				if (typeof event.preventDefault === "function") event.preventDefault();
+				toggleProviderCard(card, head, provider.id);
+			}
+		});
 		return card;
+	}
+
+	function toggleProviderCard(card, head, providerId) {
+		const collapsed = toggleProviderCollapsed(providerId);
+		card.classList.toggle("is-collapsed", collapsed);
+		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		nativePostHeight();
 	}
 
 	function rankProvider(id) {

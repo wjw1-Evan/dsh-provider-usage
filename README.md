@@ -29,11 +29,11 @@ the DSH sidebar:
 
 
 - **Three providers, one column.** All enabled providers are stacked vertically;
-  each header carries the provider's primary percentage and its top-up balance,
-  and the provider's mark greys out when that provider is unavailable (error,
-  disabled or unknown). Click a provider header to collapse/expand that provider's
-  plan windows, quota bars and time bars; the collapse state is remembered
-  locally, so any subset can stay folded.
+  each header carries the busiest window's percentage and the provider's top-up
+  balance, and the provider's mark greys out when that provider is unavailable
+  (error, disabled or unknown). Click a provider header to collapse/expand that
+  provider's plan windows, quota bars and time bars; the collapse state is
+  remembered locally, so any subset can stay folded.
 - **OpenCode GO** — 5-hour, weekly and monthly windows (the API calls the 5-hour field `rolling`). Prefers the live
   `dsh-opencode-go` plugin's active account through its `opencodeGoUsage`
   host service, then falls back to the official `GET /v1/usage` endpoint. When
@@ -192,7 +192,12 @@ the DSH sidebar:
 - **Standalone macOS panel** — the same numbers in a menu-bar app that floats
   above other windows or sits on the desktop, can start at login, and keeps
   refreshing when DSH is closed. It reads the same credential store as the
-  plugin; see [macOS desktop companion](#macos-desktop-companion).
+  plugin and mirrors the widget's card details (the header percentage and
+  low-balance-toned balance, absolute used/cap or token totals, projected
+  run-out dates, GLM seven-day stats and reset cards, live peak/off-peak chips,
+  folding, and instant click-pinnable tooltips); DSH-only controls such as the
+  failover status and the update badge stay in the plugin. See
+  [macOS desktop companion](#macos-desktop-companion).
 
 ## Install
 
@@ -287,7 +292,17 @@ display, language, and the launch-at-login item; changes apply immediately and
 are stored in `desktop.json` (mode 0600). Each quota window shows two bars: the
 upper one is actual usage, and the lower one is a time track with elapsed time
 in gray and expected remaining in blue based on the time left in that window;
-hover to compare them, and see the footer legend for the colors.
+hover to compare them, and see the footer legend for the colors. The reset
+countdown sits before the percentage on the same right-aligned line, and both
+bars span the full row width. The cards
+mirror the sidebar widget: click a provider header to fold its rows (remembered
+across launches), read the header percentage from the busiest window, the
+absolute used/cap pair or the month's token total beside each label, and hover
+or click a metric for an instant, pinnable breakdown (billing period,
+in/out/cache split, cache hit rate, top models, requests, GLM reset cards and
+seven-day stats). A low balance turns amber at 5 and red at 1, a changed balance
+counts to its new value with a floating delta, and GLM / Command Code cards
+carry a live peak-hours chip computed on the Beijing clock.
 
 <img src="docs/settings.png" alt="Desktop settings: providers, panel position, launch at login" width="420">
 
@@ -805,7 +820,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 490 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 500 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

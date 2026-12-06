@@ -20,6 +20,8 @@ export const parts = [
 	"03-text-helpers.js",
 	"04-preferences.js",
 	"05-format-helpers.js",
+	"05a-instant-tip.js",
+	"05b-usage-metrics.js",
 	"06-api-client.js",
 	"07-status-helpers.js",
 	"08-provider-render.js",

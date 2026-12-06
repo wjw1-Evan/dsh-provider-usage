@@ -15,7 +15,13 @@
 		lastFetch: 0,
 		timer: null,
 		toastTimer: null,
+		peakTimer: null,
 		saving: false,
-		launchBusy: false
+		launchBusy: false,
+		// Remembered provider collapse state and the previous balance snapshot
+		// used to animate a changed balance and float its delta chip.
+		collapsed: null,
+		balances: {},
+		pendingDeltas: {}
 	};
 

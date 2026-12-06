@@ -6,6 +6,7 @@
 	"use strict";
 
 	const NATIVE = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dshDesktop);
+	const OPENCODE_CONSOLE_URL = "https://opencode.ai/console";
 	const PANEL = document.getElementById("panel");
 	const PROVIDERS_EL = document.getElementById("providers");
 	const STATUS_LINE = document.getElementById("status-line");
@@ -70,26 +71,80 @@
 			"status.updated": "更新于 {time}",
 			"chip.cached": "缓存",
 			"chip.error": "错误",
-			"chip.exceeded": "已超额",
+			"chip.exceeded": "已超限",
+			"window.rolling": "5 小时窗口",
 			"window.five-hour": "5 小时窗口",
-			"window.weekly": "每周",
-			"window.monthly": "每月",
-			"window.mcp": "MCP",
-			"window.token": "Token",
-			"window.other": "其他",
+			"window.weekly": "周窗口",
+			"window.monthly": "月窗口",
+			"window.mcp": "MCP 工具 （月）",
+			"window.token": "Token 窗口",
+			"window.other": "其他窗口",
 			"window.noData": "暂无数据",
-			"window.resetsSoon": "即将重置",
-			"window.resetsIn": "{time}后重置",
-			"window.resetsAt": "{time} 重置",
 			"window.actual.legend": "实际",
 			"window.actual.title": "实际用量 {actual}",
 			"window.expected.legend": "预计剩余",
 			"window.expected.legendTitle": "上方为实际用量，下方为预计剩余",
 			"window.expected.title": "本窗口时间进度：已流逝 {elapsed}%，剩余 {remaining}%",
-			"time.minutes": "{n} 分钟",
+			"window.five-hour.hint": "5h",
+			"window.mcp.hint": "月",
+			"window.tokens.title": "Token 用量",
+			"window.calls.title": "调用次数",
+			"window.usage.title": "用量",
+			"window.projection.short": "约 {date} 用尽",
+			"window.projection.title": "按当前使用速度线性推算，仅供参考",
+			"window.tokens.breakdown": "输入 {in} · 输出 {out}",
+			"window.tokens.breakdown.cached": "输入 {in} · 输出 {out} · 缓存 {cached}",
+			"window.tokens.requests": "{requests} 次请求",
+			"window.tokens.cacheHit": "缓存命中 {rate}%",
+			"window.models.text": "主要模型 {models}",
+			"window.period.text": "周期 {start} → {end}（UTC）",
+			"window.credits.remaining": "套餐剩余 {remaining} / {cap} 积分",
+			"window.credits.title": "套餐额度（积分）",
+			"window.credits.left": "剩余 {remaining}",
+			"window.mcp.detail": "{name}: {usage}",
+			"window.totals.text": "{requests} 次请求 · 成功率 {rate}%",
+			"window.source.workspace": "工作区 {name}",
+			"glm.stats.range": "近 {days} 天",
+			"glm.stats.offPeakDetail": "非高峰用量 {rate}%",
+			"plan.monthly": "月付",
+			"plan.yearly": "年付",
+			"plan.renews": "下次续费 {date}",
+			"region.auto": "自动识别",
+			"region.zai": "国际版",
+			"region.bigmodel": "国内版",
+			"region.custom": "自定义",
+			"widget.region.title": "GLM 版本：{region}（{base}）",
+			"widget.account.title": "当前账号：{name}",
+			"widget.tokens.metric": "Token：{v}",
+			"peak.now": "高峰中",
+			"peak.off": "非高峰",
+			"peak.ends": "距高峰结束 {time}",
+			"peak.starts": "距高峰开始 {time}",
+			"peak.glm.window": "高峰时段 · 工作日 14:00–18:00（UTC+8）",
+			"peak.glm.title": "GLM Code Plan：{window}\n现在 {clock}（UTC+8）· {state}",
+			"peak.cc.window": "DeepSeek 高峰 · 工作日 09:00–12:00、14:00–18:00（UTC+8）",
+			"peak.cc.title": "Command Code：{window}\n现在 {clock}（UTC+8）· {state}\n高峰全价，其余时间与周末半价",
+			"status.exceeded": "已超限",
+			"status.rate-limited": "限流中",
+			"time.soon": "即将重置",
+			"time.minutes": "{n}分",
+			"time.hours": "{n}小时{m}分",
+			"time.days": "{n}天{m}小时",
+			"time.resetsAt": "重置于 {time}",
+			"time.elapsed.title": "本窗口时间进度：已流逝 {pct}%，剩余 {rest}%",
 			"balance.zen": "Zen 余额",
 			"balance.extra": "额外余额",
 			"balance.generic": "余额",
+			"balance.title": "订阅外充值余额 {amount}（来源：{source}）",
+			"balance.details.extra": "购买 {purchased} + 免费 {free}",
+			"balance.delta.title": "本轮余额变化：{from} → {to}",
+			"balance.recharge.title": "打开 OpenCode Console 充值",
+			"balance.none": "余额 —",
+			"balance.none.title": "充值余额不可用：{error}",
+			"balance.setup": "配置余额",
+			"balance.setup.title": "没有可用的 OpenCode 控制台 OAuth 登录，无法读取充值余额（API Key 登录不含余额，令牌过期也会如此）。点击打开设置，按说明配置控制台令牌。",
+			"balance.missing": "无充值额度",
+			"balance.missing.title": "Command Code 的 credits 接口未返回购买或免费额度，因此没有充值余额可显示。",
 			"provider.noData": "没有可显示的额度窗口",
 			"glm.reset.label": "重置卡",
 			"glm.reset.fiveHour": "5 小时卡",
@@ -102,6 +157,7 @@
 			"glm.reset.note": "使用后恢复该额度满额并重新计时；仅列出当前可用的卡。",
 			"provider.retry": "重试",
 			"provider.error": "读取失败",
+			"error.no-subscription": "当前账号没有 OpenCode GO 订阅，暂时读不到用量。开通订阅后会自动恢复；如果不需要，可在设置中关闭 OpenCode GO。",
 			"provider.disabled": "已停用",
 			"provider.usesKey": "凭据：{ref}",
 			"provider.usesStore": "使用 DSH 密钥库",
@@ -166,25 +222,79 @@
 			"chip.cached": "Cached",
 			"chip.error": "Error",
 			"chip.exceeded": "Exceeded",
+			"window.rolling": "5-hour window",
 			"window.five-hour": "5-hour window",
 			"window.weekly": "Weekly",
 			"window.monthly": "Monthly",
-			"window.mcp": "MCP",
-			"window.token": "Token",
-			"window.other": "Other",
+			"window.mcp": "MCP tools (monthly)",
+			"window.token": "Token window",
+			"window.other": "Other window",
 			"window.noData": "No data",
-			"window.resetsSoon": "Resetting now",
-			"window.resetsIn": "Resets in {time}",
-			"window.resetsAt": "Resets {time}",
 			"window.actual.legend": "Actual",
 			"window.actual.title": "Actual usage {actual}",
 			"window.expected.legend": "Expected remaining",
 			"window.expected.legendTitle": "Top bar: actual usage · bottom bar: expected remaining",
 			"window.expected.title": "Window time: {elapsed}% elapsed, {remaining}% left",
-			"time.minutes": "{n} min",
+			"window.five-hour.hint": "5h",
+			"window.mcp.hint": "mo",
+			"window.tokens.title": "Token usage",
+			"window.calls.title": "Tool calls",
+			"window.usage.title": "Usage",
+			"window.projection.short": "runs out ~{date}",
+			"window.projection.title": "Linear projection from the current burn rate; rough estimate",
+			"window.tokens.breakdown": "{in} in · {out} out",
+			"window.tokens.breakdown.cached": "{in} in · {out} out · {cached} cached",
+			"window.tokens.requests": "{requests} requests",
+			"window.tokens.cacheHit": "cache hit {rate}%",
+			"window.models.text": "Top models {models}",
+			"window.period.text": "Period {start} → {end} (UTC)",
+			"window.credits.remaining": "Plan credits left {remaining} / {cap}",
+			"window.credits.title": "Plan credits",
+			"window.credits.left": "{remaining} left",
+			"window.mcp.detail": "{name}: {usage}",
+			"window.totals.text": "{requests} requests · {rate}% success",
+			"window.source.workspace": "Workspace {name}",
+			"glm.stats.range": "Last {days} days",
+			"glm.stats.offPeakDetail": "off-peak usage {rate}%",
+			"plan.monthly": "monthly",
+			"plan.yearly": "yearly",
+			"plan.renews": "renews {date}",
+			"region.auto": "auto-detect",
+			"region.zai": "International",
+			"region.bigmodel": "China",
+			"region.custom": "Custom",
+			"widget.region.title": "GLM version: {region} ({base})",
+			"widget.account.title": "Active account: {name}",
+			"widget.tokens.metric": "Token: {v}",
+			"peak.now": "Peak",
+			"peak.off": "Off-peak",
+			"peak.ends": "peak ends in {time}",
+			"peak.starts": "peak starts in {time}",
+			"peak.glm.window": "Peak hours · Mon–Fri 14:00–18:00 (UTC+8)",
+			"peak.glm.title": "GLM Code Plan: {window}\nNow {clock} (UTC+8) · {state}",
+			"peak.cc.window": "DeepSeek peak · Mon–Fri 09:00–12:00, 14:00–18:00 (UTC+8)",
+			"peak.cc.title": "Command Code: {window}\nNow {clock} (UTC+8) · {state}\nFull price at peak; half price off-peak and all weekend",
+			"status.exceeded": "exceeded",
+			"status.rate-limited": "rate-limited",
+			"time.soon": "resets soon",
+			"time.minutes": "{n}m",
+			"time.hours": "{n}h{m}m",
+			"time.days": "{n}d{m}h",
+			"time.resetsAt": "resets at {time}",
+			"time.elapsed.title": "Window time: {pct}% elapsed, {rest}% left",
 			"balance.zen": "Zen balance",
 			"balance.extra": "Extra balance",
 			"balance.generic": "Balance",
+			"balance.title": "Top-up balance {amount} (source: {source})",
+			"balance.details.extra": "purchased {purchased} + free {free}",
+			"balance.delta.title": "Balance change: {from} → {to}",
+			"balance.recharge.title": "Open the OpenCode Console to top up",
+			"balance.none": "Balance —",
+			"balance.none.title": "Top-up balance unavailable: {error}",
+			"balance.setup": "Set up",
+			"balance.setup.title": "No usable OpenCode console OAuth login, so the top-up balance cannot be read (API-key logins carry no balance, and expired sessions fail too). Click to open Settings for the console-token setup.",
+			"balance.missing": "No top-up",
+			"balance.missing.title": "Command Code's credits response carried no purchased or free credits, so there is no top-up balance to show.",
 			"provider.noData": "No quota windows to show",
 			"glm.reset.label": "Reset cards",
 			"glm.reset.fiveHour": "5h card",
@@ -197,6 +307,7 @@
 			"glm.reset.note": "Using one restores that allowance in full and restarts its period; only cards available now are listed.",
 			"provider.retry": "Retry",
 			"provider.error": "Read failed",
+			"error.no-subscription": "This account has no OpenCode GO subscription, so usage can't be read yet. It will come back once the subscription is active — or turn OpenCode GO off in Settings if you don't need it.",
 			"provider.disabled": "Disabled",
 			"provider.usesKey": "Key: {ref}",
 			"provider.usesStore": "Using the DSH credential store",
@@ -260,8 +371,14 @@
 		lastFetch: 0,
 		timer: null,
 		toastTimer: null,
+		peakTimer: null,
 		saving: false,
-		launchBusy: false
+		launchBusy: false,
+		// Remembered provider collapse state and the previous balance snapshot
+		// used to animate a changed balance and float its delta chip.
+		collapsed: null,
+		balances: {},
+		pendingDeltas: {}
 	};
 
 	function t(key, vars) {
@@ -355,20 +472,33 @@
 		return timeFormatter().format(date);
 	}
 
+	/**
+	 * Countdown to a window reset, worded like the DSH widget: minutes under an
+	 * hour, then hours + minutes, then days + hours. The absolute reset time
+	 * stays in the hover title so the shorter text loses no information.
+	 */
 	function resetLabel(iso) {
 		if (!iso) return "";
 		const date = new Date(iso);
 		if (Number.isNaN(date.getTime())) return "";
 		const diff = date.getTime() - Date.now();
-		if (diff <= 0) return t("window.resetsSoon");
-		if (diff < 3600000) {
-			return t("window.resetsIn", { time: t("time.minutes", { n: Math.max(1, Math.ceil(diff / 60000)) }) });
+		if (diff < 60000) return t("time.soon");
+		const minutes = Math.floor(diff / 60000);
+		if (minutes < 60) return t("time.minutes", { n: minutes });
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
+		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+	}
+
+	function resetTitle(iso) {
+		if (!iso) return "";
+		const date = new Date(iso);
+		if (Number.isNaN(date.getTime())) return "";
+		try {
+			return t("time.resetsAt", { time: date.toLocaleString(locale) });
+		} catch (error) {
+			return date.toISOString();
 		}
-		const sameDay = date.toDateString() === new Date().toDateString();
-		const options = sameDay
-			? { hour: "2-digit", minute: "2-digit" }
-			: { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-		return t("window.resetsAt", { time: new Intl.DateTimeFormat(locale, options).format(date) });
 	}
 
 	// Fraction of a quota window still left if the quota were spent evenly.
@@ -399,8 +529,91 @@
 	function formatPercent(percent) {
 		const value = numberOf(percent);
 		if (value === null) return t("window.noData");
-		if (value > 0 && value < 1) return "<1%";
-		return Math.round(value) + "%";
+		if (value > 0 && value < 0.05) return "<0.1%";
+		// One decimal, with a trailing ".0" stripped: 39.6% like the DSH widget,
+		// not a rounded 40% that hides a small change.
+		return String(Math.round(value * 10) / 10) + "%";
+	}
+
+	/** Rate text without the "%" sign (the calling template appends it). */
+	function formatRate(rate) {
+		const value = numberOf(rate);
+		if (value === null) return "";
+		if (value > 0 && value < 0.05) return "<0.1";
+		return String(Math.round(value * 10) / 10);
+	}
+
+	/** zh counts in 万/亿; en counts in K/M/B. */
+	function unitLocale() {
+		return lang === "zh" ? "zh" : "en";
+	}
+
+	/** Full count with thousands separators. */
+	function formatTokens(value) {
+		const number = numberOf(value);
+		if (number === null || number < 0) return "";
+		return String(Math.round(number)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+	}
+
+	function compactText(value, scale) {
+		return (Math.round(value / scale * 10) / 10).toFixed(1).replace(/\.0$/, "");
+	}
+
+	/** Compact number with a unit ("19.8亿" / "2B"); "" for invalid input. */
+	function formatCompact(value) {
+		const number = numberOf(value);
+		if (number === null || number < 0) return "";
+		if (unitLocale() === "zh") {
+			if (number >= 999.5e9) return compactText(number, 1e12) + "万亿";
+			if (number >= 9999.5e4) return compactText(number, 1e8) + "亿";
+			if (number >= 9999.5) return compactText(number, 1e4) + "万";
+		} else {
+			if (number >= 999.5e9) return compactText(number, 1e12) + "T";
+			if (number >= 999.5e6) return compactText(number, 1e9) + "B";
+			if (number >= 999.5e3) return compactText(number, 1e6) + "M";
+			if (number >= 999.5) return compactText(number, 1e3) + "K";
+		}
+		return formatTokens(number);
+	}
+
+	/** Credit amount with enough precision for small fractional usage. */
+	function formatCreditValue(value) {
+		const number = numberOf(value);
+		if (number === null || number < 0) return "";
+		if (number === 0) return "0";
+		if (number >= 1000) return formatTokens(number);
+		if (number >= 10) return String(Math.round(number * 10) / 10);
+		if (number >= 1) return String(Math.round(number * 100) / 100);
+		return String(Math.round(number * 1000) / 1000);
+	}
+
+	/** Compact "used / cap" pair for credit and tool-call windows. */
+	function formatUsagePair(window) {
+		const used = numberOf(window && window.used);
+		const cap = numberOf(window && window.cap);
+		if (used === null || used < 0 || cap === null || cap <= 0) return "";
+		if (window.unit === "credits") return formatCreditValue(used) + " / " + formatCreditValue(cap);
+		return formatCompact(used) + " / " + formatCompact(cap);
+	}
+
+	/** Compact signed delta without a currency symbol, e.g. -0.1. */
+	function formatDeltaShort(change) {
+		if (!change || numberOf(change.amount) === null) return "";
+		const amount = Math.abs(change.amount) < 0.005 ? 0 : change.amount;
+		const text = Math.abs(amount).toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+		return (amount < 0 ? "-" : "+") + text;
+	}
+
+	/**
+	 * Balance tone: at or below 1 reads as critical (red), at or below 5 as low
+	 * (amber), otherwise the normal green. Thresholds are in the currency unit.
+	 */
+	function balanceTone(balance) {
+		const amount = balance ? numberOf(balance.amount) : null;
+		if (amount === null) return "";
+		if (amount <= 1) return "is-critical";
+		if (amount <= 5) return "is-low";
+		return "";
 	}
 
 	function formatMoney(amount, currency) {
@@ -431,6 +644,611 @@
 		const value = Number(state.config && state.config.refreshMs);
 		if (!Number.isFinite(value)) return DEFAULT_REFRESH_MS;
 		return Math.min(1800000, Math.max(15000, value));
+	}
+
+	// ── instant, click-pinnable tooltips ──────────────────────────────
+	//
+	// The native `title` attribute waits around a second before it appears and
+	// cannot be pinned, which made the window/balance details feel unresponsive.
+	// Every metric trigger opens its own popover immediately on hover or focus;
+	// clicking (or Enter/Space) pins it so it can be read without holding the
+	// pointer, and Escape or an outside click closes it. The popover is
+	// fixed-position and clamped to the viewport, so the panel's scroll
+	// container cannot clip it. When the document has no body (the offline
+	// tests) the native title is kept as the fallback.
+	let tipNode = null;
+	let tipTrigger = null;
+	let tipPinned = false;
+	let tipListenersBound = false;
+
+	function customTipsAvailable() {
+		return typeof document !== "undefined"
+			&& document.body !== null
+			&& typeof document.body === "object"
+			&& typeof document.body.appendChild === "function";
+	}
+
+	/** The text attached to a trigger; a function is evaluated when shown. */
+	function tipTextFor(node) {
+		const value = node && typeof node.getAttribute === "function" ? node.getAttribute("data-tip") : null;
+		if (typeof value === "string" && value !== "") return value;
+		const property = node && typeof node.tip === "string" ? node.tip : "";
+		return property;
+	}
+
+	function ensureTipNode() {
+		if (tipNode !== null && tipNode.parentNode !== null) return tipNode;
+		if (!customTipsAvailable()) return null;
+		tipNode = document.createElement("div");
+		tipNode.className = "instant-tip";
+		tipNode.setAttribute("role", "tooltip");
+		document.body.appendChild(tipNode);
+		return tipNode;
+	}
+
+	function placeTip(trigger) {
+		const node = ensureTipNode();
+		if (node === null || !trigger || typeof trigger.getBoundingClientRect !== "function") return;
+		const rect = trigger.getBoundingClientRect();
+		const viewportWidth = typeof window.innerWidth === "number" ? window.innerWidth : 1024;
+		const viewportHeight = typeof window.innerHeight === "number" ? window.innerHeight : 768;
+		const maxWidth = Math.max(160, Math.min(300, viewportWidth - 16));
+		node.style.maxWidth = maxWidth + "px";
+		node.style.visibility = "hidden";
+		node.style.display = "block";
+		const width = node.offsetWidth > 0 ? node.offsetWidth : Math.min(maxWidth, 240);
+		const height = node.offsetHeight > 0 ? node.offsetHeight : 64;
+		let left = rect.left;
+		if (left + width > viewportWidth - 8) left = viewportWidth - width - 8;
+		left = Math.max(8, left);
+		let top = rect.top - height - 8;
+		if (top < 8) top = rect.bottom + 8;
+		if (top + height > viewportHeight - 8) top = Math.max(8, viewportHeight - height - 8);
+		node.style.left = Math.round(left) + "px";
+		node.style.top = Math.round(top) + "px";
+		node.style.visibility = "visible";
+	}
+
+	function showTip(trigger) {
+		const text = tipTextFor(trigger);
+		if (text === "") return;
+		const node = ensureTipNode();
+		if (node === null) return;
+		node.textContent = text;
+		tipTrigger = trigger;
+		if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "true");
+		placeTip(trigger);
+	}
+
+	function hideTip() {
+		if (tipNode !== null) {
+			tipNode.style.display = "none";
+			tipNode.textContent = "";
+		}
+		if (tipTrigger && typeof tipTrigger.setAttribute === "function") {
+			tipTrigger.setAttribute("aria-expanded", "false");
+		}
+		tipTrigger = null;
+		tipPinned = false;
+	}
+
+	function bindTipListeners() {
+		if (tipListenersBound || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+		tipListenersBound = true;
+		document.addEventListener("mousedown", (event) => {
+			const target = event && event.target;
+			if (tipTrigger && target && typeof tipTrigger.contains === "function" && tipTrigger.contains(target)) return;
+			// A pinned popover is closed by any click that is not its trigger.
+			if (tipPinned) hideTip();
+		});
+		document.addEventListener("keydown", (event) => {
+			if (event && event.key === "Escape") hideTip();
+		});
+		window.addEventListener("resize", () => {
+			if (tipTrigger !== null && tipNode !== null && tipNode.style.display !== "none") placeTip(tipTrigger);
+		});
+		window.addEventListener("scroll", () => {
+			if (tipTrigger !== null && tipNode !== null && tipNode.style.display !== "none") placeTip(tipTrigger);
+		}, true);
+	}
+
+	/**
+	 * Attach an instant tooltip to a node. `text` may be a string or a function
+	 * that resolves the current text (peak hours change while the panel stays
+	 * open). The text is mirrored to `data-tip` so updates only need to change
+	 * one attribute; tests without a body still get the native title.
+	 */
+	function attachTip(node, text) {
+		if (!node) return node;
+		const resolve = typeof text === "function" ? text : () => String(text === undefined || text === null ? "" : text);
+		const initial = resolve();
+		node.setAttribute("data-tip", initial);
+		node.setAttribute("role", "button");
+		node.setAttribute("tabindex", "0");
+		node.classList.add("has-tip");
+		if (!customTipsAvailable()) node.title = initial;
+		bindTipListeners();
+		node.addEventListener("mouseenter", () => {
+			tipPinned = false;
+			showTip(node);
+		});
+		node.addEventListener("mouseleave", () => {
+			if (!tipPinned) hideTip();
+		});
+		node.addEventListener("focus", () => {
+			tipPinned = false;
+			showTip(node);
+		});
+		node.addEventListener("blur", () => {
+			if (!tipPinned) hideTip();
+		});
+		node.addEventListener("click", (event) => {
+			if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+			if (event && typeof event.preventDefault === "function") event.preventDefault();
+			if (tipPinned && tipTrigger === node) hideTip();
+			else {
+				tipPinned = true;
+				showTip(node);
+			}
+		});
+		node.addEventListener("keydown", (event) => {
+			if (!event) return;
+			if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+				if (typeof event.preventDefault === "function") event.preventDefault();
+				if (tipPinned && tipTrigger === node) hideTip();
+				else {
+					tipPinned = true;
+					showTip(node);
+				}
+			} else if (event.key === "Escape") {
+				hideTip();
+			}
+		});
+		return node;
+	}
+
+	/** Update a trigger's tooltip text (peak hours, live balance). */
+	function setTipText(node, text) {
+		if (!node) return;
+		const value = String(text === undefined || text === null ? "" : text);
+		node.setAttribute("data-tip", value);
+		if (!customTipsAvailable()) node.title = value;
+		if (tipTrigger === node && tipNode !== null && tipNode.style.display !== "none") {
+			tipNode.textContent = value;
+			placeTip(node);
+		}
+	}
+
+	// ── usage metrics shared by the panel cards ───────────────────────
+	//
+	// The standalone panel renders the same canonical snapshot as the DSH
+	// widget, so it can tell the same story: the absolute used/cap pair behind
+	// a window, token totals on monthly rows, the projected run-out date, the
+	// seven-day GLM summary and the live peak-hours hint.
+
+	/**
+	 * The window whose percentage is shown on the provider header: the most
+	 * constrained one (highest percentage), so an exhausted weekly window is
+	 * not hidden behind a just-reset 5-hour window. Ties prefer the plan's main
+	 * window (monthly, then 5-hour) for a stable label.
+	 */
+	function primaryWindow(provider) {
+		if (!provider || !Array.isArray(provider.windows)) return null;
+		const candidates = provider.windows.filter((window) => window && numberOf(window.percent) !== null);
+		if (candidates.length === 0) return null;
+		const rank = (window) => window.key === "monthly" ? 0 : (window.key === "rolling" || window.key === "five-hour") ? 1 : 2;
+		return candidates.reduce((best, window) => {
+			const delta = numberOf(window.percent) - numberOf(best.percent);
+			if (delta > 0) return window;
+			if (delta < 0) return best;
+			return rank(window) < rank(best) ? window : best;
+		});
+	}
+
+	function primaryPercent(provider) {
+		const window = primaryWindow(provider);
+		return window ? numberOf(window.percent) : null;
+	}
+
+	function statusText(status) {
+		if (typeof status !== "string" || status === "" || status === "ok") return "";
+		const key = "status." + status;
+		const label = t(key);
+		return label === key ? status : label;
+	}
+
+	// ── peak hours (GLM, Command Code/DeepSeek) ───────────────────────
+	//
+	// Both vendors schedule their weekdays on the Beijing clock (UTC+8), so the
+	// state is a fixed shift rather than the Mac's local zone. The quota APIs
+	// report single percentages with no peak split; the hint only says which
+	// hours the vendor treats as peak and never changes the numbers.
+	const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+	const GLM_PEAK_WINDOWS = [[14 * 60, 18 * 60]];
+	const COMMAND_CODE_PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]];
+	const PEAK_HINTS = {
+		glm: { windows: GLM_PEAK_WINDOWS, windowKey: "peak.glm.window", titleKey: "peak.glm.title" },
+		"command-code": { windows: COMMAND_CODE_PEAK_WINDOWS, windowKey: "peak.cc.window", titleKey: "peak.cc.title" }
+	};
+
+	function isWorkday(index) {
+		const day = ((index % 7) + 7) % 7;
+		return day >= 1 && day <= 5;
+	}
+
+	/** The peak state at `nowMs` plus the time until the next state change. */
+	function peakState(nowMs, windows) {
+		const at = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+		const beijing = new Date(at + BEIJING_OFFSET_MS);
+		const weekday = beijing.getUTCDay();
+		const minuteOfDay = beijing.getUTCHours() * 60 + beijing.getUTCMinutes() + beijing.getUTCSeconds() / 60;
+		if (isWorkday(weekday)) {
+			for (const [start, end] of windows) {
+				if (minuteOfDay >= start && minuteOfDay < end) {
+					return { peak: true, untilNextChangeMs: Math.max(0, (end - minuteOfDay) * 60000) };
+				}
+			}
+		}
+		let untilMin = Infinity;
+		for (let daysAhead = 0; daysAhead <= 7; daysAhead += 1) {
+			if (!isWorkday(weekday + daysAhead)) continue;
+			for (const [start] of windows) {
+				const delta = daysAhead * 1440 + start - minuteOfDay;
+				if (delta > 0 && delta < untilMin) untilMin = delta;
+			}
+		}
+		return { peak: false, untilNextChangeMs: Math.max(0, (Number.isFinite(untilMin) ? untilMin : 0) * 60000) };
+	}
+
+	function beijingClock(nowMs) {
+		const at = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+		const beijing = new Date(at + BEIJING_OFFSET_MS);
+		const pad = (value) => String(value).padStart(2, "0");
+		return pad(beijing.getUTCHours()) + ":" + pad(beijing.getUTCMinutes());
+	}
+
+	/** Relative time for peak tooltips, reusing the quota rows' wording. */
+	function peakSpanText(ms) {
+		const minutes = Math.max(1, Math.ceil((Number.isFinite(ms) ? ms : 0) / 60000));
+		if (minutes < 60) return t("time.minutes", { n: minutes });
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
+		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+	}
+
+	function peakTitle(providerId, nowMs) {
+		const spec = PEAK_HINTS[providerId];
+		if (!spec) return "";
+		const info = peakState(nowMs, spec.windows);
+		const state = t(info.peak ? "peak.ends" : "peak.starts", { time: peakSpanText(info.untilNextChangeMs) });
+		return t(spec.titleKey, {
+			window: t(spec.windowKey),
+			clock: beijingClock(nowMs),
+			state
+		});
+	}
+
+	function peakChipText(providerId, nowMs) {
+		const spec = PEAK_HINTS[providerId];
+		if (!spec) return "";
+		return t(peakState(nowMs, spec.windows).peak ? "peak.now" : "peak.off");
+	}
+
+	function peakIsNow(providerId, nowMs) {
+		const spec = PEAK_HINTS[providerId];
+		return spec ? peakState(nowMs, spec.windows).peak : false;
+	}
+
+	// ── window metric text and tooltips ───────────────────────────────
+	function periodDay(value) {
+		if (typeof value !== "string") return "";
+		const at = Date.parse(value);
+		return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : "";
+	}
+
+	/** Top two models as "model share%" entries. */
+	function modelsSummaryText(models) {
+		const list = Array.isArray(models) ? models : [];
+		const parts = [];
+		for (const entry of list.slice(0, 2)) {
+			if (!entry || typeof entry.model !== "string" || entry.model === "") continue;
+			const share = formatRate(entry.share);
+			parts.push(share === "" ? entry.model : entry.model + " " + share + "%");
+		}
+		if (parts.length === 0) return "";
+		return t("window.models.text", { models: parts[0] })
+			+ (parts.length > 1 ? "\n" + parts.slice(1).join("\n") : "");
+	}
+
+	/**
+	 * The projected exhaustion date for a window ("" when there is none).
+	 * OpenCode GO ships per-window projections (`meta.projections`); Command
+	 * Code's legacy single monthly projection is still honored.
+	 */
+	function windowProjectionText(window, meta) {
+		if (!window || !meta || typeof meta !== "object") return "";
+		const perWindow = meta.projections && typeof meta.projections === "object"
+			? meta.projections[window.key]
+			: null;
+		const legacy = window.key === "monthly" && meta.projection && typeof meta.projection === "object"
+			? meta.projection
+			: null;
+		const projection = perWindow ?? legacy;
+		const days = projection ? numberOf(projection.runsOutInDays) : null;
+		if (days === null || days <= 0) return "";
+		const when = new Date(Date.now() + days * 864e5);
+		let date;
+		try {
+			date = when.toLocaleDateString(locale);
+		} catch (error) {
+			date = when.toISOString().slice(0, 10);
+		}
+		return t("window.projection.short", { date });
+	}
+
+	/** Tooltip for a token metric: count, period, split, cache, models, totals. */
+	function monthlyTokensTitle(window, meta, tokensText) {
+		let title = t("window.tokens.title") + ": " + tokensText;
+		if (!window || window.key !== "monthly" || !meta || typeof meta !== "object") return title;
+		const period = meta.period && typeof meta.period === "object" ? meta.period : null;
+		const periodStart = period === null ? "" : periodDay(period.start);
+		const periodEnd = period === null ? "" : periodDay(period.end);
+		if (periodStart !== "" && periodEnd !== "") {
+			title += "\n" + t("window.period.text", { start: periodStart, end: periodEnd });
+		}
+		const workspace = meta.opencodeUsage && typeof meta.opencodeUsage === "object"
+			&& typeof meta.opencodeUsage.orgName === "string"
+			? meta.opencodeUsage.orgName.trim()
+			: "";
+		if (workspace !== "") title += "\n" + t("window.source.workspace", { name: workspace });
+		const totals = meta.totals && typeof meta.totals === "object" ? meta.totals : null;
+		if (totals !== null) {
+			const tokensIn = numberOf(totals.tokensIn);
+			const tokensOut = numberOf(totals.tokensOut);
+			if (tokensIn !== null && tokensOut !== null) {
+				const cached = numberOf(totals.tokensCached);
+				const cachedText = cached !== null && cached > 0 ? formatCompact(cached) : "";
+				title += "\n" + t(cachedText === "" ? "window.tokens.breakdown" : "window.tokens.breakdown.cached", {
+					in: formatCompact(tokensIn),
+					out: formatCompact(tokensOut),
+					...(cachedText === "" ? {} : { cached: cachedText })
+				});
+			}
+			const cacheHit = formatRate(totals.cacheHitRate);
+			if (cacheHit !== "") title += "\n" + t("window.tokens.cacheHit", { rate: cacheHit });
+			const models = modelsSummaryText(meta.models);
+			if (models !== "") title += "\n" + models;
+			const monthly = meta.monthly && typeof meta.monthly === "object" ? meta.monthly : null;
+			const remaining = monthly !== null ? formatCreditValue(monthly.remaining) : "";
+			const cap = monthly !== null ? formatCreditValue(monthly.cap) : "";
+			if (remaining !== "" && cap !== "") {
+				title += "\n" + t("window.credits.remaining", { remaining, cap });
+			}
+			const requests = numberOf(totals.requests);
+			if (requests !== null) {
+				const successRate = formatRate(totals.successRate);
+				title += "\n" + (successRate === ""
+					? t("window.tokens.requests", { requests: formatCompact(requests) })
+					: t("window.totals.text", { requests: formatCompact(requests), rate: successRate }));
+			}
+		}
+		return title;
+	}
+
+	/** Tooltip for a used/cap metric: absolute remainder and MCP tool split. */
+	function usageMetricTitle(window, usageText) {
+		if (usageText === "") return "";
+		const baseKey = window.unit === "credits"
+			? "window.credits.title"
+			: window.key === "mcp" ? "window.calls.title" : "window.usage.title";
+		const base = t(baseKey) + ": " + usageText;
+		const extras = [];
+		if (window.unit === "credits") {
+			const remaining = formatCreditValue(window.remaining);
+			if (remaining !== "") extras.push(t("window.credits.left", { remaining }));
+		}
+		if (Array.isArray(window.details)) {
+			for (const entry of window.details.slice(0, 4)) {
+				if (!entry || typeof entry.name !== "string" || entry.name === "") continue;
+				extras.push(t("window.mcp.detail", { name: entry.name, usage: formatCompact(entry.usage) }));
+			}
+		}
+		return extras.length === 0 ? base : base + "\n" + extras.join("\n");
+	}
+
+	// ── GLM seven-day stats ───────────────────────────────────────────
+	function glmStatsTokenText(meta) {
+		const usage = meta && typeof meta === "object" && meta.usage && typeof meta.usage === "object" ? meta.usage : null;
+		if (usage === null) return "";
+		const total = numberOf(usage.totalTokens);
+		return total !== null && total > 0 ? formatCompact(total) : "";
+	}
+
+	function glmStatsTip(meta) {
+		const usage = meta && typeof meta === "object" && meta.usage && typeof meta.usage === "object" ? meta.usage : null;
+		if (usage === null) return "";
+		const tokenText = glmStatsTokenText(meta);
+		if (tokenText === "") return "";
+		const days = numberOf(usage.rangeDays) ?? 7;
+		const lines = [t("glm.stats.range", { days })];
+		lines.push(t("window.tokens.title") + ": " + tokenText);
+		const totals = usage.totals && typeof usage.totals === "object" ? usage.totals : null;
+		const tokensIn = totals ? numberOf(totals.tokensIn) : null;
+		const tokensOut = totals ? numberOf(totals.tokensOut) : null;
+		if (tokensIn !== null && tokensOut !== null) {
+			const cached = numberOf(totals.tokensCached);
+			const cachedText = cached !== null && cached > 0 ? formatCompact(cached) : "";
+			lines.push(t(cachedText === "" ? "window.tokens.breakdown" : "window.tokens.breakdown.cached", {
+				in: formatCompact(tokensIn),
+				out: formatCompact(tokensOut),
+				...(cachedText === "" ? {} : { cached: cachedText })
+			}));
+		}
+		const cacheHit = formatRate(usage.cacheHitRate);
+		if (cacheHit !== "") lines.push(t("window.tokens.cacheHit", { rate: cacheHit }));
+		const offPeak = formatRate(usage.offPeakUsageRate);
+		if (offPeak !== "") lines.push(t("glm.stats.offPeakDetail", { rate: offPeak }));
+		const models = modelsSummaryText(usage.models);
+		if (models !== "") lines.push(models);
+		return lines.join("\n");
+	}
+
+	// ── plan, account, region and balance labels ──────────────────────
+	function accountNameOf(provider) {
+		const account = provider && provider.account;
+		const name = account && (account.name || account.id || account.ref);
+		return typeof name === "string" ? name.trim() : "";
+	}
+
+	function planNameOf(provider) {
+		const plan = provider && provider.plan;
+		if (typeof plan === "string") return plan.trim();
+		if (plan && typeof plan === "object") {
+			const name = plan.name || plan.label || plan.tier || plan.plan;
+			if (typeof name === "string") return name.trim();
+		}
+		return "";
+	}
+
+	/** Plan badge tooltip: raw plan name plus subscription product/cycle/renewal. */
+	function planTooltip(provider, planName) {
+		const subscription = provider && provider.meta && typeof provider.meta === "object"
+			&& provider.meta.subscription && typeof provider.meta.subscription === "object"
+			? provider.meta.subscription
+			: null;
+		if (subscription === null) return planName;
+		const parts = [];
+		if (typeof subscription.productName === "string" && subscription.productName.trim() !== "") {
+			parts.push(subscription.productName.trim());
+		}
+		const cycle = typeof subscription.billingCycle === "string" ? subscription.billingCycle.trim().toLowerCase() : "";
+		if (cycle === "monthly") parts.push(t("plan.monthly"));
+		else if (cycle === "yearly" || cycle === "annual") parts.push(t("plan.yearly"));
+		else if (cycle !== "") parts.push(cycle);
+		if (typeof subscription.nextRenewTime === "string" && subscription.nextRenewTime.length >= 10) {
+			parts.push(t("plan.renews", { date: subscription.nextRenewTime.slice(0, 10) }));
+		}
+		return parts.length === 0 ? planName : planName + " · " + parts.join(" · ");
+	}
+
+	/** GLM Code Plan version the card answered from ("zai" | "bigmodel" | "custom" | ""). */
+	function glmRegionKind(provider) {
+		if (!provider || provider.id !== "glm") return "";
+		const meta = provider.meta && typeof provider.meta === "object" ? provider.meta : {};
+		if (meta.regionKind === "zai" || meta.regionKind === "bigmodel" || meta.regionKind === "custom") return meta.regionKind;
+		const base = typeof meta.region === "string" ? meta.region.replace(/\/+$/, "") : "";
+		if (base === "https://api.z.ai") return "zai";
+		if (base === "https://open.bigmodel.cn") return "bigmodel";
+		return base === "" ? "" : "custom";
+	}
+
+	function glmRegionBase(provider) {
+		const meta = provider && provider.meta && typeof provider.meta === "object" ? provider.meta : {};
+		return typeof meta.region === "string" ? meta.region : "";
+	}
+
+	function glmRegionLabel(provider) {
+		const kind = glmRegionKind(provider);
+		if (kind === "") return "";
+		const region = t("region." + kind);
+		const base = glmRegionBase(provider);
+		return base === "" ? region : t("widget.region.title", { region, base });
+	}
+
+	function balanceTextOf(balance) {
+		return balance && numberOf(balance.amount) !== null ? formatMoney(balance.amount, balance.currency) : "";
+	}
+
+	function balanceTitleOf(provider, balance, delta) {
+		const text = balanceTextOf(balance);
+		if (delta) {
+			return t("balance.delta.title", {
+				from: formatMoney(delta.from, delta.currency),
+				to: formatMoney(delta.to, delta.currency)
+			});
+		}
+		const details = balance && balance.details && typeof balance.details === "object"
+			&& numberOf(balance.details.purchased) !== null
+			? t("balance.details.extra", {
+				purchased: formatMoney(balance.details.purchased, balance.currency),
+				free: formatMoney(numberOf(balance.details.free) ?? 0, balance.currency)
+			})
+			: "";
+		const source = balance && typeof balance.source === "string" ? balance.source : "";
+		return t("balance.title", { amount: text, source }) + (details === "" ? "" : " · " + details);
+	}
+
+	/** Snapshot the current balances keyed by provider id. */
+	function balancesFromProviders(providers) {
+		const out = {};
+		for (const provider of providers || []) {
+			const balance = provider && provider.balance;
+			if (!balance || numberOf(balance.amount) === null) continue;
+			out[provider.id] = {
+				amount: balance.amount,
+				currency: typeof balance.currency === "string" && balance.currency.length > 0 ? balance.currency : "USD"
+			};
+		}
+		return out;
+	}
+
+	/** Compare two balance snapshots and return only providers whose balance changed. */
+	function balanceDeltasBetween(previous, providers) {
+		const out = {};
+		for (const provider of providers || []) {
+			const balance = provider && provider.balance;
+			const before = previous && previous[provider.id];
+			if (!balance || numberOf(balance.amount) === null) continue;
+			if (!before || numberOf(before.amount) === null) continue;
+			const currency = typeof balance.currency === "string" && balance.currency.length > 0 ? balance.currency : "USD";
+			if (currency !== before.currency) continue;
+			const amount = Math.round((balance.amount - before.amount) * 100) / 100;
+			if (Math.abs(amount) < 0.005) continue;
+			out[provider.id] = { amount, currency, from: before.amount, to: balance.amount };
+		}
+		return out;
+	}
+
+	// ── collapse state ────────────────────────────────────────────────
+	const COLLAPSED_KEY = "dsh-provider-usage.desktop.collapsed";
+
+	function collapsedProviders() {
+		if (state.collapsed !== null) return state.collapsed;
+		const set = new Set();
+		try {
+			if (typeof localStorage !== "undefined" && localStorage !== null) {
+				const raw = localStorage.getItem(COLLAPSED_KEY);
+				const list = raw ? JSON.parse(raw) : [];
+				if (Array.isArray(list)) {
+					for (const id of list) {
+						if (typeof id === "string" && Object.prototype.hasOwnProperty.call(PROVIDER_INDEX, id)) set.add(id);
+					}
+				}
+			}
+		} catch (error) {
+			// A disabled or full storage loses only the remembered state.
+		}
+		state.collapsed = set;
+		return set;
+	}
+
+	function storeCollapsedProviders(set) {
+		state.collapsed = set;
+		try {
+			if (typeof localStorage !== "undefined" && localStorage !== null) {
+				localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...set]));
+			}
+		} catch (error) {
+			// Remembering the fold is a convenience, not a requirement.
+		}
+	}
+
+	function toggleProviderCollapsed(id) {
+		const next = new Set(collapsedProviders());
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		storeCollapsedProviders(next);
+		return next.has(id);
 	}
 
 	/**
@@ -580,44 +1398,102 @@
 		return null;
 	}
 
-	function providerMetaParts(provider) {
+	/**
+	 * The second header line: plan name, account and the GLM version that
+	 * answered. Each part carries its own instant tooltip (subscription
+	 * product/cycle/renewal, active account, host URL).
+	 */
+	function providerMetaLine(provider) {
 		const parts = [];
-		const plan = provider.plan;
-		if (typeof plan === "string" && plan) {
-			parts.push(plan);
-		} else if (plan && typeof plan === "object") {
-			const name = plan.name || plan.label || plan.tier || plan.plan;
-			if (typeof name === "string" && name) parts.push(name);
+		const plan = planNameOf(provider);
+		if (plan !== "") parts.push({ text: plan, tip: planTooltip(provider, plan) });
+		const account = accountNameOf(provider);
+		if (account !== "") parts.push({ text: account, tip: t("widget.account.title", { name: account }) });
+		const region = glmRegionKind(provider);
+		if (region !== "") parts.push({ text: t("region." + region), tip: glmRegionLabel(provider) });
+		if (parts.length === 0) return null;
+		const line = el("p", "provider-meta");
+		for (let index = 0; index < parts.length; index += 1) {
+			if (index > 0) line.appendChild(el("span", "provider-meta-sep", " · "));
+			line.appendChild(attachTip(el("span", "provider-meta-part", parts[index].text), parts[index].tip));
 		}
-		const account = provider.account;
-		const accountName = account && (account.name || account.id || account.ref);
-		if (typeof accountName === "string" && accountName) parts.push(accountName);
-		return parts;
+		return line;
 	}
 
 	function windowLabel(window) {
 		const key = window.labelKey || (window.key ? "window." + window.key : "window.other");
 		const label = t(key);
-		return label === key ? t("window.other") : label;
+		const base = label === key ? t("window.other") : label;
+		return typeof window.note === "string" && window.note.length > 0 ? base + " · " + window.note : base;
 	}
 
-	function renderWindows(windows) {
+	/**
+	 * The metric beside a window label: the month's token count when the
+	 * vendor reports it, otherwise the absolute used/cap pair. Its tooltip
+	 * carries the breakdown (period, in/out/cache, cache hit, models, requests,
+	 * remaining plan credits, per-tool MCP calls).
+	 */
+	function windowMetric(window, meta) {
+		const tokens = formatCompact(window.tokensUsed);
+		if (tokens !== "") {
+			const text = t("widget.tokens.metric", { v: tokens });
+			const node = el("span", "window-metric", text);
+			return attachTip(node, monthlyTokensTitle(window, meta, tokens));
+		}
+		const pair = formatUsagePair(window);
+		if (pair !== "") {
+			return attachTip(el("span", "window-metric", pair), usageMetricTitle(window, pair));
+		}
+		return null;
+	}
+
+	function renderWindows(windows, provider) {
+		const meta = provider && provider.meta && typeof provider.meta === "object" ? provider.meta : null;
 		const wrap = el("div", "provider-windows");
 		for (const window of windows) {
 			const percent = numberOf(window.percent);
 			const row = el("div", "window-row");
-			row.appendChild(el("span", "window-label", windowLabel(window)));
-			const reset = resetLabel(window.resetsAt);
-			if (reset) {
-				const resetNode = el("span", "window-reset", reset);
-				resetNode.title = reset;
-				row.appendChild(resetNode);
+			const label = el("span", "window-label");
+			label.appendChild(el("span", "window-label-name", windowLabel(window)));
+			const metric = windowMetric(window, meta);
+			if (metric) label.appendChild(metric);
+			const projection = windowProjectionText(window, meta);
+			if (projection !== "") {
+				label.appendChild(attachTip(
+					el("span", "window-projection", projection),
+					t("window.projection.title")
+				));
 			}
-			row.appendChild(el("span", "window-value", formatPercent(percent)));
+			row.appendChild(label);
+
+			// The countdown and percentage share one right-aligned line, time
+			// first. Keeping them on the label line saves the extra line the
+			// standalone countdown row used to take.
+			const reset = resetLabel(window.resetsAt);
+			let slotText = reset;
+			if (slotText === "" && typeof window.hintKey === "string" && window.hintKey !== "") {
+				const hint = t(window.hintKey);
+				if (hint !== window.hintKey) slotText = hint;
+			}
+			const value = el("span", "window-value");
+			const resetNode = el("span", "window-reset", slotText);
+			if (reset !== "") resetNode.title = resetTitle(window.resetsAt);
+			value.appendChild(resetNode);
+			value.appendChild(el("b", null, formatPercent(percent)));
+			if (percent !== null && window.status && window.status !== "ok") {
+				const status = statusText(window.status);
+				if (status !== "") {
+					value.appendChild(el("span", "window-status" + (window.status === "rate-limited" ? " is-rate-limited" : ""), status));
+				}
+			}
+			row.appendChild(value);
+
+			// Bars span both columns; they are never shortened by the time text.
 			const bars = el("div", "window-bars");
 			const progress = document.createElement("progress");
 			progress.max = 100;
 			progress.value = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+			if (percent !== null && percent > 0) progress.classList.add("has-usage");
 			const actualTitle = t("window.actual.title", { actual: formatPercent(percent) });
 			progress.title = actualTitle;
 			progress.setAttribute("aria-label", actualTitle);
@@ -645,7 +1521,8 @@
 				elapsedPart.style.width = ((1 - expectedRemaining) * 100) + "%";
 				const remainingPart = el("span", "window-track-remaining");
 				remainingPart.style.width = (expectedRemaining * 100) + "%";
-				expectedTrack.append(elapsedPart, remainingPart);
+				expectedTrack.appendChild(elapsedPart);
+				expectedTrack.appendChild(remainingPart);
 				bars.appendChild(expectedTrack);
 			}
 			row.appendChild(bars);
@@ -654,19 +1531,168 @@
 		return wrap;
 	}
 
-	function createBalanceRow(balance) {
-		if (!balance || numberOf(balance.amount) === null) return null;
-		const row = el("div", "balance-row");
-		const key = balance.labelKey || "balance.generic";
-		const label = t(key);
-		row.appendChild(el("span", "balance-label", label === key ? t("balance.generic") : label));
-		row.appendChild(el("span", "balance-value", formatMoney(balance.amount, balance.currency)));
-		return row;
+	/**
+	 * Animate a balance from the previous poll's value to the refreshed one, so
+	 * a change is visible instead of silently replacing the number.
+	 */
+	function animateBalanceText(node, from, to, currency) {
+		const start = numberOf(from);
+		const target = numberOf(to);
+		if (start === null || target === null || start === target) {
+			node.textContent = formatMoney(target, currency);
+			return;
+		}
+		if (typeof window.requestAnimationFrame !== "function") {
+			node.textContent = formatMoney(target, currency);
+			return;
+		}
+		const started = typeof window.performance === "object" && window.performance !== null
+			&& typeof window.performance.now === "function" ? window.performance.now() : Date.now();
+		const duration = 650;
+		const step = (now) => {
+			const progress = Math.min(1, Math.max(0, (now - started) / duration));
+			const eased = 1 - Math.pow(1 - progress, 3);
+			node.textContent = formatMoney(start + (target - start) * eased, currency);
+			if (progress < 1) window.requestAnimationFrame(step);
+			else node.textContent = formatMoney(target, currency);
+		};
+		node.textContent = formatMoney(start, currency);
+		window.requestAnimationFrame(step);
+	}
+
+	/**
+	 * Header balance badge. A valid balance is a toned pill (green / amber at
+	 * 5 / red at 1) whose tooltip names the source and composition; a changed
+	 * balance counts from the old value and floats a signed delta chip. A
+	 * missing console login becomes an actionable "Set up" chip, and a wire
+	 * failure stays a muted dash instead of an error card.
+	 */
+	function createProviderSide(provider, deltas) {
+		if (state.config && state.config.showBalances === false) return null;
+		const balance = provider.balance && numberOf(provider.balance.amount) !== null ? provider.balance : null;
+		const meta = provider.meta && typeof provider.meta === "object" ? provider.meta : {};
+		const delta = deltas && deltas[provider.id] ? deltas[provider.id] : null;
+		const side = el("div", "provider-side");
+		if (balance !== null) {
+			const tone = balanceTone(balance);
+			const details = balance.details && typeof balance.details === "object" ? balance.details : null;
+			// A low balance the console says can be topped up becomes a direct
+			// console link, exactly like the DSH widget; a healthy number is not.
+			const canRecharge = tone !== "" && details !== null
+				&& (details.canPurchaseCredits === true || details.canEnableAutoRecharge === true);
+			const badge = el(canRecharge ? "a" : "span", "provider-balance" + (tone === "" ? "" : " " + tone) + (canRecharge ? " is-recharge" : ""));
+			if (canRecharge) {
+				badge.href = OPENCODE_CONSOLE_URL;
+				badge.target = "_blank";
+				badge.rel = "noreferrer";
+				badge.title = t("balance.recharge.title");
+			} else {
+				attachTip(badge, () => balanceTitleOf(provider, balance, delta));
+			}
+			if (delta !== null) animateBalanceText(badge, delta.from, balance.amount, balance.currency);
+			else badge.textContent = balanceTextOf(balance);
+			side.appendChild(badge);
+			if (delta !== null) {
+				const chip = el("span", "balance-delta " + (delta.amount < 0 ? "is-down" : "is-up"), formatDeltaShort(delta));
+				attachTip(chip, t("balance.delta.title", {
+					from: formatMoney(delta.from, delta.currency),
+					to: formatMoney(delta.to, delta.currency)
+				}));
+				side.appendChild(chip);
+			}
+			return side;
+		}
+		if (typeof meta.balanceSetup === "string" && meta.balanceSetup !== "") {
+			const setup = el("span", "provider-balance is-setup", t("balance.setup"));
+			const reason = typeof meta.balanceError === "string" && meta.balanceError !== ""
+				? t("balance.setup.title") + " · " + meta.balanceError
+				: t("balance.setup.title");
+			attachTip(setup, reason);
+			setup.addEventListener("click", () => {
+				hideTip();
+				openSettings();
+			});
+			setup.addEventListener("keydown", (event) => {
+				if (event && (event.key === "Enter" || event.key === " " || event.key === "Spacebar")) {
+					hideTip();
+					openSettings();
+				}
+			});
+			side.appendChild(setup);
+			return side;
+		}
+		if (meta.balanceMissing === true) {
+			side.appendChild(attachTip(el("span", "provider-balance is-muted", t("balance.missing")), t("balance.missing.title")));
+			return side;
+		}
+		if (typeof meta.balanceError === "string" && meta.balanceError !== "") {
+			side.appendChild(attachTip(
+				el("span", "provider-balance is-muted", t("balance.none")),
+				t("balance.none.title", { error: meta.balanceError })
+			));
+			return side;
+		}
+		return null;
+	}
+
+	/** GLM's seven-day token total; the popover carries the split and rates. */
+	function renderGlmStats(provider) {
+		const text = glmStatsTokenText(provider.meta);
+		if (text === "") return null;
+		const line = el("p", "provider-glm-stats", t("widget.tokens.metric", { v: text }));
+		return attachTip(line, () => glmStatsTip(provider.meta));
+	}
+
+	/** First child whose class starts with `prefix` (works for HTMLCollection). */
+	function firstChildByClass(node, prefix) {
+		if (!node || !node.children) return null;
+		const children = Array.prototype.slice.call(node.children);
+		for (const child of children) {
+			if (child && typeof child.className === "string" && child.className.indexOf(prefix) === 0) return child;
+		}
+		return null;
+	}
+
+	/** Refresh one peak footer's chip and tooltip without re-rendering the card. */
+	function updatePeakLine(line, providerId) {
+		const chip = firstChildByClass(line, "provider-peak-chip");
+		if (chip) {
+			chip.textContent = peakChipText(providerId);
+			chip.classList.toggle("is-peak", peakIsNow(providerId));
+		}
+		setTipText(line, peakTitle(providerId));
+	}
+
+	function updatePeakHints() {
+		if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+		const lines = document.querySelectorAll("[data-peak]");
+		for (const line of lines) {
+			const id = line && typeof line.getAttribute === "function" ? line.getAttribute("data-peak") : "";
+			if (id && PEAK_HINTS[id]) updatePeakLine(line, id);
+		}
+	}
+
+	/** A live peak / off-peak chip plus the vendor's schedule. */
+	function renderPeak(provider) {
+		const spec = PEAK_HINTS[provider.id];
+		if (!spec) return null;
+		const line = el("div", "provider-peak");
+		line.setAttribute("data-peak", provider.id);
+		const chip = el("span", "provider-peak-chip", "");
+		const windowText = el("span", "provider-peak-window", t(spec.windowKey));
+		line.appendChild(chip);
+		line.appendChild(windowText);
+		attachTip(line, () => peakTitle(provider.id));
+		updatePeakLine(line, provider.id);
+		return line;
 	}
 
 	function createErrorBlock(provider) {
 		const block = el("div", "provider-error");
-		block.appendChild(el("p", null, provider.error || t("provider.error")));
+		const message = provider.code === "no-subscription"
+			? t("error.no-subscription")
+			: (provider.error || t("provider.error"));
+		block.appendChild(el("p", null, message));
 		const retry = el("button", "retry-button", t("provider.retry"));
 		retry.type = "button";
 		retry.addEventListener("click", () => {
@@ -717,43 +1743,91 @@
 			}
 		}
 		tip.push(t("glm.reset.note"));
-		line.title = tip.join("\n");
-		return line;
+		return attachTip(line, tip.join("\n"));
 	}
 
-	function createProviderCard(provider) {
-		const meta = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
+	function createProviderCard(provider, deltas) {
+		const info = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const card = el("article", "provider provider-" + provider.id);
+		const collapsed = collapsedProviders().has(provider.id);
+		if (collapsed) card.classList.add("is-collapsed");
+
+		// The collapse button and the balance controls are siblings: a link or a
+		// role="button" tooltip must never nest inside the header button.
+		const top = el("div", "provider-top");
 		const head = el("div", "provider-head");
-		head.appendChild(el("div", "provider-badge", meta.short));
+		head.setAttribute("role", "button");
+		head.setAttribute("tabindex", "0");
+		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		// A provider that is not usable right now (error, disabled, unknown) is
+		// greyed out while keeping the same shape; partial failures still read ok.
+		const badge = el("div", "provider-badge", info.short);
+		if (provider.status !== "ok") badge.classList.add("is-muted");
+		head.appendChild(badge);
+
 		const title = el("div", "provider-title");
-		title.appendChild(el("h2", null, meta.name));
-		const parts = providerMetaParts(provider);
-		if (parts.length) title.appendChild(el("p", "provider-meta", parts.join(" · ")));
+		title.appendChild(el("h2", null, info.name));
 		head.appendChild(title);
+
 		const chip = providerChip(provider);
 		if (chip) head.appendChild(chip);
-		card.appendChild(head);
 
+		const percent = primaryPercent(provider);
+		head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
+		top.appendChild(head);
+
+		const side = createProviderSide(provider, deltas);
+		if (side) top.appendChild(side);
+		card.appendChild(top);
+
+		// Plan/account/region stay visible when the card is folded, and their
+		// tooltips are outside the collapse control.
+		const metaLine = providerMetaLine(provider);
+		if (metaLine) card.appendChild(metaLine);
+
+		const body = el("div", "provider-body");
 		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		if (windows.length) {
-			card.appendChild(renderWindows(windows));
+			body.appendChild(renderWindows(windows, provider));
 		} else if (provider.status !== "error") {
-			card.appendChild(el("p", "provider-meta", t("provider.noData")));
+			body.appendChild(el("p", "provider-meta", t("provider.noData")));
 		}
+
+		const stats = renderGlmStats(provider);
+		if (stats) body.appendChild(stats);
 
 		const resets = renderResetCards(provider);
-		if (resets) card.appendChild(resets);
+		if (resets) body.appendChild(resets);
 
-		if (!state.config || state.config.showBalances !== false) {
-			const balance = createBalanceRow(provider.balance);
-			if (balance) card.appendChild(balance);
-		}
+		const peak = renderPeak(provider);
+		if (peak) body.appendChild(peak);
 
 		if (provider.status === "error" || provider.error) {
-			card.appendChild(createErrorBlock(provider));
+			body.appendChild(createErrorBlock(provider));
 		}
+		card.appendChild(body);
+
+		head.addEventListener("click", (event) => {
+			const target = event && event.target;
+			// Tooltips, links and buttons inside the header own their clicks.
+			if (target && typeof target.closest === "function" && target.closest(".has-tip, button, a")) return;
+			toggleProviderCard(card, head, provider.id);
+		});
+		head.addEventListener("keydown", (event) => {
+			if (!event) return;
+			if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+				if (typeof event.preventDefault === "function") event.preventDefault();
+				toggleProviderCard(card, head, provider.id);
+			}
+		});
 		return card;
+	}
+
+	function toggleProviderCard(card, head, providerId) {
+		const collapsed = toggleProviderCollapsed(providerId);
+		card.classList.toggle("is-collapsed", collapsed);
+		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
+		nativePostHeight();
 	}
 
 	function rankProvider(id) {
@@ -796,9 +1870,16 @@
 
 	function renderUsage() {
 		if (!state.usage) return;
+		// A re-render replaces the tooltip triggers; drop any popover attached to
+		// a node that is about to be discarded instead of leaving stale text.
+		hideTip();
 		const usage = state.usage;
 		const enabled = Array.isArray(usage.enabled) ? usage.enabled : [];
 		const providers = Array.isArray(usage.providers) ? usage.providers.slice() : [];
+		// Balance deltas are a one-shot flourish computed by the refresh loop;
+		// consume them here so a settings edit or language switch cannot replay.
+		const deltas = state.pendingDeltas;
+		state.pendingDeltas = {};
 
 		PROVIDERS_EL.replaceChildren();
 		if (!enabled.length) {
@@ -814,7 +1895,7 @@
 			return;
 		}
 
-		for (const provider of providers) PROVIDERS_EL.appendChild(createProviderCard(provider));
+		for (const provider of providers) PROVIDERS_EL.appendChild(createProviderCard(provider, deltas));
 		renderStatus();
 	}
 
@@ -870,6 +1951,11 @@
 		state.inflight = (async () => {
 			try {
 				const usage = await api(force ? "/api/usage?refresh=1" : "/api/usage");
+				const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+				// Compare before replacing the snapshot: the renderer consumes the
+				// deltas once and clears them, so they never replay on a re-render.
+				state.pendingDeltas = balanceDeltasBetween(state.balances, providers);
+				state.balances = balancesFromProviders(providers);
 				state.usage = usage;
 				state.fetchError = null;
 				state.unauthorized = false;
@@ -907,6 +1993,19 @@
 		})();
 
 		return state.inflight;
+	}
+
+	/**
+	 * Keep the peak / off-peak chips honest between provider polls: the state
+	 * changes on the Beijing clock, which a five-minute refresh interval could
+	 * miss. The refresh loop re-renders the cards, but this only rewrites two
+	 * text nodes, so it never disturbs a pinned tooltip or the scroll position.
+	 */
+	function startPeakTicker() {
+		if (state.peakTimer !== null || typeof setInterval !== "function") return;
+		state.peakTimer = setInterval(() => {
+			if (!document.hidden) updatePeakHints();
+		}, 30000);
 	}
 
 	function showToast(message) {
@@ -1223,6 +2322,7 @@
 		buildSelects();
 		bindEvents();
 		applyStaticStrings();
+		startPeakTicker();
 		STATUS_LINE.textContent = t("status.loading");
 		setDot("is-load");
 

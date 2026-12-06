@@ -60,44 +60,102 @@
 		return null;
 	}
 
-	function providerMetaParts(provider) {
+	/**
+	 * The second header line: plan name, account and the GLM version that
+	 * answered. Each part carries its own instant tooltip (subscription
+	 * product/cycle/renewal, active account, host URL).
+	 */
+	function providerMetaLine(provider) {
 		const parts = [];
-		const plan = provider.plan;
-		if (typeof plan === "string" && plan) {
-			parts.push(plan);
-		} else if (plan && typeof plan === "object") {
-			const name = plan.name || plan.label || plan.tier || plan.plan;
-			if (typeof name === "string" && name) parts.push(name);
+		const plan = planNameOf(provider);
+		if (plan !== "") parts.push({ text: plan, tip: planTooltip(provider, plan) });
+		const account = accountNameOf(provider);
+		if (account !== "") parts.push({ text: account, tip: t("widget.account.title", { name: account }) });
+		const region = glmRegionKind(provider);
+		if (region !== "") parts.push({ text: t("region." + region), tip: glmRegionLabel(provider) });
+		if (parts.length === 0) return null;
+		const line = el("p", "provider-meta");
+		for (let index = 0; index < parts.length; index += 1) {
+			if (index > 0) line.appendChild(el("span", "provider-meta-sep", " · "));
+			line.appendChild(attachTip(el("span", "provider-meta-part", parts[index].text), parts[index].tip));
 		}
-		const account = provider.account;
-		const accountName = account && (account.name || account.id || account.ref);
-		if (typeof accountName === "string" && accountName) parts.push(accountName);
-		return parts;
+		return line;
 	}
 
 	function windowLabel(window) {
 		const key = window.labelKey || (window.key ? "window." + window.key : "window.other");
 		const label = t(key);
-		return label === key ? t("window.other") : label;
+		const base = label === key ? t("window.other") : label;
+		return typeof window.note === "string" && window.note.length > 0 ? base + " · " + window.note : base;
 	}
 
-	function renderWindows(windows) {
+	/**
+	 * The metric beside a window label: the month's token count when the
+	 * vendor reports it, otherwise the absolute used/cap pair. Its tooltip
+	 * carries the breakdown (period, in/out/cache, cache hit, models, requests,
+	 * remaining plan credits, per-tool MCP calls).
+	 */
+	function windowMetric(window, meta) {
+		const tokens = formatCompact(window.tokensUsed);
+		if (tokens !== "") {
+			const text = t("widget.tokens.metric", { v: tokens });
+			const node = el("span", "window-metric", text);
+			return attachTip(node, monthlyTokensTitle(window, meta, tokens));
+		}
+		const pair = formatUsagePair(window);
+		if (pair !== "") {
+			return attachTip(el("span", "window-metric", pair), usageMetricTitle(window, pair));
+		}
+		return null;
+	}
+
+	function renderWindows(windows, provider) {
+		const meta = provider && provider.meta && typeof provider.meta === "object" ? provider.meta : null;
 		const wrap = el("div", "provider-windows");
 		for (const window of windows) {
 			const percent = numberOf(window.percent);
 			const row = el("div", "window-row");
-			row.appendChild(el("span", "window-label", windowLabel(window)));
-			const reset = resetLabel(window.resetsAt);
-			if (reset) {
-				const resetNode = el("span", "window-reset", reset);
-				resetNode.title = reset;
-				row.appendChild(resetNode);
+			const label = el("span", "window-label");
+			label.appendChild(el("span", "window-label-name", windowLabel(window)));
+			const metric = windowMetric(window, meta);
+			if (metric) label.appendChild(metric);
+			const projection = windowProjectionText(window, meta);
+			if (projection !== "") {
+				label.appendChild(attachTip(
+					el("span", "window-projection", projection),
+					t("window.projection.title")
+				));
 			}
-			row.appendChild(el("span", "window-value", formatPercent(percent)));
+			row.appendChild(label);
+
+			// The countdown and percentage share one right-aligned line, time
+			// first. Keeping them on the label line saves the extra line the
+			// standalone countdown row used to take.
+			const reset = resetLabel(window.resetsAt);
+			let slotText = reset;
+			if (slotText === "" && typeof window.hintKey === "string" && window.hintKey !== "") {
+				const hint = t(window.hintKey);
+				if (hint !== window.hintKey) slotText = hint;
+			}
+			const value = el("span", "window-value");
+			const resetNode = el("span", "window-reset", slotText);
+			if (reset !== "") resetNode.title = resetTitle(window.resetsAt);
+			value.appendChild(resetNode);
+			value.appendChild(el("b", null, formatPercent(percent)));
+			if (percent !== null && window.status && window.status !== "ok") {
+				const status = statusText(window.status);
+				if (status !== "") {
+					value.appendChild(el("span", "window-status" + (window.status === "rate-limited" ? " is-rate-limited" : ""), status));
+				}
+			}
+			row.appendChild(value);
+
+			// Bars span both columns; they are never shortened by the time text.
 			const bars = el("div", "window-bars");
 			const progress = document.createElement("progress");
 			progress.max = 100;
 			progress.value = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+			if (percent !== null && percent > 0) progress.classList.add("has-usage");
 			const actualTitle = t("window.actual.title", { actual: formatPercent(percent) });
 			progress.title = actualTitle;
 			progress.setAttribute("aria-label", actualTitle);
@@ -125,7 +183,8 @@
 				elapsedPart.style.width = ((1 - expectedRemaining) * 100) + "%";
 				const remainingPart = el("span", "window-track-remaining");
 				remainingPart.style.width = (expectedRemaining * 100) + "%";
-				expectedTrack.append(elapsedPart, remainingPart);
+				expectedTrack.appendChild(elapsedPart);
+				expectedTrack.appendChild(remainingPart);
 				bars.appendChild(expectedTrack);
 			}
 			row.appendChild(bars);

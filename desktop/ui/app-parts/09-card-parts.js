@@ -1,16 +1,165 @@
-	function createBalanceRow(balance) {
-		if (!balance || numberOf(balance.amount) === null) return null;
-		const row = el("div", "balance-row");
-		const key = balance.labelKey || "balance.generic";
-		const label = t(key);
-		row.appendChild(el("span", "balance-label", label === key ? t("balance.generic") : label));
-		row.appendChild(el("span", "balance-value", formatMoney(balance.amount, balance.currency)));
-		return row;
+	/**
+	 * Animate a balance from the previous poll's value to the refreshed one, so
+	 * a change is visible instead of silently replacing the number.
+	 */
+	function animateBalanceText(node, from, to, currency) {
+		const start = numberOf(from);
+		const target = numberOf(to);
+		if (start === null || target === null || start === target) {
+			node.textContent = formatMoney(target, currency);
+			return;
+		}
+		if (typeof window.requestAnimationFrame !== "function") {
+			node.textContent = formatMoney(target, currency);
+			return;
+		}
+		const started = typeof window.performance === "object" && window.performance !== null
+			&& typeof window.performance.now === "function" ? window.performance.now() : Date.now();
+		const duration = 650;
+		const step = (now) => {
+			const progress = Math.min(1, Math.max(0, (now - started) / duration));
+			const eased = 1 - Math.pow(1 - progress, 3);
+			node.textContent = formatMoney(start + (target - start) * eased, currency);
+			if (progress < 1) window.requestAnimationFrame(step);
+			else node.textContent = formatMoney(target, currency);
+		};
+		node.textContent = formatMoney(start, currency);
+		window.requestAnimationFrame(step);
+	}
+
+	/**
+	 * Header balance badge. A valid balance is a toned pill (green / amber at
+	 * 5 / red at 1) whose tooltip names the source and composition; a changed
+	 * balance counts from the old value and floats a signed delta chip. A
+	 * missing console login becomes an actionable "Set up" chip, and a wire
+	 * failure stays a muted dash instead of an error card.
+	 */
+	function createProviderSide(provider, deltas) {
+		if (state.config && state.config.showBalances === false) return null;
+		const balance = provider.balance && numberOf(provider.balance.amount) !== null ? provider.balance : null;
+		const meta = provider.meta && typeof provider.meta === "object" ? provider.meta : {};
+		const delta = deltas && deltas[provider.id] ? deltas[provider.id] : null;
+		const side = el("div", "provider-side");
+		if (balance !== null) {
+			const tone = balanceTone(balance);
+			const details = balance.details && typeof balance.details === "object" ? balance.details : null;
+			// A low balance the console says can be topped up becomes a direct
+			// console link, exactly like the DSH widget; a healthy number is not.
+			const canRecharge = tone !== "" && details !== null
+				&& (details.canPurchaseCredits === true || details.canEnableAutoRecharge === true);
+			const badge = el(canRecharge ? "a" : "span", "provider-balance" + (tone === "" ? "" : " " + tone) + (canRecharge ? " is-recharge" : ""));
+			if (canRecharge) {
+				badge.href = OPENCODE_CONSOLE_URL;
+				badge.target = "_blank";
+				badge.rel = "noreferrer";
+				badge.title = t("balance.recharge.title");
+			} else {
+				attachTip(badge, () => balanceTitleOf(provider, balance, delta));
+			}
+			if (delta !== null) animateBalanceText(badge, delta.from, balance.amount, balance.currency);
+			else badge.textContent = balanceTextOf(balance);
+			side.appendChild(badge);
+			if (delta !== null) {
+				const chip = el("span", "balance-delta " + (delta.amount < 0 ? "is-down" : "is-up"), formatDeltaShort(delta));
+				attachTip(chip, t("balance.delta.title", {
+					from: formatMoney(delta.from, delta.currency),
+					to: formatMoney(delta.to, delta.currency)
+				}));
+				side.appendChild(chip);
+			}
+			return side;
+		}
+		if (typeof meta.balanceSetup === "string" && meta.balanceSetup !== "") {
+			const setup = el("span", "provider-balance is-setup", t("balance.setup"));
+			const reason = typeof meta.balanceError === "string" && meta.balanceError !== ""
+				? t("balance.setup.title") + " · " + meta.balanceError
+				: t("balance.setup.title");
+			attachTip(setup, reason);
+			setup.addEventListener("click", () => {
+				hideTip();
+				openSettings();
+			});
+			setup.addEventListener("keydown", (event) => {
+				if (event && (event.key === "Enter" || event.key === " " || event.key === "Spacebar")) {
+					hideTip();
+					openSettings();
+				}
+			});
+			side.appendChild(setup);
+			return side;
+		}
+		if (meta.balanceMissing === true) {
+			side.appendChild(attachTip(el("span", "provider-balance is-muted", t("balance.missing")), t("balance.missing.title")));
+			return side;
+		}
+		if (typeof meta.balanceError === "string" && meta.balanceError !== "") {
+			side.appendChild(attachTip(
+				el("span", "provider-balance is-muted", t("balance.none")),
+				t("balance.none.title", { error: meta.balanceError })
+			));
+			return side;
+		}
+		return null;
+	}
+
+	/** GLM's seven-day token total; the popover carries the split and rates. */
+	function renderGlmStats(provider) {
+		const text = glmStatsTokenText(provider.meta);
+		if (text === "") return null;
+		const line = el("p", "provider-glm-stats", t("widget.tokens.metric", { v: text }));
+		return attachTip(line, () => glmStatsTip(provider.meta));
+	}
+
+	/** First child whose class starts with `prefix` (works for HTMLCollection). */
+	function firstChildByClass(node, prefix) {
+		if (!node || !node.children) return null;
+		const children = Array.prototype.slice.call(node.children);
+		for (const child of children) {
+			if (child && typeof child.className === "string" && child.className.indexOf(prefix) === 0) return child;
+		}
+		return null;
+	}
+
+	/** Refresh one peak footer's chip and tooltip without re-rendering the card. */
+	function updatePeakLine(line, providerId) {
+		const chip = firstChildByClass(line, "provider-peak-chip");
+		if (chip) {
+			chip.textContent = peakChipText(providerId);
+			chip.classList.toggle("is-peak", peakIsNow(providerId));
+		}
+		setTipText(line, peakTitle(providerId));
+	}
+
+	function updatePeakHints() {
+		if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+		const lines = document.querySelectorAll("[data-peak]");
+		for (const line of lines) {
+			const id = line && typeof line.getAttribute === "function" ? line.getAttribute("data-peak") : "";
+			if (id && PEAK_HINTS[id]) updatePeakLine(line, id);
+		}
+	}
+
+	/** A live peak / off-peak chip plus the vendor's schedule. */
+	function renderPeak(provider) {
+		const spec = PEAK_HINTS[provider.id];
+		if (!spec) return null;
+		const line = el("div", "provider-peak");
+		line.setAttribute("data-peak", provider.id);
+		const chip = el("span", "provider-peak-chip", "");
+		const windowText = el("span", "provider-peak-window", t(spec.windowKey));
+		line.appendChild(chip);
+		line.appendChild(windowText);
+		attachTip(line, () => peakTitle(provider.id));
+		updatePeakLine(line, provider.id);
+		return line;
 	}
 
 	function createErrorBlock(provider) {
 		const block = el("div", "provider-error");
-		block.appendChild(el("p", null, provider.error || t("provider.error")));
+		const message = provider.code === "no-subscription"
+			? t("error.no-subscription")
+			: (provider.error || t("provider.error"));
+		block.appendChild(el("p", null, message));
 		const retry = el("button", "retry-button", t("provider.retry"));
 		retry.type = "button";
 		retry.addEventListener("click", () => {
@@ -61,7 +210,6 @@
 			}
 		}
 		tip.push(t("glm.reset.note"));
-		line.title = tip.join("\n");
-		return line;
+		return attachTip(line, tip.join("\n"));
 	}
 

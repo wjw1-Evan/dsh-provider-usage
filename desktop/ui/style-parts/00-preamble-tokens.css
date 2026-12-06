@@ -24,6 +24,9 @@
 	--expected: #5686fe;
 	--toast: rgba(28, 28, 30, 0.93);
 	--toast-fg: #ffffff;
+	--tip-bg: #ffffff;
+	--tip-fg: #1c1c1e;
+	--tip-line: rgba(60, 60, 67, 0.16);
 	--shadow: 0 18px 50px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
 	--provider-opencode-go: #2b8a66;
 	--provider-command-code: #2f6fed;
@@ -51,6 +54,9 @@
 		--accent: #0a84ff;
 		--toast: rgba(242, 242, 247, 0.95);
 		--toast-fg: #111114;
+		--tip-bg: #24252b;
+		--tip-fg: #f2f2f7;
+		--tip-line: rgba(255, 255, 255, 0.14);
 		--shadow: 0 22px 60px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
 		--provider-opencode-go: #35c08a;
 		--provider-command-code: #5b8cff;

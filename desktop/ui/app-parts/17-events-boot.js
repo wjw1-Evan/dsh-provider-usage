@@ -67,6 +67,7 @@
 		buildSelects();
 		bindEvents();
 		applyStaticStrings();
+		startPeakTicker();
 		STATUS_LINE.textContent = t("status.loading");
 		setDot("is-load");
 

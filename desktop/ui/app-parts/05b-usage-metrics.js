@@ -1,0 +1,432 @@
+	// ── usage metrics shared by the panel cards ───────────────────────
+	//
+	// The standalone panel renders the same canonical snapshot as the DSH
+	// widget, so it can tell the same story: the absolute used/cap pair behind
+	// a window, token totals on monthly rows, the projected run-out date, the
+	// seven-day GLM summary and the live peak-hours hint.
+
+	/**
+	 * The window whose percentage is shown on the provider header: the most
+	 * constrained one (highest percentage), so an exhausted weekly window is
+	 * not hidden behind a just-reset 5-hour window. Ties prefer the plan's main
+	 * window (monthly, then 5-hour) for a stable label.
+	 */
+	function primaryWindow(provider) {
+		if (!provider || !Array.isArray(provider.windows)) return null;
+		const candidates = provider.windows.filter((window) => window && numberOf(window.percent) !== null);
+		if (candidates.length === 0) return null;
+		const rank = (window) => window.key === "monthly" ? 0 : (window.key === "rolling" || window.key === "five-hour") ? 1 : 2;
+		return candidates.reduce((best, window) => {
+			const delta = numberOf(window.percent) - numberOf(best.percent);
+			if (delta > 0) return window;
+			if (delta < 0) return best;
+			return rank(window) < rank(best) ? window : best;
+		});
+	}
+
+	function primaryPercent(provider) {
+		const window = primaryWindow(provider);
+		return window ? numberOf(window.percent) : null;
+	}
+
+	function statusText(status) {
+		if (typeof status !== "string" || status === "" || status === "ok") return "";
+		const key = "status." + status;
+		const label = t(key);
+		return label === key ? status : label;
+	}
+
+	// ── peak hours (GLM, Command Code/DeepSeek) ───────────────────────
+	//
+	// Both vendors schedule their weekdays on the Beijing clock (UTC+8), so the
+	// state is a fixed shift rather than the Mac's local zone. The quota APIs
+	// report single percentages with no peak split; the hint only says which
+	// hours the vendor treats as peak and never changes the numbers.
+	const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
+	const GLM_PEAK_WINDOWS = [[14 * 60, 18 * 60]];
+	const COMMAND_CODE_PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]];
+	const PEAK_HINTS = {
+		glm: { windows: GLM_PEAK_WINDOWS, windowKey: "peak.glm.window", titleKey: "peak.glm.title" },
+		"command-code": { windows: COMMAND_CODE_PEAK_WINDOWS, windowKey: "peak.cc.window", titleKey: "peak.cc.title" }
+	};
+
+	function isWorkday(index) {
+		const day = ((index % 7) + 7) % 7;
+		return day >= 1 && day <= 5;
+	}
+
+	/** The peak state at `nowMs` plus the time until the next state change. */
+	function peakState(nowMs, windows) {
+		const at = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+		const beijing = new Date(at + BEIJING_OFFSET_MS);
+		const weekday = beijing.getUTCDay();
+		const minuteOfDay = beijing.getUTCHours() * 60 + beijing.getUTCMinutes() + beijing.getUTCSeconds() / 60;
+		if (isWorkday(weekday)) {
+			for (const [start, end] of windows) {
+				if (minuteOfDay >= start && minuteOfDay < end) {
+					return { peak: true, untilNextChangeMs: Math.max(0, (end - minuteOfDay) * 60000) };
+				}
+			}
+		}
+		let untilMin = Infinity;
+		for (let daysAhead = 0; daysAhead <= 7; daysAhead += 1) {
+			if (!isWorkday(weekday + daysAhead)) continue;
+			for (const [start] of windows) {
+				const delta = daysAhead * 1440 + start - minuteOfDay;
+				if (delta > 0 && delta < untilMin) untilMin = delta;
+			}
+		}
+		return { peak: false, untilNextChangeMs: Math.max(0, (Number.isFinite(untilMin) ? untilMin : 0) * 60000) };
+	}
+
+	function beijingClock(nowMs) {
+		const at = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+		const beijing = new Date(at + BEIJING_OFFSET_MS);
+		const pad = (value) => String(value).padStart(2, "0");
+		return pad(beijing.getUTCHours()) + ":" + pad(beijing.getUTCMinutes());
+	}
+
+	/** Relative time for peak tooltips, reusing the quota rows' wording. */
+	function peakSpanText(ms) {
+		const minutes = Math.max(1, Math.ceil((Number.isFinite(ms) ? ms : 0) / 60000));
+		if (minutes < 60) return t("time.minutes", { n: minutes });
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
+		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+	}
+
+	function peakTitle(providerId, nowMs) {
+		const spec = PEAK_HINTS[providerId];
+		if (!spec) return "";
+		const info = peakState(nowMs, spec.windows);
+		const state = t(info.peak ? "peak.ends" : "peak.starts", { time: peakSpanText(info.untilNextChangeMs) });
+		return t(spec.titleKey, {
+			window: t(spec.windowKey),
+			clock: beijingClock(nowMs),
+			state
+		});
+	}
+
+	function peakChipText(providerId, nowMs) {
+		const spec = PEAK_HINTS[providerId];
+		if (!spec) return "";
+		return t(peakState(nowMs, spec.windows).peak ? "peak.now" : "peak.off");
+	}
+
+	function peakIsNow(providerId, nowMs) {
+		const spec = PEAK_HINTS[providerId];
+		return spec ? peakState(nowMs, spec.windows).peak : false;
+	}
+
+	// ── window metric text and tooltips ───────────────────────────────
+	function periodDay(value) {
+		if (typeof value !== "string") return "";
+		const at = Date.parse(value);
+		return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : "";
+	}
+
+	/** Top two models as "model share%" entries. */
+	function modelsSummaryText(models) {
+		const list = Array.isArray(models) ? models : [];
+		const parts = [];
+		for (const entry of list.slice(0, 2)) {
+			if (!entry || typeof entry.model !== "string" || entry.model === "") continue;
+			const share = formatRate(entry.share);
+			parts.push(share === "" ? entry.model : entry.model + " " + share + "%");
+		}
+		if (parts.length === 0) return "";
+		return t("window.models.text", { models: parts[0] })
+			+ (parts.length > 1 ? "\n" + parts.slice(1).join("\n") : "");
+	}
+
+	/**
+	 * The projected exhaustion date for a window ("" when there is none).
+	 * OpenCode GO ships per-window projections (`meta.projections`); Command
+	 * Code's legacy single monthly projection is still honored.
+	 */
+	function windowProjectionText(window, meta) {
+		if (!window || !meta || typeof meta !== "object") return "";
+		const perWindow = meta.projections && typeof meta.projections === "object"
+			? meta.projections[window.key]
+			: null;
+		const legacy = window.key === "monthly" && meta.projection && typeof meta.projection === "object"
+			? meta.projection
+			: null;
+		const projection = perWindow ?? legacy;
+		const days = projection ? numberOf(projection.runsOutInDays) : null;
+		if (days === null || days <= 0) return "";
+		const when = new Date(Date.now() + days * 864e5);
+		let date;
+		try {
+			date = when.toLocaleDateString(locale);
+		} catch (error) {
+			date = when.toISOString().slice(0, 10);
+		}
+		return t("window.projection.short", { date });
+	}
+
+	/** Tooltip for a token metric: count, period, split, cache, models, totals. */
+	function monthlyTokensTitle(window, meta, tokensText) {
+		let title = t("window.tokens.title") + ": " + tokensText;
+		if (!window || window.key !== "monthly" || !meta || typeof meta !== "object") return title;
+		const period = meta.period && typeof meta.period === "object" ? meta.period : null;
+		const periodStart = period === null ? "" : periodDay(period.start);
+		const periodEnd = period === null ? "" : periodDay(period.end);
+		if (periodStart !== "" && periodEnd !== "") {
+			title += "\n" + t("window.period.text", { start: periodStart, end: periodEnd });
+		}
+		const workspace = meta.opencodeUsage && typeof meta.opencodeUsage === "object"
+			&& typeof meta.opencodeUsage.orgName === "string"
+			? meta.opencodeUsage.orgName.trim()
+			: "";
+		if (workspace !== "") title += "\n" + t("window.source.workspace", { name: workspace });
+		const totals = meta.totals && typeof meta.totals === "object" ? meta.totals : null;
+		if (totals !== null) {
+			const tokensIn = numberOf(totals.tokensIn);
+			const tokensOut = numberOf(totals.tokensOut);
+			if (tokensIn !== null && tokensOut !== null) {
+				const cached = numberOf(totals.tokensCached);
+				const cachedText = cached !== null && cached > 0 ? formatCompact(cached) : "";
+				title += "\n" + t(cachedText === "" ? "window.tokens.breakdown" : "window.tokens.breakdown.cached", {
+					in: formatCompact(tokensIn),
+					out: formatCompact(tokensOut),
+					...(cachedText === "" ? {} : { cached: cachedText })
+				});
+			}
+			const cacheHit = formatRate(totals.cacheHitRate);
+			if (cacheHit !== "") title += "\n" + t("window.tokens.cacheHit", { rate: cacheHit });
+			const models = modelsSummaryText(meta.models);
+			if (models !== "") title += "\n" + models;
+			const monthly = meta.monthly && typeof meta.monthly === "object" ? meta.monthly : null;
+			const remaining = monthly !== null ? formatCreditValue(monthly.remaining) : "";
+			const cap = monthly !== null ? formatCreditValue(monthly.cap) : "";
+			if (remaining !== "" && cap !== "") {
+				title += "\n" + t("window.credits.remaining", { remaining, cap });
+			}
+			const requests = numberOf(totals.requests);
+			if (requests !== null) {
+				const successRate = formatRate(totals.successRate);
+				title += "\n" + (successRate === ""
+					? t("window.tokens.requests", { requests: formatCompact(requests) })
+					: t("window.totals.text", { requests: formatCompact(requests), rate: successRate }));
+			}
+		}
+		return title;
+	}
+
+	/** Tooltip for a used/cap metric: absolute remainder and MCP tool split. */
+	function usageMetricTitle(window, usageText) {
+		if (usageText === "") return "";
+		const baseKey = window.unit === "credits"
+			? "window.credits.title"
+			: window.key === "mcp" ? "window.calls.title" : "window.usage.title";
+		const base = t(baseKey) + ": " + usageText;
+		const extras = [];
+		if (window.unit === "credits") {
+			const remaining = formatCreditValue(window.remaining);
+			if (remaining !== "") extras.push(t("window.credits.left", { remaining }));
+		}
+		if (Array.isArray(window.details)) {
+			for (const entry of window.details.slice(0, 4)) {
+				if (!entry || typeof entry.name !== "string" || entry.name === "") continue;
+				extras.push(t("window.mcp.detail", { name: entry.name, usage: formatCompact(entry.usage) }));
+			}
+		}
+		return extras.length === 0 ? base : base + "\n" + extras.join("\n");
+	}
+
+	// ── GLM seven-day stats ───────────────────────────────────────────
+	function glmStatsTokenText(meta) {
+		const usage = meta && typeof meta === "object" && meta.usage && typeof meta.usage === "object" ? meta.usage : null;
+		if (usage === null) return "";
+		const total = numberOf(usage.totalTokens);
+		return total !== null && total > 0 ? formatCompact(total) : "";
+	}
+
+	function glmStatsTip(meta) {
+		const usage = meta && typeof meta === "object" && meta.usage && typeof meta.usage === "object" ? meta.usage : null;
+		if (usage === null) return "";
+		const tokenText = glmStatsTokenText(meta);
+		if (tokenText === "") return "";
+		const days = numberOf(usage.rangeDays) ?? 7;
+		const lines = [t("glm.stats.range", { days })];
+		lines.push(t("window.tokens.title") + ": " + tokenText);
+		const totals = usage.totals && typeof usage.totals === "object" ? usage.totals : null;
+		const tokensIn = totals ? numberOf(totals.tokensIn) : null;
+		const tokensOut = totals ? numberOf(totals.tokensOut) : null;
+		if (tokensIn !== null && tokensOut !== null) {
+			const cached = numberOf(totals.tokensCached);
+			const cachedText = cached !== null && cached > 0 ? formatCompact(cached) : "";
+			lines.push(t(cachedText === "" ? "window.tokens.breakdown" : "window.tokens.breakdown.cached", {
+				in: formatCompact(tokensIn),
+				out: formatCompact(tokensOut),
+				...(cachedText === "" ? {} : { cached: cachedText })
+			}));
+		}
+		const cacheHit = formatRate(usage.cacheHitRate);
+		if (cacheHit !== "") lines.push(t("window.tokens.cacheHit", { rate: cacheHit }));
+		const offPeak = formatRate(usage.offPeakUsageRate);
+		if (offPeak !== "") lines.push(t("glm.stats.offPeakDetail", { rate: offPeak }));
+		const models = modelsSummaryText(usage.models);
+		if (models !== "") lines.push(models);
+		return lines.join("\n");
+	}
+
+	// ── plan, account, region and balance labels ──────────────────────
+	function accountNameOf(provider) {
+		const account = provider && provider.account;
+		const name = account && (account.name || account.id || account.ref);
+		return typeof name === "string" ? name.trim() : "";
+	}
+
+	function planNameOf(provider) {
+		const plan = provider && provider.plan;
+		if (typeof plan === "string") return plan.trim();
+		if (plan && typeof plan === "object") {
+			const name = plan.name || plan.label || plan.tier || plan.plan;
+			if (typeof name === "string") return name.trim();
+		}
+		return "";
+	}
+
+	/** Plan badge tooltip: raw plan name plus subscription product/cycle/renewal. */
+	function planTooltip(provider, planName) {
+		const subscription = provider && provider.meta && typeof provider.meta === "object"
+			&& provider.meta.subscription && typeof provider.meta.subscription === "object"
+			? provider.meta.subscription
+			: null;
+		if (subscription === null) return planName;
+		const parts = [];
+		if (typeof subscription.productName === "string" && subscription.productName.trim() !== "") {
+			parts.push(subscription.productName.trim());
+		}
+		const cycle = typeof subscription.billingCycle === "string" ? subscription.billingCycle.trim().toLowerCase() : "";
+		if (cycle === "monthly") parts.push(t("plan.monthly"));
+		else if (cycle === "yearly" || cycle === "annual") parts.push(t("plan.yearly"));
+		else if (cycle !== "") parts.push(cycle);
+		if (typeof subscription.nextRenewTime === "string" && subscription.nextRenewTime.length >= 10) {
+			parts.push(t("plan.renews", { date: subscription.nextRenewTime.slice(0, 10) }));
+		}
+		return parts.length === 0 ? planName : planName + " · " + parts.join(" · ");
+	}
+
+	/** GLM Code Plan version the card answered from ("zai" | "bigmodel" | "custom" | ""). */
+	function glmRegionKind(provider) {
+		if (!provider || provider.id !== "glm") return "";
+		const meta = provider.meta && typeof provider.meta === "object" ? provider.meta : {};
+		if (meta.regionKind === "zai" || meta.regionKind === "bigmodel" || meta.regionKind === "custom") return meta.regionKind;
+		const base = typeof meta.region === "string" ? meta.region.replace(/\/+$/, "") : "";
+		if (base === "https://api.z.ai") return "zai";
+		if (base === "https://open.bigmodel.cn") return "bigmodel";
+		return base === "" ? "" : "custom";
+	}
+
+	function glmRegionBase(provider) {
+		const meta = provider && provider.meta && typeof provider.meta === "object" ? provider.meta : {};
+		return typeof meta.region === "string" ? meta.region : "";
+	}
+
+	function glmRegionLabel(provider) {
+		const kind = glmRegionKind(provider);
+		if (kind === "") return "";
+		const region = t("region." + kind);
+		const base = glmRegionBase(provider);
+		return base === "" ? region : t("widget.region.title", { region, base });
+	}
+
+	function balanceTextOf(balance) {
+		return balance && numberOf(balance.amount) !== null ? formatMoney(balance.amount, balance.currency) : "";
+	}
+
+	function balanceTitleOf(provider, balance, delta) {
+		const text = balanceTextOf(balance);
+		if (delta) {
+			return t("balance.delta.title", {
+				from: formatMoney(delta.from, delta.currency),
+				to: formatMoney(delta.to, delta.currency)
+			});
+		}
+		const details = balance && balance.details && typeof balance.details === "object"
+			&& numberOf(balance.details.purchased) !== null
+			? t("balance.details.extra", {
+				purchased: formatMoney(balance.details.purchased, balance.currency),
+				free: formatMoney(numberOf(balance.details.free) ?? 0, balance.currency)
+			})
+			: "";
+		const source = balance && typeof balance.source === "string" ? balance.source : "";
+		return t("balance.title", { amount: text, source }) + (details === "" ? "" : " · " + details);
+	}
+
+	/** Snapshot the current balances keyed by provider id. */
+	function balancesFromProviders(providers) {
+		const out = {};
+		for (const provider of providers || []) {
+			const balance = provider && provider.balance;
+			if (!balance || numberOf(balance.amount) === null) continue;
+			out[provider.id] = {
+				amount: balance.amount,
+				currency: typeof balance.currency === "string" && balance.currency.length > 0 ? balance.currency : "USD"
+			};
+		}
+		return out;
+	}
+
+	/** Compare two balance snapshots and return only providers whose balance changed. */
+	function balanceDeltasBetween(previous, providers) {
+		const out = {};
+		for (const provider of providers || []) {
+			const balance = provider && provider.balance;
+			const before = previous && previous[provider.id];
+			if (!balance || numberOf(balance.amount) === null) continue;
+			if (!before || numberOf(before.amount) === null) continue;
+			const currency = typeof balance.currency === "string" && balance.currency.length > 0 ? balance.currency : "USD";
+			if (currency !== before.currency) continue;
+			const amount = Math.round((balance.amount - before.amount) * 100) / 100;
+			if (Math.abs(amount) < 0.005) continue;
+			out[provider.id] = { amount, currency, from: before.amount, to: balance.amount };
+		}
+		return out;
+	}
+
+	// ── collapse state ────────────────────────────────────────────────
+	const COLLAPSED_KEY = "dsh-provider-usage.desktop.collapsed";
+
+	function collapsedProviders() {
+		if (state.collapsed !== null) return state.collapsed;
+		const set = new Set();
+		try {
+			if (typeof localStorage !== "undefined" && localStorage !== null) {
+				const raw = localStorage.getItem(COLLAPSED_KEY);
+				const list = raw ? JSON.parse(raw) : [];
+				if (Array.isArray(list)) {
+					for (const id of list) {
+						if (typeof id === "string" && Object.prototype.hasOwnProperty.call(PROVIDER_INDEX, id)) set.add(id);
+					}
+				}
+			}
+		} catch (error) {
+			// A disabled or full storage loses only the remembered state.
+		}
+		state.collapsed = set;
+		return set;
+	}
+
+	function storeCollapsedProviders(set) {
+		state.collapsed = set;
+		try {
+			if (typeof localStorage !== "undefined" && localStorage !== null) {
+				localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...set]));
+			}
+		} catch (error) {
+			// Remembering the fold is a convenience, not a requirement.
+		}
+	}
+
+	function toggleProviderCollapsed(id) {
+		const next = new Set(collapsedProviders());
+		if (next.has(id)) next.delete(id);
+		else next.add(id);
+		storeCollapsedProviders(next);
+		return next.has(id);
+	}
+

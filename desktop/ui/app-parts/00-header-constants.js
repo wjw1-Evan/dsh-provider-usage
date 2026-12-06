@@ -4,6 +4,7 @@
 	"use strict";
 
 	const NATIVE = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dshDesktop);
+	const OPENCODE_CONSOLE_URL = "https://opencode.ai/console";
 	const PANEL = document.getElementById("panel");
 	const PROVIDERS_EL = document.getElementById("providers");
 	const STATUS_LINE = document.getElementById("status-line");
