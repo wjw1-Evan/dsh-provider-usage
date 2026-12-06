@@ -1,0 +1,21 @@
+{
+  "name": "dev-dsh-provider-usage",
+  "description": "Local dev marketplace for the dsh-provider-usage ZCode edition.",
+  "plugins": [
+    {
+      "name": "provider-usage-spike",
+      "source": "./provider-usage-spike",
+      "version": "0.1.3",
+      "description": "Feasibility spike: side-pane panel with sample provider quota bars, plus sample MCP tools.",
+      "description_i18n": {
+        "zh-CN": "可行性样板：侧栏面板渲染样例供应商配额条，并提供样例 MCP 工具。"
+      },
+      "displayName": "Provider Usage Spike",
+      "displayName_i18n": {
+        "zh-CN": "供应商用量样板"
+      },
+      "category": "developer-tools",
+      "componentTypes": ["mcp", "ui"]
+    }
+  ]
+}

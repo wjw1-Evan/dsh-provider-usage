@@ -1,0 +1,42 @@
+{
+  "name": "provider-usage-spike",
+  "version": "0.1.3",
+  "description": "Feasibility spike for bringing the dsh-multi-provider-usage quotas to ZCode: a side-pane panel that renders sample provider quota bars, plus sample MCP tools.",
+  "description_i18n": {
+    "en": "Feasibility spike for bringing the dsh-multi-provider-usage quotas to ZCode: a side-pane panel that renders sample provider quota bars, plus sample MCP tools.",
+    "zh-CN": "把 dsh-multi-provider-usage 的配额卡片移植到 ZCode 的可行性样板：侧栏面板渲染样例配额条，并提供样例 MCP 工具。"
+  },
+  "author": {
+    "name": "wjw1-Evan"
+  },
+  "keywords": [
+    "usage",
+    "quota",
+    "spike"
+  ],
+  "mcpServers": {
+    "spike": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${ZCODE_PLUGIN_ROOT}/server/server.mjs"
+      ]
+    }
+  },
+  "ui": {
+    "surfaces": [
+      {
+        "id": "spike",
+        "title": {
+          "zh-CN": "用量样板",
+          "en-US": "Usage Spike"
+        },
+        "icon": "gauge",
+        "server": "spike",
+        "resourceUri": "ui://provider-usage-spike/panel.html",
+        "availability": "session"
+      }
+    ]
+  },
+  "commands": "commands"
+}
