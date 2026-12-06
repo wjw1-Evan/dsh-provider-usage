@@ -1,5 +1,8 @@
 	window.dshRefresh = (force) => refreshUsage({ force: force !== false, manual: true });
 	window.dshOpenSettings = () => { openSettings(); };
+	window.dshCheckForUpdates = (force) => {
+		void checkForAppUpdate(force !== false, { manual: true });
+	};
 	window.dshSetManualSize = (enabled) => {
 		const manual = Boolean(enabled);
 		document.documentElement.classList.toggle("manual-size", manual);

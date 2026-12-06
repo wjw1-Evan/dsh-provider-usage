@@ -202,7 +202,7 @@ export function buildDesktopApp(options = {}) {
 
 	// Server, UI, and desktop helper modules.
 	copyFile(join(root, "desktop", "server.mjs"), join(resourceDir, "desktop", "server.mjs"));
-	for (const name of ["config.mjs", "credentials.mjs", "launch-agent.mjs", "paths.mjs", "runtime.mjs", "usage.mjs"]) {
+	for (const name of ["config.mjs", "credentials.mjs", "launch-agent.mjs", "paths.mjs", "runtime.mjs", "usage.mjs", "update.mjs", "update-runner.mjs"]) {
 		copyFile(join(root, "desktop", "lib", name), join(resourceDir, "desktop", "lib", name));
 	}
 	for (const name of ["index.html", "app.js", "style.css"]) {

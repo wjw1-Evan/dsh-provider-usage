@@ -34,6 +34,7 @@ export const parts = [
 	"15-settings-lifecycle.js",
 	"16-settings-dialog.js",
 	"17-events-boot.js",
+	"18-update.js",
 	"18-window-api.js",
 ];
 

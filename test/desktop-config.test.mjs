@@ -71,6 +71,7 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	assert.equal(defaults.refreshMs, DESKTOP_DEFAULTS.refreshMs);
 	assert.equal(defaults.cacheMs, DESKTOP_DEFAULTS.cacheMs);
 	assert.equal(defaults.panelMode, "floating");
+	assert.equal(defaults.updateCheck, true);
 	assert.deepEqual(defaults.providerOrder, ["opencode-go", "command-code", "glm"]);
 	assert.deepEqual(defaults.credentials, {});
 
@@ -85,6 +86,7 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 		opencodeGoBaseUrl: "https://example.com///",
 		glmBaseUrl: "https://glm.example///",
 		showBalances: false,
+		updateCheck: false,
 		credentials: { OPENCODE_GO_API_KEY: " secret ", "not a ref": "x", EMPTY: "" }
 	});
 	assert.equal(normalized.refreshMs, 15000);
@@ -97,16 +99,18 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	assert.equal(normalized.opencodeGoBaseUrl, "https://example.com");
 	assert.equal(normalized.glmBaseUrl, "https://glm.example");
 	assert.equal(normalized.showBalances, false);
+	assert.equal(normalized.updateCheck, false);
 	assert.deepEqual(normalized.credentials, { OPENCODE_GO_API_KEY: "secret" });
 });
 
 test("settings patches are whitelisted and credentials are never writable through the API", () => {
-	const current = normalizeDesktopConfig({ showBalances: true });
+	const current = normalizeDesktopConfig({ showBalances: true, updateCheck: true });
 	const next = applyDesktopSettings(current, {
 		opencodeGoEnabled: false,
 		refreshMs: 90000,
 		panelMode: "desktop",
 		showBalances: "no",
+		updateCheck: false,
 		credentials: { OPENCODE_GO_API_KEY: "stolen" },
 		notAField: true
 	});
@@ -114,6 +118,7 @@ test("settings patches are whitelisted and credentials are never writable throug
 	assert.equal(next.refreshMs, 90000);
 	assert.equal(next.panelMode, "desktop");
 	assert.equal(next.showBalances, true, "wrong type is ignored");
+	assert.equal(next.updateCheck, false);
 	assert.deepEqual(next.credentials, current.credentials);
 	assert.equal(Object.hasOwn(next, "notAField"), false);
 });

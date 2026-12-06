@@ -48,6 +48,7 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	locale: "auto",
 	panelMode: "floating",
 	showBalances: true,
+	updateCheck: true,
 	// Non-secret settings only; never returned by /api/settings.
 	credentials: {}
 });
@@ -57,7 +58,8 @@ const BOOLEAN_KEYS = new Set([
 	"opencodeConsoleEnabled",
 	"commandCodeEnabled",
 	"glmEnabled",
-	"showBalances"
+	"showBalances",
+	"updateCheck"
 ]);
 
 const STRING_KEYS = new Set([
@@ -231,6 +233,7 @@ export function normalizeDesktopConfig(raw) {
 		locale: ["auto", "zh", "en"].includes(locale) ? locale : defaults.locale,
 		panelMode: panelMode === "desktop" ? "desktop" : "floating",
 		showBalances: typeof input.showBalances === "boolean" ? input.showBalances : defaults.showBalances,
+		updateCheck: typeof input.updateCheck === "boolean" ? input.updateCheck : defaults.updateCheck,
 		credentials: normalizeCredentials(input.credentials)
 	};
 }

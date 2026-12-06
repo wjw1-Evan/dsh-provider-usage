@@ -23,6 +23,11 @@
 		// used to animate a changed balance and float its delta chip.
 		collapsed: null,
 		balances: {},
-		pendingDeltas: {}
+		pendingDeltas: {},
+		update: null,
+		updatePhase: "idle",
+		updateError: null,
+		updateConfirmTimer: null,
+		updatePollTimer: null
 	};
 

@@ -36,6 +36,10 @@ extension AppDelegate {
 		settingsItem = settings
 		menu.addItem(settings)
 
+		let update = menuItem(localized("检查更新…", "Check for Updates…"), #selector(checkForUpdates))
+		updateItem = update
+		menu.addItem(update)
+
 		let size = menuItem(localized("恢复默认大小", "Reset Window Size"), #selector(resetWindowSize))
 		sizeItem = size
 		menu.addItem(size)
@@ -76,6 +80,7 @@ extension AppDelegate {
 		let serverReady = serverPort != nil && webView?.url != nil
 		refreshItem?.isEnabled = serverReady
 		settingsItem?.isEnabled = true
+		updateItem?.isEnabled = serverReady
 		sizeItem?.isEnabled = manualSize
 		restartItem?.isEnabled = true
 	}
@@ -99,6 +104,11 @@ extension AppDelegate {
 	@objc private func openSettings() {
 		showPanel()
 		webView?.evaluateJavaScript("window.dshOpenSettings && window.dshOpenSettings()", completionHandler: nil)
+	}
+
+	@objc private func checkForUpdates() {
+		showPanel()
+		webView?.evaluateJavaScript("window.dshCheckForUpdates && window.dshCheckForUpdates(true)", completionHandler: nil)
 	}
 
 	@objc private func resetWindowSize() {

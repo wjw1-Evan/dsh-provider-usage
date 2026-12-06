@@ -37,6 +37,7 @@ import "./client-update.test.mjs";
 import "./client-min.test.mjs";
 import "./session.test.mjs";
 import "./desktop-config.test.mjs";
+import "./desktop-update.test.mjs";
 import "./desktop-usage.test.mjs";
 import "./desktop-server.test.mjs";
 import "./desktop-install.test.mjs";

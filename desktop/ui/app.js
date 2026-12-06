@@ -37,6 +37,11 @@
 	const LAUNCH_TOGGLE = document.getElementById("launch-toggle");
 	const LAUNCH_NOTE = document.getElementById("launch-note");
 	const CREDENTIAL_NOTE = document.getElementById("credential-note");
+	const UPDATE_BADGE = document.getElementById("update-badge");
+	const UPDATE_TOGGLE = document.getElementById("update-toggle");
+	const UPDATE_VERSION = document.getElementById("update-version");
+	const UPDATE_STATUS = document.getElementById("update-status");
+	const UPDATE_CHECK = document.getElementById("update-check");
 	const TOAST = document.getElementById("toast");
 
 	const PROVIDER_META = [
@@ -194,6 +199,36 @@
 			"settings.credentialOverrides": "已配置 {count} 个密钥覆盖。",
 			"settings.credentialStore": "正在使用 DSH 密钥库或环境变量。",
 			"settings.browserOnly": "浏览器预览中无法更改面板位置。",
+			"settings.updates": "更新",
+			"settings.updateCurrent": "当前版本",
+			"settings.updateCheck": "自动检查更新",
+			"settings.updateCheckHint": "启动时检查 npm；发现新版本后由你确认安装。",
+			"settings.updateCheckNow": "立即检查",
+			"settings.updateIdle": "启动时自动检查更新。",
+			"update.available": "v{v}",
+			"update.availableTitle": "新版本 v{v} 可用；点击更新",
+			"update.confirm": "确认更新",
+			"update.confirm.title": "再次点击确认更新到 v{v}；应用会重新构建并重启",
+			"update.running": "更新中…",
+			"update.running.title": "正在下载、校验并构建 v{v}，完成后应用会自动重启",
+			"update.failed": "更新失败",
+			"update.failed.title": "更新失败：{error}",
+			"update.checking": "检查中…",
+			"update.upToDate": "已是最新版本 v{v}",
+			"update.checkFailed": "无法检查更新：{error}",
+			"update.started": "正在更新到 v{v}，应用会自动重启",
+			"update.restarting": "更新完成，应用正在重启…",
+			"update.devBuild": "当前是开发版，不能自动替换；请在检出目录运行 npm run desktop:install。",
+			"update.noBuildTools": "需要 Xcode Command Line Tools 才能构建更新。请先运行 xcode-select --install。",
+			"update.bundleMismatch": "运行版本与已安装版本不一致，请先重新安装 app。",
+			"update.inProgress": "已有更新正在进行。",
+			"update.unsupported": "当前安装不支持自动更新：{reason}",
+			"update.error.update-check-failed": "检查更新失败：{message}",
+			"update.error.update-not-available": "该版本已不是最新版本，请重新检查。",
+			"update.error.update-in-progress": "已有更新正在进行。",
+			"update.error.update-unsupported": "当前安装不支持自动更新。",
+			"update.error.version-invalid": "更新版本无效。",
+			"update.error.update-failed": "更新失败：{message}",
 			"locale.auto": "跟随系统",
 			"locale.zh": "中文",
 			"locale.en": "English",
@@ -344,6 +379,36 @@
 			"settings.credentialOverrides": "{count} credential override(s) configured.",
 			"settings.credentialStore": "Using the DSH credential store or environment variables.",
 			"settings.browserOnly": "Panel position can only be changed in the desktop app.",
+			"settings.updates": "Updates",
+			"settings.updateCurrent": "Current version",
+			"settings.updateCheck": "Check automatically",
+			"settings.updateCheckHint": "Checks npm at launch; you confirm before installing.",
+			"settings.updateCheckNow": "Check now",
+			"settings.updateIdle": "Updates are checked automatically at launch.",
+			"update.available": "v{v}",
+			"update.availableTitle": "Version v{v} is available; click to update",
+			"update.confirm": "Confirm update",
+			"update.confirm.title": "Click again to update to v{v}; the app will rebuild and restart",
+			"update.running": "Updating…",
+			"update.running.title": "Downloading, verifying and building v{v}; the app will restart when done",
+			"update.failed": "Update failed",
+			"update.failed.title": "Update failed: {error}",
+			"update.checking": "Checking…",
+			"update.upToDate": "Up to date (v{v})",
+			"update.checkFailed": "Could not check for updates: {error}",
+			"update.started": "Updating to v{v}; the app will restart",
+			"update.restarting": "Update installed; the app is restarting…",
+			"update.devBuild": "This is a development build; run npm run desktop:install from the checkout to update.",
+			"update.noBuildTools": "Xcode Command Line Tools are required to build updates. Run xcode-select --install first.",
+			"update.bundleMismatch": "The running and installed versions differ; reinstall the app first.",
+			"update.inProgress": "An update is already running.",
+			"update.unsupported": "This installation cannot update automatically: {reason}",
+			"update.error.update-check-failed": "Could not check for updates: {message}",
+			"update.error.update-not-available": "That version is no longer the latest; check again.",
+			"update.error.update-in-progress": "An update is already running.",
+			"update.error.update-unsupported": "This installation cannot update automatically.",
+			"update.error.version-invalid": "The update version is invalid.",
+			"update.error.update-failed": "Update failed: {message}",
 			"locale.auto": "System",
 			"locale.zh": "中文",
 			"locale.en": "English",
@@ -379,7 +444,12 @@
 		// used to animate a changed balance and float its delta chip.
 		collapsed: null,
 		balances: {},
-		pendingDeltas: {}
+		pendingDeltas: {},
+		update: null,
+		updatePhase: "idle",
+		updateError: null,
+		updateConfirmTimer: null,
+		updatePollTimer: null
 	};
 
 	function t(key, vars) {
@@ -445,6 +515,7 @@
 		locale = lang === "zh" ? "zh-CN" : "en-US";
 		document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 		applyStaticStrings();
+		renderUpdate();
 	}
 
 	function applyStaticStrings() {
@@ -2162,6 +2233,11 @@
 		selectValue(CACHE_SELECT, config.cacheMs);
 		SHOW_BALANCES.checked = config.showBalances !== false;
 		LOCALE_SELECT.value = normalizeLocale(config.locale);
+		if (UPDATE_TOGGLE) UPDATE_TOGGLE.checked = config.updateCheck !== false;
+		if (UPDATE_VERSION) {
+			const app = state.settings && state.settings.app ? state.settings.app : null;
+			UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
+		}
 
 		const modeInputs = document.getElementsByName("panelMode");
 		const panelMode = normalizePanelMode(config.panelMode);
@@ -2177,6 +2253,7 @@
 			: t("settings.credentialStore");
 
 		updateLaunchUI();
+		renderUpdateSettings();
 	}
 
 	function updateProviderNotes() {
@@ -2252,6 +2329,7 @@
 			cacheMs: Number(CACHE_SELECT.value),
 			panelMode: normalizePanelMode(modeInput && NATIVE ? modeInput.value : state.config.panelMode),
 			showBalances: SHOW_BALANCES.checked,
+			updateCheck: UPDATE_TOGGLE.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
 
@@ -2326,6 +2404,10 @@
 			if (event.target === SETTINGS_EL) closeSettings();
 		});
 		LAUNCH_TOGGLE.addEventListener("change", onLaunchToggle);
+		if (UPDATE_BADGE) UPDATE_BADGE.addEventListener("click", onUpdateBadgeClick);
+		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {
+			void checkForAppUpdate(true, { manual: true });
+		});
 		PROVIDER_OPENCODE.addEventListener("change", updateProviderNotes);
 		PROVIDER_COMMAND.addEventListener("change", updateProviderNotes);
 		PROVIDER_GLM.addEventListener("change", updateProviderNotes);
@@ -2380,6 +2462,7 @@
 
 		await loadSettings();
 		await refreshUsage({ force: true });
+		maybeAutoCheckUpdates();
 
 		if (document.fonts && document.fonts.ready) {
 			document.fonts.ready.then(nativePostHeight).catch(() => {});
@@ -2387,8 +2470,224 @@
 		nativePostHeight();
 	}
 
+	// ── app-only update badge and settings ────────────────────────────
+	//
+	// The macOS app checks npm for a newer dsh-multi-provider-usage release and
+	// can hand the published package to its own installer. The DSH widget has a
+	// separate update flow and is intentionally not involved here.
+
+	function updateReasonText(reason) {
+		if (reason === "development-build" || reason === "app-not-installed") return t("update.devBuild");
+		if (reason === "bundle-version-mismatch") return t("update.bundleMismatch");
+		if (reason === "build-tools-missing") return t("update.noBuildTools");
+		if (reason === "update-in-progress") return t("update.inProgress");
+		if (reason === "unsupported-platform") return t("update.unsupported", { reason: reason });
+		return typeof reason === "string" ? reason : "";
+	}
+
+	function updateErrorMessage(code, fallback) {
+		const key = "update.error." + (typeof code === "string" && code !== "" ? code : "update-failed");
+		const label = t(key, { message: fallback || "" });
+		return label === key ? (fallback || t("update.failed")) : label;
+	}
+
+	function renderUpdateSettings() {
+		if (!UPDATE_VERSION) return;
+		const app = state.settings && state.settings.app ? state.settings.app : null;
+		UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
+		if (UPDATE_TOGGLE && state.config) UPDATE_TOGGLE.checked = state.config.updateCheck !== false;
+		const data = state.update;
+		let status = "";
+		if (state.updatePhase === "checking") status = t("update.checking");
+		else if (state.updatePhase === "running") status = t("update.running.title", { v: data && data.latest ? data.latest : "" });
+		else if (state.updatePhase === "failed") status = t("update.failed.title", { error: state.updateError || t("update.failed") });
+		else if (data && data.available) {
+			status = data.canApply
+				? t("update.availableTitle", { v: data.latest })
+				: t("update.unsupported", { reason: updateReasonText(data.reason) });
+		} else if (data && data.error) {
+			status = t("update.checkFailed", { error: data.error.message || data.error.code || "" });
+		} else if (data && data.checkedAt) {
+			status = t("update.upToDate", { v: data.current || "" });
+		} else {
+			status = t("settings.updateIdle");
+		}
+		if (UPDATE_STATUS) UPDATE_STATUS.textContent = status;
+		if (UPDATE_CHECK) UPDATE_CHECK.disabled = state.updatePhase === "checking" || state.updatePhase === "running";
+	}
+
+	function renderUpdate() {
+		const data = state.update;
+		const phase = state.updatePhase;
+		const available = Boolean(data && data.available);
+		const visible = available || phase === "confirm" || phase === "running" || phase === "failed";
+		if (UPDATE_BADGE) {
+			UPDATE_BADGE.hidden = !visible;
+			if (!visible) {
+				UPDATE_BADGE.textContent = "";
+				UPDATE_BADGE.title = "";
+				UPDATE_BADGE.setAttribute("data-phase", "idle");
+			} else {
+				let text = "";
+				let title = "";
+				if (phase === "confirm") {
+					text = t("update.confirm");
+					title = t("update.confirm.title", { v: data.latest });
+				} else if (phase === "running") {
+					text = t("update.running");
+					title = t("update.running.title", { v: data.latest });
+				} else if (phase === "failed") {
+					text = t("update.failed");
+					title = t("update.failed.title", { error: state.updateError || t("update.failed") });
+				} else {
+					text = t("update.available", { v: data.latest });
+					title = data.canApply
+						? t("update.availableTitle", { v: data.latest })
+						: t("update.unsupported", { reason: updateReasonText(data.reason) });
+				}
+				UPDATE_BADGE.textContent = text;
+				UPDATE_BADGE.title = title;
+				UPDATE_BADGE.setAttribute("data-phase", phase);
+				UPDATE_BADGE.setAttribute("aria-label", title || text);
+			}
+		}
+		renderUpdateSettings();
+		nativePostHeight();
+	}
+
+	async function checkForAppUpdate(force, options) {
+		const manual = Boolean(options && options.manual);
+		if (state.updatePhase === "running") return;
+		state.updatePhase = "checking";
+		state.updateError = null;
+		renderUpdate();
+		try {
+			const data = await api("/api/update" + (force ? "?refresh=1" : ""));
+			state.update = data;
+			const job = data && data.job ? data.job : null;
+			if (job && job.phase === "failed") {
+				state.updatePhase = "failed";
+				state.updateError = job.message || t("update.failed");
+			} else {
+				state.updatePhase = data && data.available ? "available" : "idle";
+				state.updateError = data && data.error ? (data.error.message || data.error.code || "") : null;
+			}
+			if (manual) {
+				if (state.updatePhase === "failed") showToast(t("update.failed.title", { error: state.updateError }));
+				else if (data && data.available) showToast(t("update.availableTitle", { v: data.latest }));
+				else if (data && data.error) showToast(t("update.checkFailed", { error: data.error.message || data.error.code || "" }));
+				else showToast(t("update.upToDate", { v: data && data.current ? data.current : "" }));
+			}
+		} catch (error) {
+			state.updatePhase = "idle";
+			state.updateError = error && error.message ? error.message : String(error);
+			if (manual) showToast(t("update.checkFailed", { error: state.updateError }));
+		} finally {
+			renderUpdate();
+		}
+	}
+
+	function onUpdateBadgeClick() {
+		if (state.updatePhase === "running") return;
+		if (state.updatePhase === "confirm") {
+			void applyAppUpdate();
+			return;
+		}
+		if (state.updatePhase === "failed") {
+			void checkForAppUpdate(true, { manual: true });
+			return;
+		}
+		const data = state.update;
+		if (!data || !data.available) return;
+		if (!data.canApply) {
+			showToast(updateReasonText(data.reason));
+			openSettings();
+			return;
+		}
+		state.updatePhase = "confirm";
+		state.updateError = null;
+		if (state.updateConfirmTimer) clearTimeout(state.updateConfirmTimer);
+		state.updateConfirmTimer = setTimeout(() => {
+			state.updateConfirmTimer = null;
+			if (state.updatePhase === "confirm") {
+				state.updatePhase = "available";
+				renderUpdate();
+			}
+		}, 8000);
+		renderUpdate();
+	}
+
+	async function applyAppUpdate() {
+		const data = state.update;
+		if (!data || !data.available || !data.latest) return;
+		if (state.updatePhase === "running") return;
+		state.updatePhase = "running";
+		state.updateError = null;
+		if (state.updateConfirmTimer) {
+			clearTimeout(state.updateConfirmTimer);
+			state.updateConfirmTimer = null;
+		}
+		renderUpdate();
+		try {
+			await api("/api/update", { method: "POST", body: { version: data.latest, confirm: true } });
+			showToast(t("update.started", { v: data.latest }));
+			startUpdatePoll();
+		} catch (error) {
+			// A local HTTP failure while the installer replaces the app usually
+			// means the server went away; keep polling instead of claiming failure.
+			if (error && typeof error.status === "number") {
+				const code = error.payload && error.payload.error ? error.payload.error : "update-failed";
+				state.updatePhase = "failed";
+				state.updateError = updateErrorMessage(code, error.message || "");
+				showToast(t("update.failed.title", { error: state.updateError }));
+				renderUpdate();
+			} else {
+				state.updatePhase = "running";
+				showToast(t("update.restarting"));
+				startUpdatePoll();
+			}
+		}
+	}
+
+	function startUpdatePoll() {
+		if (state.updatePollTimer) clearTimeout(state.updatePollTimer);
+		state.updatePollTimer = setTimeout(async () => {
+			state.updatePollTimer = null;
+			if (state.updatePhase !== "running") return;
+			try {
+				const data = await api("/api/update");
+				state.update = data;
+				const job = data && data.job ? data.job : null;
+				if (job && job.phase === "failed") {
+					state.updatePhase = "failed";
+					state.updateError = job.message || t("update.failed");
+					showToast(t("update.failed.title", { error: state.updateError }));
+					renderUpdate();
+					return;
+				}
+				if (job && job.phase === "installed") showToast(t("update.restarting"));
+				startUpdatePoll();
+			} catch (error) {
+				// The old server disappears while the installer replaces the app.
+				// Keep polling until the page is torn down or the new app appears.
+				startUpdatePoll();
+			}
+		}, 2000);
+	}
+
+	function maybeAutoCheckUpdates() {
+		if (!NATIVE) return;
+		const app = state.settings && state.settings.app ? state.settings.app : null;
+		if (!app || !app.installed) return;
+		if (state.config && state.config.updateCheck === false) return;
+		void checkForAppUpdate(false);
+	}
+
 	window.dshRefresh = (force) => refreshUsage({ force: force !== false, manual: true });
 	window.dshOpenSettings = () => { openSettings(); };
+	window.dshCheckForUpdates = (force) => {
+		void checkForAppUpdate(force !== false, { manual: true });
+	};
 	window.dshSetManualSize = (enabled) => {
 		const manual = Boolean(enabled);
 		document.documentElement.classList.toggle("manual-size", manual);

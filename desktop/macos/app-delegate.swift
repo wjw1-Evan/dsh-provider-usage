@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 	var toggleItem: NSMenuItem?
 	var refreshItem: NSMenuItem?
 	var settingsItem: NSMenuItem?
+	var updateItem: NSMenuItem?
 	var sizeItem: NSMenuItem?
 	var restartItem: NSMenuItem?
 	var quitItem: NSMenuItem?

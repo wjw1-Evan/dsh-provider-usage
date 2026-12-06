@@ -52,6 +52,7 @@
 				</span>
 			</span>
 			<span class="footer-badges">
+				<button class="badge badge-update" id="update-badge" type="button" hidden></button>
 				<span class="badge badge-stale" id="stale-badge" hidden data-i18n="status.cached">Cached</span>
 				<span class="status-dot" id="status-dot" aria-hidden="true"></span>
 				<span class="resize-grip" id="resize-grip" aria-hidden="true" data-i18n-aria="action.resize"></span>
@@ -124,6 +125,20 @@
 							<span class="switch-text"><strong data-i18n="settings.launchAtLogin">Open at login</strong><small id="launch-note"></small></span>
 							<input class="switch" type="checkbox" id="launch-toggle">
 						</label>
+					</fieldset>
+
+					<fieldset class="settings-group">
+						<legend data-i18n="settings.updates">Updates</legend>
+						<div class="field-row">
+							<span data-i18n="settings.updateCurrent">Current version</span>
+							<code id="update-version">—</code>
+						</div>
+						<label class="switch-row">
+							<span class="switch-text"><strong data-i18n="settings.updateCheck">Check automatically</strong><small data-i18n="settings.updateCheckHint"></small></span>
+							<input class="switch" type="checkbox" id="update-toggle">
+						</label>
+						<p class="settings-hint" id="update-status"></p>
+						<button class="button button-ghost" id="update-check" type="button" data-i18n="settings.updateCheckNow">Check now</button>
 					</fieldset>
 
 					<fieldset class="settings-group">

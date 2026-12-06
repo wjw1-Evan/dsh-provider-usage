@@ -947,6 +947,38 @@ html.native .resize-grip {
 	background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
 
+button.badge-update {
+	border: 0;
+	color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
+	cursor: pointer;
+	font-family: inherit;
+}
+
+button.badge-update:hover {
+	background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+button.badge-update:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+button.badge-update[data-phase="confirm"] {
+	color: var(--warn);
+	background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+button.badge-update[data-phase="running"] {
+	opacity: 0.75;
+	cursor: progress;
+}
+
+button.badge-update[data-phase="failed"] {
+	color: var(--danger);
+	background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
 /* Instant, click-pinnable detail popovers. The background is opaque so the
    panel's glass layer and the card behind it never wash the text out. */
 .instant-tip {

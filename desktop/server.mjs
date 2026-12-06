@@ -11,6 +11,8 @@
  *   GET  /api/settings               redacted settings + login-item state
  *   POST /api/settings               whitelisted settings patch
  *   POST /api/launch-at-login        { enabled: boolean }
+ *   GET  /api/update[?refresh=1]     app-only npm update check / job state
+ *   POST /api/update                 { version, confirm: true }
  *
  * The API never returns credential values. Every /api request must carry
  * the per-launch bearer token (`Authorization: Bearer …`) that the Swift
@@ -29,8 +31,9 @@ import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyDesktopSettings, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
+import { createUpdateService } from "./lib/update.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
-import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath } from "./lib/paths.mjs";
+import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath } from "./lib/paths.mjs";
 import { readRuntime } from "./lib/runtime.mjs";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
@@ -165,6 +168,7 @@ async function readJsonBody(request) {
  *   uiDir?: string,
  *   version?: string,
  *   collector?: any,
+ *   update?: any,
  *   appPath?: string,
  *   onConfigChange?: (config: any) => void,
  *   token?: string
@@ -195,6 +199,15 @@ export function createDesktopServer(options = {}) {
 		fetchImpl: options.fetchImpl,
 		now: options.now,
 		createResolver: options.createResolver
+	});
+	const update = options.update ?? createUpdateService({
+		home,
+		env,
+		version,
+		appPath,
+		runtime,
+		fetchImpl: options.fetchImpl,
+		now: options.now
 	});
 
 	/** @type {import("node:http").Server | null} */
@@ -232,6 +245,10 @@ export function createDesktopServer(options = {}) {
 				path: appPath,
 				configPath: desktopConfigPath({ home, env }),
 				logPath: desktopLogPath({ home, env }),
+				runtimePath: desktopRuntimePath({ home, env }),
+				nodePath: runtime?.nodePath ?? process.execPath,
+				nodeKind: runtime?.nodeKind ?? (process.versions.electron ? "electron" : "node"),
+				bundleVersion: runtime?.version ?? null,
 				serverPid: process.pid,
 				node: process.version,
 				platform: process.platform
@@ -450,6 +467,44 @@ export function createDesktopServer(options = {}) {
 			return;
 		}
 
+		if (pathname === "/api/update") {
+			if (request.method === "GET") {
+				const force = url.searchParams.get("refresh") === "1";
+				if (force || !update.hasChecked()) await update.check(force);
+				sendJson(response, 200, update.status());
+				return;
+			}
+			// HEAD reaches here too: answer instead of leaving the request hanging.
+			if (request.method !== "POST") {
+				sendJson(response, 405, { error: "method-not-allowed" });
+				return;
+			}
+			if (!postGuard()) return;
+			const body = await readJsonBody(request);
+			if (body.error !== undefined) {
+				sendJson(response, body.status ?? 400, { error: body.error });
+				return;
+			}
+			if (!isRecord(body.value) || typeof body.value.version !== "string" || body.value.confirm !== true) {
+				sendJson(response, 400, { error: "update-confirm-required", message: "The update request needs a version and explicit confirmation." });
+				return;
+			}
+			try {
+				const result = await update.apply(body.value.version);
+				sendJson(response, 202, result);
+			} catch (error) {
+				const status = Number.isInteger(error?.status) ? error.status : 500;
+				const code = typeof error?.code === "string" ? error.code : "update-failed";
+				const details = isRecord(error?.details) ? error.details : {};
+				sendJson(response, status, {
+					error: code,
+					message: error instanceof Error ? error.message : String(error),
+					...details
+				});
+			}
+			return;
+		}
+
 		if (isApi) {
 			sendJson(response, 404, { error: "not-found" });
 			return;
@@ -539,7 +594,7 @@ export function createDesktopServer(options = {}) {
 		return listenerPort === null ? null : "http://127.0.0.1:" + listenerPort;
 	}
 
-	return { server, start, stop, url, token, collector, settingsPayload, loginState };
+	return { server, start, stop, url, token, collector, update, settingsPayload, loginState };
 }
 
 /**

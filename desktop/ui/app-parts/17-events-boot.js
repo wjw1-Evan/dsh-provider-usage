@@ -19,6 +19,10 @@
 			if (event.target === SETTINGS_EL) closeSettings();
 		});
 		LAUNCH_TOGGLE.addEventListener("change", onLaunchToggle);
+		if (UPDATE_BADGE) UPDATE_BADGE.addEventListener("click", onUpdateBadgeClick);
+		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {
+			void checkForAppUpdate(true, { manual: true });
+		});
 		PROVIDER_OPENCODE.addEventListener("change", updateProviderNotes);
 		PROVIDER_COMMAND.addEventListener("change", updateProviderNotes);
 		PROVIDER_GLM.addEventListener("change", updateProviderNotes);
@@ -73,6 +77,7 @@
 
 		await loadSettings();
 		await refreshUsage({ force: true });
+		maybeAutoCheckUpdates();
 
 		if (document.fonts && document.fonts.ready) {
 			document.fonts.ready.then(nativePostHeight).catch(() => {});

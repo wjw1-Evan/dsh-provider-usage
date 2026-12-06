@@ -134,7 +134,7 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
   不修改 DSH 安装文件。
 - **中英文 UI** — 通过 DSH locale 服务。
-- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。它读取与插件相同的凭据库，并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 近 7 天统计与重置卡、实时峰谷标记、折叠、即时且可点击固定的提示）；故障转移状态和更新徽章这类仅 DSH 可用的控制仍留在插件中。见 [macOS 桌面版](#macos-桌面版)。
+- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。它读取与插件相同的凭据库，并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 近 7 天统计与重置卡、实时峰谷标记、折叠、即时且可点击固定的提示）；故障转移状态和插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
 
@@ -187,7 +187,7 @@ npm run desktop:install
 包发布到 npm 后也可以：
 
 ```bash
-npx dsh-provider-usage-desktop install
+npx dsh-multi-provider-usage install
 ```
 
 安装器会编译并做 ad-hoc 签名，把应用装到
@@ -214,7 +214,7 @@ npx dsh-provider-usage-desktop install
 默认面板位置是「悬浮在窗口上方」：始终位于普通窗口之上，跟随切换 Space，也能
 显示在全屏应用的 Space 上。**设置 → 外观 → 面板位置 → 贴在桌面上**会把面板
 放到桌面图标层：位于普通窗口之后、壁纸之上。设置面板还可切换服务商、刷新频率、
-缓存时长、余额显示、语言和登录启动；改动立即生效，并保存在 `desktop.json`
+缓存时长、余额显示、语言、自动检查更新和登录启动；改动立即生效，并保存在 `desktop.json`
 （0600）里。每个配额窗口显示两条进度条：上方是实际用量，下方是时间轨道——
 灰色为已流逝，蓝色为按该窗口剩余时间计算的预计剩余；悬停可对比两者，
 页脚图例标明了颜色。重置倒计时位于百分比前面，二者共用右侧一行；
@@ -226,6 +226,14 @@ npx dsh-provider-usage-desktop install
 余额低于或等于 5 时变琥珀色、低于或等于 1 时变红；余额变化会从旧值滚动到
 新值并浮出增减标记；GLM 与 Command Code 卡片还带一个按北京时间计算的
 实时高峰/非高峰标记。
+
+**自动更新** — app 启动时会检查 npm 上是否有更新的
+`dsh-multi-provider-usage`（也可在**设置 → 更新 → 立即检查**手动检查；自动检查
+可在同一处关闭）。有新版时页脚出现版本徽标；第一次点击确认，第二次点击开始
+更新：下载已发布的 npm tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
+`desktop/cli.mjs install` 重新构建和替换，最后自动打开新 app。这条路径只更新
+app，不会安装或修改 DSH 插件。构建仍需要 Node 18+ 与 Xcode Command Line Tools；
+缺少时 app 会提示并保持当前版本运行。当前版本不包含预构建 app 资产，也不会静默安装。
 
 <img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
 
@@ -626,7 +634,7 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 | bundle patch | `cordis.patch.yml` | 插入 profile 条目 |
 | 桌面外壳 | `desktop/macos/*.swift` | AppKit 状态栏、悬浮面板、WebKit 宿主；启动并守护本地服务。`main.swift` 只放入口，其余按职责拆分（app-delegate、launch-plan、status-item、panel-window、panel-resize、web-view、token-bridge、server-process、shell-support），由 `desktop/build.mjs` 作为一个模块编译 |
 | 桌面宿主 | `desktop/server.mjs` | 回环 JSON 接口与静态面板 UI；复用服务商适配器 |
-| 桌面辅助 | `desktop/lib/*.mjs` | 路径、设置、凭据、登录项、运行时、独立用量缓存 |
+| 桌面辅助 | `desktop/lib/*.mjs` | 路径、设置、凭据、登录项、运行时、独立用量缓存、app 专属更新器 |
 | 桌面构建/安装 | `desktop/build.mjs`、`desktop/install.mjs`、`desktop/cli.mjs` | Swift 构建、应用安装、LaunchAgent、CLI |
 | 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板；`app.js` 与 `style.css` 由 `scripts/build-desktop-ui.mjs` 按 `desktop/ui/app-parts/*`、`desktop/ui/style-parts/*` 顺序拼接生成 |
 
@@ -665,7 +673,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 502 个测试（其中 144 个是服务商自动切换的边界、健康状态与持久化用例）。
+调用 macOS API。共 514 个测试（其中 144 个是服务商自动切换的边界、健康状态与持久化用例）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

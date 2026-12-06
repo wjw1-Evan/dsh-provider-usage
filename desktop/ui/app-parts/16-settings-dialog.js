@@ -36,6 +36,7 @@
 			cacheMs: Number(CACHE_SELECT.value),
 			panelMode: normalizePanelMode(modeInput && NATIVE ? modeInput.value : state.config.panelMode),
 			showBalances: SHOW_BALANCES.checked,
+			updateCheck: UPDATE_TOGGLE.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
 

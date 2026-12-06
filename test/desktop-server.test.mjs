@@ -204,6 +204,7 @@ test("every route answers a HEAD request instead of leaving it hanging", async (
 		["/api/settings", 405],
 		["/api/launch-at-login", 405],
 		["/api/usage", 405],
+		["/api/update", 405],
 		["/api/not-here", 404],
 		["/", 200],
 		["/app.js", 200]
@@ -267,6 +268,11 @@ test("settings redact credentials and POSTs require the desktop header", async (
 	assert.equal(settings.json.config.credentialOverrideCount, 0);
 	assert.equal(settings.json.launchAtLogin.appInstalled, false);
 	assert.equal(settings.json.app.version, "9.9.9-test");
+	assert.equal(settings.json.app.runtimePath, join(home, ".dsh-provider-usage", "runtime.json"));
+	assert.equal(settings.json.app.bundleVersion, null);
+	assert.equal(typeof settings.json.app.nodePath, "string");
+	assert.equal(typeof settings.json.app.nodeKind, "string");
+	assert.equal(settings.json.config.updateCheck, true);
 	assert.equal(settings.json.file, desktopConfigPath({ home, env: {} }));
 
 	const noHeader = await request(port, "/api/settings", {
@@ -301,6 +307,91 @@ test("settings redact credentials and POSTs require the desktop header", async (
 	const file = desktopConfigPath({ home, env: {} });
 	assert.equal(readFileSync(file, "utf8").includes("must-not-be-written"), false);
 	assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+test("the app update route checks and applies behind the existing auth guards", async (t) => {
+	const calls = { check: 0, apply: [] };
+	const payload = {
+		current: "0.17.0",
+		latest: "0.18.0",
+		available: true,
+		checkedAt: "2026-12-06T10:00:00.000Z",
+		error: null,
+		canApply: true,
+		reason: null,
+		job: null
+	};
+	const update = {
+		hasChecked: () => true,
+		check: async () => { calls.check += 1; return payload; },
+		status: () => payload,
+		apply: async (version) => {
+			calls.apply.push(version);
+			return { ok: true, phase: "starting", version };
+		}
+	};
+	const { port } = await startServer(t, { update });
+
+	const unauthorized = await request(port, "/api/update", { auth: false });
+	assert.equal(unauthorized.status, 401);
+
+	const checked = await request(port, "/api/update");
+	assert.equal(checked.status, 200);
+	assert.equal(checked.json.latest, "0.18.0");
+	assert.equal(checked.json.available, true);
+	assert.equal(calls.check, 0, "a cached check answers without another registry read");
+
+	const forced = await request(port, "/api/update?refresh=1");
+	assert.equal(forced.status, 200);
+	assert.equal(calls.check, 1);
+
+	const noHeader = await request(port, "/api/update", {
+		method: "POST",
+		body: { version: "0.18.0", confirm: true }
+	});
+	assert.equal(noHeader.status, 403);
+	assert.equal(noHeader.json.error, "missing-desktop-header");
+
+	const noConfirm = await request(port, "/api/update", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { version: "0.18.0" }
+	});
+	assert.equal(noConfirm.status, 400);
+	assert.equal(noConfirm.json.error, "update-confirm-required");
+
+	const applied = await request(port, "/api/update", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { version: "0.18.0", confirm: true }
+	});
+	assert.equal(applied.status, 202);
+	assert.deepEqual(applied.json, { ok: true, phase: "starting", version: "0.18.0" });
+	assert.deepEqual(calls.apply, ["0.18.0"]);
+});
+
+test("the app update route surfaces a refused apply with its reason", async (t) => {
+	const update = {
+		hasChecked: () => true,
+		check: async () => ({ available: true }),
+		status: () => ({ available: true }),
+		apply: async () => {
+			const error = new Error("missing build tools");
+			error.code = "update-unsupported";
+			error.status = 409;
+			error.details = { reason: "build-tools-missing" };
+			throw error;
+		}
+	};
+	const { port } = await startServer(t, { update });
+	const response = await request(port, "/api/update", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { version: "0.18.0", confirm: true }
+	});
+	assert.equal(response.status, 409);
+	assert.equal(response.json.error, "update-unsupported");
+	assert.equal(response.json.reason, "build-tools-missing");
 });
 
 test("launch-at-login refuses uninstalled apps and enables the agent when present", async (t) => {

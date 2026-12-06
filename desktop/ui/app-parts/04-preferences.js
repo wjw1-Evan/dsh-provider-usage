@@ -24,6 +24,7 @@
 		locale = lang === "zh" ? "zh-CN" : "en-US";
 		document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 		applyStaticStrings();
+		renderUpdate();
 	}
 
 	function applyStaticStrings() {
