@@ -4,8 +4,11 @@ import WebKit
 
 extension AppDelegate {
 	func resizePanel(to rawHeight: Double) {
-		guard let panel, !manualSize else { return }
 		guard rawHeight.isFinite else { return }
+		// The auto height is the natural content height; remember it even when
+		// the window is manual, so a later drag has a cap to stop at.
+		if rawHeight > 0 { contentHeight = CGFloat(rawHeight) }
+		guard let panel, !manualSize else { return }
 		let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
 		let maxHeight = max(260, (visible?.height ?? 900) - 24)
 		let height = min(max(CGFloat(rawHeight), 180), maxHeight)
@@ -61,7 +64,11 @@ extension AppDelegate {
 		let start = session.startFrame
 		let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
 		let maxWidth = max(minimumPanelWidth, min(maximumPanelWidth, visible.maxX - 8 - start.minX))
-		let maxHeight = max(minimumPanelHeight, min(visible.height - 16, start.maxY - visible.minY - 8))
+		let screenMaxHeight = min(visible.height - 16, start.maxY - visible.minY - 8)
+		// Stop growing once the content is fully visible; the page reports that
+		// natural height. Fall back to the screen limit until the first report.
+		let contentMaxHeight = contentHeight.map { max(minimumPanelHeight, $0) } ?? screenMaxHeight
+		let maxHeight = max(minimumPanelHeight, min(screenMaxHeight, contentMaxHeight))
 		let width = min(max(start.width + dx, minimumPanelWidth), maxWidth)
 		// Dragging the bottom-right grip downward reduces the screen-space y
 		// delta, so the height grows as dy becomes negative.

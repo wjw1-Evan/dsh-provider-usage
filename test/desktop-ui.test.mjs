@@ -90,7 +90,10 @@ function fakeElement(tagName = "div") {
 		setAttribute(name, value) { element[name] = String(value); },
 		getAttribute(name) { return element[name] === undefined ? null : String(element[name]); },
 		focus() {},
-		getBoundingClientRect() { return { height: 0, width: 0, top: 0, left: 0 }; },
+		getBoundingClientRect() {
+			const height = Number.isFinite(element.rectHeight) ? element.rectHeight : 0;
+			return { height, width: 0, top: 0, left: 0 };
+		},
 	};
 	return element;
 }
@@ -552,9 +555,13 @@ test("a credit window row carries its used/cap pair, projection and exceeded chi
 	assert.equal(weeklyStatus.textContent, "exceeded");
 
 	const monthlyLabel = findByClass(rows[2], "window-label");
-	assert.equal(findByClass(monthlyLabel, "window-metric").textContent, "Token: 1.1B");
+	assert.equal(findByClass(monthlyLabel, "window-metric"), null, "the token total is not a row metric");
 	assert.match(findByClass(monthlyLabel, "window-projection").textContent, /runs out ~/);
-	const tokenTip = findByClass(monthlyLabel, "window-metric").title;
+
+	const tokenLine = findByClass(card, "provider-token-stats");
+	assert.ok(tokenLine, "the monthly token total is a bottom summary line");
+	assert.equal(tokenLine.textContent, "Token: 1.1B");
+	const tokenTip = tokenLine.title;
 	assert.match(tokenTip, /Token usage: 1.1B/);
 	assert.match(tokenTip, /800 in · 200 out/);
 	assert.match(tokenTip, /Plan credits left 20.4 \/ 35/);
@@ -675,6 +682,57 @@ test("the countdown sits before the percentage on one right-hand line", async ()
 });
 
 
+test("manual resize reports the natural content height for the native cap", async () => {
+	const harness = createHarness({ native: true, token: "abc" });
+	await settle();
+	const panel = harness.elements.get("panel");
+
+	// Auto mode still drives the window height from the measured content.
+	panel.rectHeight = 480;
+	await withTimeout(harness.window.dshRefresh(true));
+	await settle();
+	assert.equal(harness.posted.filter((message) => message.type === "resize").at(-1).height, 480);
+
+	// Once the user has a manual size, a content change only updates the cap;
+	// it must not resize the window out from under them.
+	harness.window.dshSetManualSize(true);
+	panel.rectHeight = 520;
+	await withTimeout(harness.window.dshRefresh(true));
+	await settle();
+	const contentHeights = harness.posted.filter((message) => message.type === "content-height");
+	assert.equal(contentHeights.at(-1).height, 520);
+	assert.equal(harness.posted.filter((message) => message.type === "resize").at(-1).height, 480);
+});
+
+test("OpenCode GO's monthly token total is a bottom summary, like GLM's", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "opencode-go",
+		status: "ok",
+		windows: [
+			{ key: "rolling", labelKey: "window.five-hour", percent: 5 },
+			{ key: "weekly", labelKey: "window.weekly", percent: 40 },
+			{ key: "monthly", labelKey: "window.monthly", percent: 32, tokensUsed: 7720000000 },
+		],
+		meta: {
+			totals: { tokensIn: 6100000000, tokensOut: 620000000, requests: 4820 },
+		},
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = providerCard(harness, "opencode-go");
+	const rows = findByClass(card, "provider-windows").children;
+	assert.equal(findByClass(rows[2], "window-metric"), null, "no token metric in the monthly row");
+	const line = findByClass(card, "provider-token-stats");
+	assert.ok(line, "the token total moved to the card footer");
+	assert.equal(line.textContent, "Token: 7.7B");
+	assert.match(line.title, /Token usage: 7.7B/);
+	assert.match(line.title, /4.8K requests/);
+});
+
 test("a GLM card shows the seven-day token total and a live peak hint", async () => {
 	const payload = usagePayload();
 	payload.providers = [{
@@ -700,7 +758,7 @@ test("a GLM card shows the seven-day token total and a live peak hint", async ()
 	});
 	await settle();
 	const card = providerCard(harness, "glm");
-	const stats = findByClass(card, "provider-glm-stats");
+	const stats = findByClass(card, "provider-token-stats");
 	assert.ok(stats, "the seven-day token line rendered");
 	assert.equal(stats.textContent, "Token: 8.9B");
 	assert.match(stats.title, /Last 7 days/);

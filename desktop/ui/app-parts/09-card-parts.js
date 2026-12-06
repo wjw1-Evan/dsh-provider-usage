@@ -102,12 +102,32 @@
 		return null;
 	}
 
-	/** GLM's seven-day token total; the popover carries the split and rates. */
-	function renderGlmStats(provider) {
-		const text = glmStatsTokenText(provider.meta);
+	/** The monthly token count, when a provider reports it. */
+	function monthlyTokenWindow(provider) {
+		const windows = Array.isArray(provider && provider.windows) ? provider.windows : [];
+		return windows.find((window) => window && window.key === "monthly" && numberOf(window.tokensUsed) !== null)
+			?? windows.find((window) => window && numberOf(window.tokensUsed) !== null)
+			?? null;
+	}
+
+	/**
+	 * Bottom token summary, shared by all three providers. GLM's seven-day total
+	 * wins when present; otherwise OpenCode GO / Command Code use the monthly
+	 * window's `tokensUsed`. The line matches GLM's existing bottom summary and
+	 * carries the same detailed tooltip as the old in-row metric.
+	 */
+	function renderTokenStats(provider) {
+		const glmText = glmStatsTokenText(provider.meta);
+		if (glmText !== "") {
+			const line = el("p", "provider-token-stats", t("widget.tokens.metric", { v: glmText }));
+			return attachTip(line, () => glmStatsTip(provider.meta));
+		}
+		const window = monthlyTokenWindow(provider);
+		if (window === null) return null;
+		const text = formatCompact(window.tokensUsed);
 		if (text === "") return null;
-		const line = el("p", "provider-glm-stats", t("widget.tokens.metric", { v: text }));
-		return attachTip(line, () => glmStatsTip(provider.meta));
+		const line = el("p", "provider-token-stats", t("widget.tokens.metric", { v: text }));
+		return attachTip(line, () => monthlyTokensTitle(window, provider.meta, text));
 	}
 
 	/** First child whose class starts with `prefix` (works for HTMLCollection). */

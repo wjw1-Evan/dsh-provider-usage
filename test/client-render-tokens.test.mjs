@@ -15,6 +15,7 @@ import {
 	usageBody,
 	renderWidgetData,
 	firstProviderRows,
+	firstProviderTokenLine,
 } from "./support/client-runtime.mjs";
 
 test("an exhausted window keeps its countdown and labels the status after the percentage", () => {
@@ -53,26 +54,26 @@ test("an exhausted window keeps its countdown and labels the status after the pe
 	// div.dpu-provider → body → Fragment → one .dpu-row per window.
 	const rows = providers.props.children[0].props.children[1].props.children[0].props.children;
 
-	const weekly = rows[0].props.children[1].props.children[1];
+	const weekly = rows[0].props.children[0].props.children[1];
 	assert.equal(weekly.props.children, 'time.days:{"n":3,"m":2}', "an exhausted window still counts down");
 	assert.match(weekly.props.title, /time\.resetsAt/, "the tooltip carries the absolute reset time");
 	assert.match(weekly.props.title, /exceeded/, "the exhausted state is still named in the tooltip");
 
-	const weeklyValue = rows[0].props.children[0].props.children[1];
+	const weeklyValue = rows[0].props.children[0].props.children[2];
 	assert.equal(weeklyValue.props.children[0].props.children, "100%", "the percentage is still shown");
 	const chip = weeklyValue.props.children[1];
 	assert.equal(chip.props.children, "exceeded", "the status sits right after the percentage");
 	assert.equal(chip.props.className, "dpu-window-status dpu-status-exceeded", "an exhausted window reads as an error chip");
 
-	const monthly = rows[1].props.children[1].props.children[1];
+	const monthly = rows[1].props.children[0].props.children[1];
 	assert.equal(monthly.props.children, "", "a window without a reset time and without a hint stays empty");
-	assert.equal(rows[1].props.children[0].props.children[1].props.children[1], null, "a healthy window carries no status chip");
+	assert.equal(rows[1].props.children[0].props.children[2].props.children[1], null, "a healthy window carries no status chip");
 
-	const noReset = rows[2].props.children[1].props.children[1];
+	const noReset = rows[2].props.children[0].props.children[1];
 	assert.equal(noReset.props.children, "exceeded", "without a reset time the status label fills the slot");
 });
 
-test("a window with tokensUsed shows its unit-suffixed count after the label", () => {
+test("the monthly token total is a bottom summary line, not a row metric", () => {
 	const exports = loadExports();
 	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
 	const data = {
@@ -104,14 +105,22 @@ test("a window with tokensUsed shows its unit-suffixed count after the label", (
 	const rows = providers.props.children[0].props.children[1].props.children[0].props.children;
 
 	const monthlyLabel = rows[0].props.children[0].props.children;
-	assert.equal(monthlyLabel[1].props.className, "dpu-row-tokens", "the token count sits between the label and the percentage");
-	assert.equal(monthlyLabel[1].props.children, 'widget.tokens.metric:{"v":"2B"}', "the token count renders with a unit through the locale table");
-	assert.equal(monthlyLabel[1].props.text, "window.tokens.title: 2B", "the tooltip names the metric");
-	assert.equal(monthlyLabel[2].props.className, "dpu-row-value", "the percentage slot follows the token count");
+	assert.equal(monthlyLabel.length, 3, "the monthly row keeps only the label, time and percentage");
+	assert.equal(monthlyLabel[2].props.className, "dpu-row-value");
+	assert.equal(monthlyLabel[1].props.className, "dpu-row-time");
+	const monthlyMeta = rows[0].props.children[1].props.children;
+	assert.equal(monthlyMeta.length, 1, "the bars row no longer carries a separate time column");
+	assert.equal(monthlyMeta[0].props.className, "dpu-bars", "the bars span the full row");
+
+	const stats = firstProviderTokenLine(widget);
+	assert.ok(stats, "the token total moved to the bottom summary");
+	assert.equal(stats.props.className, "dpu-glm-stats", "the summary uses the GLM line style");
+	assert.equal(stats.props.children, 'widget.tokens.metric:{"v":"2B"}', "the token count renders with a unit through the locale table");
+	assert.equal(stats.props.text, "window.tokens.title: 2B", "the tooltip names the metric");
 
 	const weeklyLabel = rows[1].props.children[0].props.children;
-	assert.equal(weeklyLabel.length, 2, "a window without tokensUsed keeps the two-element label");
-	assert.equal(weeklyLabel[1].props.className, "dpu-row-value");
+	assert.equal(weeklyLabel.length, 3, "a window without used/cap keeps the label, time and percentage");
+	assert.equal(weeklyLabel[2].props.className, "dpu-row-value");
 });
 
 test("the monthly tooltip carries billing context and the mcp row shows its used/cap pair", () => {
@@ -165,24 +174,29 @@ test("the monthly tooltip carries billing context and the mcp row shows its used
 	const glmRows = sections[1].props.children[1].props.children[0].props.children;
 
 	const ccLabel = ccRows[0].props.children[0].props.children;
-	assert.equal(ccLabel[1].props.children, 'widget.tokens.metric:{"v":"2B"}');
+	assert.equal(ccLabel.length, 4, "the label holds the name, projection, time and percentage");
+	assert.equal(ccLabel[1].props.className, "dpu-row-projection", "the exhaustion date follows the label");
+	assert.match(ccLabel[1].props.children, /^window\.projection\.short:\{"date":/);
+	assert.equal(ccLabel[2].props.className, "dpu-row-time", "the countdown precedes the percentage");
+	assert.equal(ccLabel[3].props.className, "dpu-row-value", "the percentage still ends the label row");
+
+	const stats = firstProviderTokenLine(widget);
+	assert.ok(stats, "the monthly token total is a bottom summary");
+	assert.equal(stats.props.children, 'widget.tokens.metric:{"v":"2B"}');
 	assert.equal(
-		ccLabel[1].props.text,
+		stats.props.text,
 		'window.tokens.title: 2B\nwindow.tokens.breakdown:{"in":"2B","out":"7.5M"}\nwindow.totals.text:{"requests":"9.9K","rate":"100"}',
 		"the token tooltip carries the in/out split and request totals"
 	);
 
-	assert.equal(ccLabel.length, 4, "the label holds the name, token count, projection and percentage");
-	assert.equal(ccLabel[1].props.className, "dpu-row-tokens dpu-inline", "the token count makes room for the projection");
-	assert.match(ccLabel[2].props.children, /^window\.projection\.short:\{"date":/, "the exhaustion date follows the token count");
-	assert.equal(ccLabel[3].props.className, "dpu-row-value", "the percentage still ends the label row");
-
 	const glmLabel = glmRows[0].props.children[0].props.children;
 	assert.equal(glmRows[0].props.children.length, 2, "rows without billing metadata stay two-element");
-	assert.equal(glmLabel.length, 3, "the mcp label gains one metric element");
+	assert.equal(glmLabel.length, 4, "the mcp label gains one metric element before the time and percentage");
 	assert.equal(glmLabel[1].props.className, "dpu-row-tokens", "the used/cap pair reuses the metric slot");
 	assert.equal(glmLabel[1].props.children, "123 / 1K");
 	assert.equal(glmLabel[1].props.text, "window.calls.title: 123 / 1K");
+	assert.equal(glmLabel[2].props.className, "dpu-row-time");
+	assert.equal(glmLabel[3].props.className, "dpu-row-value");
 });
 
 test("GLM credit windows show their pool and remaining, and MCP rows list tools", () => {

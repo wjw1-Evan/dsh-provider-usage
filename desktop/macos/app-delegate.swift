@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 	private var showObserver: NSObjectProtocol?
 	var resizeSession: ResizeSession?
 	var manualSize = UserDefaults.standard.bool(forKey: "PanelManualSize")
+	/// Natural content height reported by the page. Manual height drags stop
+	/// here once the content is fully visible; nil until the first report.
+	var contentHeight: CGFloat?
 	var settingsOpen = false
 
 	var serverProcess: Process?

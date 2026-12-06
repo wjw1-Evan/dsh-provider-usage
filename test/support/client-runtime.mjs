@@ -305,6 +305,14 @@ function firstProviderRows(tree) {
 	return body.props.children[0].props.children;
 }
 
+/** The bottom token summary of the first provider card, or null. */
+function firstProviderTokenLine(tree) {
+	const providers = tree.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+	const body = providers.props.children[0].props.children[1];
+	const children = Array.isArray(body.props.children) ? body.props.children : [body.props.children];
+	return children.find((child) => child && child.key === "token-stats") ?? null;
+}
+
 
 /** Find the clickable error/retry line of a rendered widget tree. */
 function findRetryControl(node) {
@@ -341,6 +349,7 @@ export {
 	usageBody,
 	renderWidgetData,
 	firstProviderRows,
+	firstProviderTokenLine,
 	findRetryControl
 };
 export { readClientText } from "./harness.mjs";

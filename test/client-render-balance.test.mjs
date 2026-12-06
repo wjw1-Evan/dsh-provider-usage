@@ -15,6 +15,7 @@ import {
 	usageBody,
 	renderWidgetData,
 	firstProviderRows,
+	firstProviderTokenLine,
 } from "./support/client-runtime.mjs";
 
 test("a missing console credential renders a clickable balance setup chip", () => {
@@ -284,9 +285,14 @@ test("the OpenCode GO monthly tooltip names cached tokens and the request count"
 	const rows = providers.props.children[0].props.children[1].props.children[0].props.children;
 	const label = rows[0].props.children[0].props.children;
 
-	assert.equal(label[1].props.children, 'widget.tokens.metric:{"v":"6.8B"}');
+	assert.equal(label.length, 3, "the monthly row has no inline token metric");
+	assert.equal(label[1].props.className, "dpu-row-time");
+	assert.equal(label[2].props.className, "dpu-row-value");
+	const stats = firstProviderTokenLine(widget);
+	assert.ok(stats, "the token total is a bottom summary");
+	assert.equal(stats.props.children, 'widget.tokens.metric:{"v":"6.8B"}');
 	assert.equal(
-		label[1].props.text,
+		stats.props.text,
 		'window.tokens.title: 6.8B\nwindow.period.text:{"start":"2026-11-26","end":"2026-12-26"}\nwindow.source.workspace:{"name":"Default"}\nwindow.tokens.breakdown.cached:{"in":"106.5M","out":"14.9M","cached":"6.7B"}\nwindow.tokens.cacheHit:{"rate":"98.4"}\nwindow.models.text:{"models":"deepseek-v4.1-flash 100%"}\nwindow.tokens.requests:{"requests":"22.5K"}',
 		"the tooltip carries the period, workspace, cache hit rate, top model and request count"
 	);
@@ -355,7 +361,8 @@ test("the Command Code monthly tooltip adds the period and remaining credits", (
 		}],
 		defaultProvider: "auto"
 	};
-	const rows = firstProviderRows(renderWidgetData(data, tt));
+	const widget = renderWidgetData(data, tt);
+	const rows = firstProviderRows(widget);
 
 	const fiveHourLabel = rows[0].props.children[0].props.children;
 	assert.equal(fiveHourLabel[1].props.children, "0.012 / 14", "small fractional credit usage keeps its precision");
@@ -364,9 +371,14 @@ test("the Command Code monthly tooltip adds the period and remaining credits", (
 	assert.equal(weeklyLabel[1].props.children, "12.5 / 35");
 
 	const label = rows[2].props.children[0].props.children;
-	assert.equal(label[1].props.children, 'widget.tokens.metric:{"v":"716.3M"}');
+	assert.equal(label.length, 3, "the monthly row has no inline token metric");
+	assert.equal(label[1].props.className, "dpu-row-time");
+	assert.equal(label[2].props.className, "dpu-row-value");
+	const stats = firstProviderTokenLine(widget);
+	assert.ok(stats, "the token total is a bottom summary");
+	assert.equal(stats.props.children, 'widget.tokens.metric:{"v":"716.3M"}');
 	assert.equal(
-		label[1].props.text,
+		stats.props.text,
 		'window.tokens.title: 716.3M\nwindow.period.text:{"start":"2026-11-30","end":"2026-12-31"}\nwindow.tokens.breakdown:{"in":"706.3M","out":"9.9M"}\nwindow.credits.remaining:{"remaining":"57.6","cap":"70"}\nwindow.totals.text:{"requests":"7.5K","rate":"100"}',
 		"the tooltip names the billing period and the plan credits left"
 	);
@@ -396,17 +408,25 @@ test("OpenCode GO shows per-window run-out projections", () => {
 		}],
 		defaultProvider: "auto"
 	};
-	const rows = firstProviderRows(renderWidgetData(data, tt));
+	const widget = renderWidgetData(data, tt);
+	const rows = firstProviderRows(widget);
 
 	const weeklyLabel = rows[0].props.children[0].props.children;
-	assert.equal(weeklyLabel.length, 3, "the weekly row gains a projection span");
+	assert.equal(weeklyLabel.length, 4, "the weekly row gains a projection span before the time");
 	assert.equal(weeklyLabel[1].props.className, "dpu-row-projection");
 	assert.match(weeklyLabel[1].props.children, /^window\.projection\.short:/);
 	assert.equal(weeklyLabel[1].props.title, "window.projection.title");
+	assert.equal(weeklyLabel[2].props.className, "dpu-row-time");
+	assert.equal(weeklyLabel[3].props.className, "dpu-row-value");
 
 	const monthlyLabel = rows[1].props.children[0].props.children;
-	assert.equal(monthlyLabel.length, 4, "the monthly row keeps its token count and adds the projection");
-	assert.equal(monthlyLabel[2].props.className, "dpu-row-projection");
+	assert.equal(monthlyLabel.length, 4, "the monthly row keeps only the projection, time and percentage");
+	assert.equal(monthlyLabel[1].props.className, "dpu-row-projection");
+	assert.equal(monthlyLabel[2].props.className, "dpu-row-time");
+	assert.equal(monthlyLabel[3].props.className, "dpu-row-value");
+	const stats = firstProviderTokenLine(widget);
+	assert.ok(stats, "the monthly token total stays in the bottom summary");
+	assert.equal(stats.props.children, 'widget.tokens.metric:{"v":"123.5M"}');
 });
 
 test("a servedStale payload shows the cached-data chip", () => {

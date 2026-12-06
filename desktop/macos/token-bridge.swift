@@ -22,6 +22,12 @@ extension AppDelegate {
 				logLine("resize requested: \(number.doubleValue)")
 				resizePanel(to: number.doubleValue)
 			}
+		case "content-height":
+			// The page reports its natural content height while the window is
+			// manually sized; the drag uses it as the maximum, not the screen.
+			if let number = body["height"] as? NSNumber, number.doubleValue.isFinite, number.doubleValue > 0 {
+				contentHeight = CGFloat(number.doubleValue)
+			}
 		case "settings":
 			if let number = body["open"] as? NSNumber {
 				settingsOpen = number.boolValue

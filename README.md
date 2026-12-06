@@ -37,8 +37,8 @@ the DSH sidebar:
 - **OpenCode GO** — 5-hour, weekly and monthly windows (the API calls the 5-hour field `rolling`). Prefers the live
   `dsh-opencode-go` plugin's active account through its `opencodeGoUsage`
   host service, then falls back to the official `GET /v1/usage` endpoint. When
-  the OpenCode console sign-in is available, the monthly row also shows the
-  plan period's token consumption (`Token: …`, input + output + cache,
+  the OpenCode console sign-in is available, the card's bottom summary line
+  shows the plan period's token consumption (`Token: …`, input + output + cache,
   since 0.8.13) from the console's `/console/api/usage/models` breakdown, and
   its tooltip adds the billing period, console workspace, cache hit rate, top
   models and request count. When the current pace would exhaust a weekly or
@@ -46,8 +46,9 @@ the DSH sidebar:
 - **Command Code** — monthly credit pool, 5-hour window and weekly window from
   the official billing/usage endpoints (`/alpha/billing/*`,
   `/alpha/usage/summary`). The 5-hour and weekly rows carry their absolute
-  used/cap plan credits, and the monthly tooltip adds the billing period and
-  the plan credits left. Its card also names the DeepSeek peak windows
+  used/cap plan credits; the monthly token total sits in the same bottom
+  summary line, and its tooltip adds the billing period and the plan credits
+  left. Its card also names the DeepSeek peak windows
   (Mon–Fri 09:00–12:00 and 14:00–18:00, UTC+8; since 0.8.11) with a live
   **Peak** / **Off-peak** chip; DeepSeek costs full price at peak and half price otherwise
   (weekends are off-peak all day), so peak hours drain the credit-based windows
@@ -72,7 +73,8 @@ the DSH sidebar:
   never changes the reported percentages. Credit-based plans (`CREDIT_LIMIT`)
   show the absolute credits used / cap and the remaining pool per window, and
   the card's first layer shows only the seven-day total token count in the same
-  `Token: …` wording as the monthly rows; the seven-day range, cache hit rate
+  `Token: …` wording as the other cards' bottom summary; the seven-day range,
+  cache hit rate
   and off-peak usage share live in the popover, which also splits the total into
   input, output and cached tokens (`meta.usage.totals`) and names the top models. When the account
   holds available reset cards, a reset-card segment on the same row shows the
@@ -278,8 +280,9 @@ Usage** (`Cmd-R`), **Settings…** (`Cmd-,`), **Restart Server**, and **Quit**.
 Launching the app a second time reveals the existing panel instead of starting
 another copy. Drag the top strip to move the panel;
 its position is remembered. Drag the bottom-right grip to resize it (300×280
-minimum, capped to the visible screen), or double-click the grip / choose
-**Reset Window Size** to return to the default 384 px width and a
+minimum, capped to the visible screen and to the height at which the content is
+fully visible, so it cannot grow past the content), or double-click the grip /
+choose **Reset Window Size** to return to the default 384 px width and a
 content-sized height; size and position persist.
 
 The default panel position is **Floating**: it stays above normal windows and
@@ -297,7 +300,8 @@ countdown sits before the percentage on the same right-aligned line, and both
 bars span the full row width. The cards
 mirror the sidebar widget: click a provider header to fold its rows (remembered
 across launches), read the header percentage from the busiest window, the
-absolute used/cap pair or the month's token total beside each label, and hover
+absolute used/cap pair beside each label, and the month's token total in a
+summary line at the bottom of the card (like GLM's seven-day total); hover
 or click a metric for an instant, pinnable breakdown (billing period,
 in/out/cache split, cache hit rate, top models, requests, GLM reset cards and
 seven-day stats). A low balance turns amber at 5 and red at 1, a changed balance
@@ -581,7 +585,8 @@ looking like token counts. **GLM credit plans and usage stats (since 0.8.13)**:
 `CREDIT_LIMIT` windows carry `used` / `cap` / `remaining` credits (unit
 `credits`), so the row shows the absolute pool and the tooltip adds the
 remainder. The card's first layer shows only the `meta.usage` seven-day total in
-the monthly rows' `Token: …` wording (K/M/B or 万/亿); the range, cache hit rate
+the other cards' bottom-summary `Token: …` wording (K/M/B or 万/亿); the range,
+cache hit rate
 and off-peak share live in the instant popover, which also adds the
 input/output/cached split (`meta.usage.totals`, summed from each model's usage
 series) and the top models; available reset cards add a segment on that row (5-hour/weekly
@@ -820,7 +825,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 500 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 502 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

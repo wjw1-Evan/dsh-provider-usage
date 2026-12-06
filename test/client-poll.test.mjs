@@ -18,6 +18,7 @@ import {
 	usageBody,
 	renderWidgetData,
 	firstProviderRows,
+	firstProviderTokenLine,
 	findRetryControl,
 } from "./support/client-runtime.mjs";
 
@@ -205,7 +206,7 @@ test("a reset less than a minute away reads as resets-soon, not zero minutes", (
 	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
 	const slotText = (win) => {
 		const rows = firstProviderRows(renderWidgetData({ providers: [provider(win)], providerOrder: ["command-code"] }, tt));
-		return rows[0].props.children[1].props.children[1];
+		return rows[0].props.children[0].props.children[1];
 	};
 
 	const soon = slotText(windowRow(new Date(Date.now() + 30_000).toISOString()));
@@ -234,8 +235,10 @@ test("tokensUsed keeps its unit after rounding", () => {
 			}],
 			providerOrder: ["command-code"]
 		};
-		const rows = firstProviderRows(renderWidgetData(data, t));
-		return rows[0].props.children[0].props.children[1].props.children;
+		const widget = renderWidgetData(data, t);
+		const stats = firstProviderTokenLine(widget);
+		assert.ok(stats, "the token total is rendered in the bottom summary");
+		return stats.props.children;
 	};
 
 	assert.equal(tokens(999_499, "en"), "widget.tokens.metric{\"v\":\"999.5K\"}", "a value that stays below the next unit keeps one decimal");

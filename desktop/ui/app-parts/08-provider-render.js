@@ -90,18 +90,12 @@
 	}
 
 	/**
-	 * The metric beside a window label: the month's token count when the
-	 * vendor reports it, otherwise the absolute used/cap pair. Its tooltip
-	 * carries the breakdown (period, in/out/cache, cache hit, models, requests,
-	 * remaining plan credits, per-tool MCP calls).
+	 * The metric beside a window label: the absolute used/cap pair, with the
+	 * plan-credit remainder and per-tool MCP calls in its tooltip. Token totals
+	 * are a summary line at the bottom of the card (like GLM's seven-day total),
+	 * not a per-row metric.
 	 */
-	function windowMetric(window, meta) {
-		const tokens = formatCompact(window.tokensUsed);
-		if (tokens !== "") {
-			const text = t("widget.tokens.metric", { v: tokens });
-			const node = el("span", "window-metric", text);
-			return attachTip(node, monthlyTokensTitle(window, meta, tokens));
-		}
+	function windowMetric(window) {
 		const pair = formatUsagePair(window);
 		if (pair !== "") {
 			return attachTip(el("span", "window-metric", pair), usageMetricTitle(window, pair));
@@ -117,7 +111,7 @@
 			const row = el("div", "window-row");
 			const label = el("span", "window-label");
 			label.appendChild(el("span", "window-label-name", windowLabel(window)));
-			const metric = windowMetric(window, meta);
+			const metric = windowMetric(window);
 			if (metric) label.appendChild(metric);
 			const projection = windowProjectionText(window, meta);
 			if (projection !== "") {

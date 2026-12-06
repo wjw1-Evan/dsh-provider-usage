@@ -45,7 +45,7 @@
 			body.appendChild(el("p", "provider-meta", t("provider.noData")));
 		}
 
-		const stats = renderGlmStats(provider);
+		const stats = renderTokenStats(provider);
 		if (stats) body.appendChild(stats);
 
 		const resets = renderResetCards(provider);

@@ -1,6 +1,7 @@
 	let lang = "en";
 	let locale = "en-US";
 	let lastHeight = 0;
+	let lastContentHeight = 0;
 
 	const state = {
 		config: null,
