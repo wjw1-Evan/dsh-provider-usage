@@ -239,7 +239,6 @@ function isEnabled(id, config) {
  *   fetchImpl?: typeof fetch,
  *   now?: () => number,
  *   readers?: Record<string, (input: { config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }) => Promise<any>>,
- *   home?: string,
  *   env?: NodeJS.ProcessEnv
  * }} CollectorOptions
  */
@@ -255,7 +254,6 @@ export function createUsageCollector(options = {}) {
 	const fetchImpl = options.fetchImpl;
 	const readers = { ...DEFAULT_DESKTOP_READERS, ...(options.readers ?? {}) };
 	const createResolver = options.createResolver ?? ((config) => createCredentialResolver({
-		home: options.home,
 		env: options.env,
 		overrides: config.credentials
 	}));

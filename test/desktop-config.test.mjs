@@ -17,7 +17,7 @@ import {
 	publicDesktopConfig,
 	saveDesktopConfig
 } from "../desktop/lib/config.mjs";
-import { createCredentialResolver, parseCredentialRefs, parseYamlScalar, readDshCredentials } from "../desktop/lib/credentials.mjs";
+import { createCredentialResolver } from "../desktop/lib/credentials.mjs";
 import { buildLaunchAgentPlist, disableLaunchAgent, enableLaunchAgent, launchAgentStatus, readLaunchAgent } from "../desktop/lib/launch-agent.mjs";
 import {
 	appExecutablePath,
@@ -26,8 +26,6 @@ import {
 	desktopHome,
 	desktopLogPath,
 	desktopRuntimePath,
-	dshCredentialsPath,
-	dshHome,
 	launchAgentPath
 } from "../desktop/lib/paths.mjs";
 import { readRuntime, writeRuntime } from "../desktop/lib/runtime.mjs";
@@ -53,12 +51,6 @@ test("desktop paths honour home and environment overrides", () => {
 	assert.equal(desktopLogPath({ home, env: {} }), "/home/alice/.dsh-provider-usage/desktop.log");
 	assert.equal(desktopHome({ home, env: { DSH_PROVIDER_USAGE_HOME: "/var/usage" } }), "/var/usage");
 	assert.equal(desktopHome({ home, env: { DSH_PROVIDER_USAGE_HOME: "portable" } }), resolve(home, "portable"));
-
-	assert.equal(dshHome({ home, env: {} }), "/home/alice/.dsh");
-	assert.equal(dshCredentialsPath({ home, env: {} }), "/home/alice/.dsh/.credentials.yaml");
-	assert.equal(dshCredentialsPath({ home, env: { DSH_CREDENTIALS_FILE: "~/secret.yaml" } }), "/home/alice/secret.yaml");
-	assert.equal(dshCredentialsPath({ home, env: { DSH_CREDENTIALS_FILE: "/etc/creds.yaml" } }), "/etc/creds.yaml");
-	assert.equal(dshHome({ home, env: { DSH_HOME: "/opt/dsh" } }), "/opt/dsh");
 
 	assert.equal(appInstallPath({ home }), "/home/alice/Applications/DSH Provider Usage.app");
 	assert.equal(appExecutablePath("/apps/Widget.app"), "/apps/Widget.app/Contents/MacOS/DSHProviderUsage");
@@ -204,89 +196,45 @@ test("a corrupt settings file reports an error but still yields defaults", async
 	});
 });
 
-test("YAML credential refs accept quoted, plain, JSON and empty values", () => {
-	assert.equal(parseYamlScalar('"sk-abc"'), "sk-abc");
-	assert.equal(parseYamlScalar("'it''s'"), "it's");
-	assert.equal(parseYamlScalar("plain#value"), "plain#value");
-	assert.equal(parseYamlScalar("plain # comment"), "plain");
-	assert.equal(parseYamlScalar("null"), "");
-	assert.equal(parseYamlScalar(""), "");
-
-	const refs = parseCredentialRefs([
-		"version: 1",
-		"refs:",
-		'  OPENCODE_GO_API_KEY: "sk-go"',
-		"  ZAI_API_KEY: 'zai secret'",
-		"  COMMANDCODE_API_KEY: cc#key",
-		"  EMPTY: \"\"",
-		"  BAD-KEY: nope",
-		"other: value"
-	].join("\n"));
-	assert.deepEqual(refs, {
-		OPENCODE_GO_API_KEY: "sk-go",
-		ZAI_API_KEY: "zai secret",
-		COMMANDCODE_API_KEY: "cc#key"
-	});
-
-	assert.deepEqual(parseCredentialRefs('{"refs":{"A_KEY":"one","B_KEY":2}}'), { A_KEY: "one", B_KEY: "2" });
-	assert.deepEqual(parseCredentialRefs("not yaml at all"), {});
-});
-
-test("YAML refs ignore nested children and stop at the end of the mapping", () => {
-	const yaml = [
-		"version: 1",
-		"refs:",
-		"  ZAI_API_KEY: sk-glm",
-		"  OPENCODE_CONSOLE_TOKEN:",
-		"    value: sk-console",
-		"    note: nested",
-		"  COMMANDCODE_API_KEY: 'sk-cc'",
-		"accounts:",
-		"  - name: work",
-		"    key: not-a-ref"
-	].join("\n");
-	assert.deepEqual(parseCredentialRefs(yaml), { ZAI_API_KEY: "sk-glm", COMMANDCODE_API_KEY: "sk-cc" });
-});
-
-test("credential resolution prefers overrides, then the environment, then the DSH store", async () => {
-	await withHome(async (home) => {
-		const dshDir = join(home, ".dsh");
-		mkdirSync(dshDir, { recursive: true });
-		writeFileSync(join(dshDir, ".credentials.yaml"), [
-			"refs:",
-			"  OPENCODE_GO_API_KEY: from-store",
-			"  ZAI_API_KEY: from-store",
-			"  COMMANDCODE_API_KEY: from-store"
-		].join("\n"));
-
-		const resolver = createCredentialResolver({
-			home,
-			env: { ZAI_API_KEY: "from-env" },
-			overrides: { OPENCODE_GO_API_KEY: "from-override" }
-		});
-		const go = await resolver(["OPENCODE_GO_API_KEY"]);
-		assert.deepEqual(go, { ref: "OPENCODE_GO_API_KEY", value: "from-override", source: "override" });
-		const glm = await resolver(["MISSING_KEY", "ZAI_API_KEY"]);
-		assert.deepEqual(glm, { ref: "ZAI_API_KEY", value: "from-env", source: "env" });
-		const cc = await resolver(["COMMANDCODE_API_KEY"]);
-		assert.deepEqual(cc, { ref: "COMMANDCODE_API_KEY", value: "from-store", source: "dsh" });
-		assert.equal(await resolver(["MISSING_KEY"]), null);
-
-		const description = resolver.describe(["ZAI_API_KEY"]);
-		assert.deepEqual(description, { configured: true, ref: "ZAI_API_KEY", source: "env" });
-		assert.equal(JSON.stringify(description).includes("from-env"), false);
-		assert.equal(resolver.describe(["MISSING_KEY"]).configured, false);
-		assert.equal(resolver.storeFile(), join(dshDir, ".credentials.yaml"));
-	});
-});
-
-test("an absent credential store is not an error", async () => {
+test("a hand-written settings file is tightened to 0600 on read", async () => {
 	await withHome((home) => {
-		const state = readDshCredentials({ home, env: {} });
-		assert.equal(state.exists, false);
-		assert.equal(state.error, null);
-		assert.deepEqual(state.refs, {});
+		const dir = join(home, ".dsh-provider-usage");
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, "desktop.json");
+		writeFileSync(file, JSON.stringify({ credentials: { ZAI_API_KEY: "sk-secret" } }), { mode: 0o644 });
+		chmodSync(file, 0o644);
+
+		const loaded = loadDesktopConfig({ home, env: {} });
+		assert.equal(loaded.config.credentials.ZAI_API_KEY, "sk-secret");
+		assert.equal(statSync(file).mode & 0o777, 0o600);
 	});
+});
+
+test("credential resolution prefers overrides, then the environment", async () => {
+	const resolver = createCredentialResolver({
+		env: { ZAI_API_KEY: "from-env" },
+		overrides: { OPENCODE_GO_API_KEY: "from-override" }
+	});
+	const go = await resolver(["OPENCODE_GO_API_KEY"]);
+	assert.deepEqual(go, { ref: "OPENCODE_GO_API_KEY", value: "from-override", source: "override" });
+	const glm = await resolver(["MISSING_KEY", "ZAI_API_KEY"]);
+	assert.deepEqual(glm, { ref: "ZAI_API_KEY", value: "from-env", source: "env" });
+	assert.equal(await resolver(["COMMANDCODE_API_KEY"]), null);
+	assert.equal(await resolver(["MISSING_KEY"]), null);
+
+	const description = resolver.describe(["ZAI_API_KEY"]);
+	assert.deepEqual(description, { configured: true, ref: "ZAI_API_KEY", source: "env" });
+	assert.equal(JSON.stringify(description).includes("from-env"), false);
+	assert.equal(resolver.describe(["MISSING_KEY"]).configured, false);
+});
+
+test("the resolver ignores malformed references and empty values", async () => {
+	const resolver = createCredentialResolver({
+		env: { "not a ref": "x", EMPTY: "" },
+		overrides: { "not a ref": "x", EMPTY: "" }
+	});
+	assert.equal(await resolver(["not a ref", "MISSING_KEY"]), null);
+	assert.equal(resolver.describe(["EMPTY"]).configured, false);
 });
 
 test("runtime.json round-trips at 0600 and rejects incomplete files", async () => {

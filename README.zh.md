@@ -16,7 +16,8 @@ macOS 面板，可悬浮在窗口上方或贴在桌面。**
 > （`/provider-usage`）仍保持简短。
 
 本包同时提供两种形态：可只装 DSH 插件、只装 macOS App，或两者都装。
-macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与插件相同的凭据
+macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从自身的环境变量或
+`~/.dsh-provider-usage/desktop.json` 读取密钥，不依赖 DSH 进程或凭据库
 （见 [macOS 桌面版](#macos-桌面版)）。同样的数字也留在 DSH 侧边栏：
 
 ![侧边栏组件：三个服务商堆叠显示](docs/widget.png)
@@ -134,7 +135,7 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它读取与�
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
   不修改 DSH 安装文件。
 - **中英文 UI** — 通过 DSH locale 服务。
-- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。它读取与插件相同的凭据库，并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记、折叠、即时且可点击固定的提示）；故障转移状态和插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
+- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。它从自身的环境变量或 `~/.dsh-provider-usage/desktop.json` 读取密钥（不依赖 DSH 进程或凭据库），并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记、折叠、即时且可点击固定的提示）；故障转移状态和插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
 
@@ -242,11 +243,24 @@ tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
 
 <img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
 
-**凭据** — 不需要 DSH 进程。面板先读自身进程的环境变量，再读
-`$DSH_HOME/.credentials.yaml`（默认 `~/.dsh/.credentials.yaml`）顶层的
-`refs:` 映射。可用 `DSH_CREDENTIALS_FILE` 指向其他文件，或用
-`DSH_PROVIDER_USAGE_HOME` 迁移面板的设置与日志。登录项由 launchd 启动，不会
-继承终端环境变量；需要登录后可用时，请把密钥放进凭据文件。
+**凭据** — 面板完全独立，不启动也不读取 DSH。每个凭据引用先查
+`~/.dsh-provider-usage/desktop.json`（面板会将其权限收紧为 0600）中的
+`credentials` 对象，再查面板自身进程的环境变量：
+
+```json
+{
+  "credentials": {
+    "OPENCODE_GO_API_KEY": "sk-…",
+    "COMMANDCODE_API_KEY": "…",
+    "ZAI_API_KEY": "…"
+  }
+}
+```
+
+可用 `DSH_PROVIDER_USAGE_HOME` 迁移面板的设置与日志。登录项由 launchd 启动，
+不会继承终端环境变量；需要登录后可用时，请把密钥放进 `desktop.json`。面板
+不会读取 DSH 的凭据库：升级后，如果某个密钥之前只存在于 DSH 中，请把它复制到
+`desktop.json`（或设置为环境变量）。
 
 **本地接口与安全** — 服务只绑定 `127.0.0.1` 的随机端口。所有 `/api/*` 请求
 （包括 `/api/health`）都必须携带每次启动随机生成的 Bearer token：外壳启动时
@@ -281,8 +295,10 @@ node desktop/cli.mjs run       # 构建并用独立的设置目录启动
 
 ## 凭据
 
-所有凭据都通过 DSH 凭据域解析（进程环境变量、`$DSH_HOME/.credentials.yaml`、
-`.env` 层）。设置路由不会返回值，浏览器也永远拿不到。
+插件的所有凭据都通过 DSH 凭据域解析（进程环境变量、`$DSH_HOME/.credentials.yaml`、
+`.env` 层）。桌面版不使用这个域：它读自身环境变量和 `desktop.json` 的
+`credentials` 覆盖（见 [macOS 桌面版](#macos-桌面版)）。设置路由不会返回值，
+浏览器也永远拿不到。
 
 | 服务商 | 默认引用 | 解析顺序 | 回退来源 |
 |---|---|---|---|
@@ -646,7 +662,7 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 | 桌面构建/安装 | `desktop/build.mjs`、`desktop/install.mjs`、`desktop/cli.mjs` | Swift 构建、应用安装、LaunchAgent、CLI |
 | 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板；`app.js` 与 `style.css` 由 `scripts/build-desktop-ui.mjs` 按 `desktop/ui/app-parts/*`、`desktop/ui/style-parts/*` 顺序拼接生成 |
 
-桌面服务只与插件共用 `lib/providers.js` 和凭据库；它的 UI、缓存与设置都是独立的。
+桌面服务只与插件共用 `lib/providers.js`；它的凭据、UI、缓存与设置都是独立的。
 
 浏览器 bundle 由 DSH 官方 client-modules 扫描通过 `dsh.client` +
 `exports["./client"]` 组合，并注册到 `sidebar.footer.action` 和

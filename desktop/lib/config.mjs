@@ -8,7 +8,7 @@
  * `applyDesktopSettings`.
  */
 
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { isCredentialRefName } from "../../lib/util.js";
 import { desktopConfigPath } from "./paths.mjs";
@@ -276,6 +276,20 @@ export function publicDesktopConfig(config) {
 }
 
 /**
+ * desktop.json can hold credentials when the user edits it by hand, so a file
+ * created with a wider umask is tightened to 0600 on read (saving already
+ * writes that mode). Failures are advisory: permissions never block a read.
+ * @param {string} file
+ */
+function tightenConfigPermissions(file) {
+	try {
+		if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
+	} catch {
+		// Ignore: an unreadable mode must not turn into a failed read.
+	}
+}
+
+/**
  * Read desktop.json. A missing file is a normal first run; a corrupt file is
  * reported but still yields usable defaults.
  * @param {{ home?: string, env?: NodeJS.ProcessEnv }} [options]
@@ -291,6 +305,7 @@ export function loadDesktopConfig(options = {}) {
 		}
 		return { config: normalizeDesktopConfig({}), file, exists: false, error: `cannot read ${file}: ${error?.message ?? error}` };
 	}
+	tightenConfigPermissions(file);
 	try {
 		return { config: normalizeDesktopConfig(JSON.parse(text)), file, exists: true, error: null };
 	} catch (error) {

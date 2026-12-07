@@ -192,7 +192,6 @@ export function createDesktopServer(options = {}) {
 
 	const load = () => loadDesktopConfig({ home, env });
 	const collector = options.collector ?? createUsageCollector({
-		home,
 		env,
 		getConfig: () => load().config,
 		readers: options.readers,

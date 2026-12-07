@@ -52,23 +52,6 @@ export function desktopLogPath(options = {}) {
 	return join(desktopHome(options), "desktop.log");
 }
 
-/** DSH's own profile directory (holds .credentials.yaml). */
-export function dshHome({ home = homedir(), env = process.env } = {}) {
-	const override = envString(env, "DSH_HOME");
-	if (override !== "") return isAbsolute(override) ? override : resolve(home, override);
-	return join(home, ".dsh");
-}
-
-/** The credential store DSH writes (a YAML file with a top-level refs: map). */
-export function dshCredentialsPath(options = {}) {
-	const explicit = envString(options.env, "DSH_CREDENTIALS_FILE");
-	if (explicit !== "") {
-		const expanded = explicit.startsWith("~/") ? join(options.home ?? homedir(), explicit.slice(2)) : explicit;
-		return isAbsolute(expanded) ? expanded : resolve(options.home ?? homedir(), expanded);
-	}
-	return join(dshHome(options), ".credentials.yaml");
-}
-
 /** Login item plist under the real (or injected) home. */
 export function launchAgentPath({ home = homedir() } = {}) {
 	return join(home, "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
