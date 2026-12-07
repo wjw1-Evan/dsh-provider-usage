@@ -4,7 +4,7 @@
 [DSH](https://github.com/deepseek-ai/deepseek-harness) sidebar widget and as a
 standalone macOS panel that floats above other windows or sits on the desktop.**
 
-![DSH Provider Usage panel showing all three providers](docs/desktop.png)
+![DSH Quota panel showing all three providers](docs/desktop.png)
 
 The DSH plugin stacks all three providers in one sidebar widget. It is modelled
 on
@@ -265,6 +265,11 @@ The installer compiles and ad-hoc signs the app, installs it to
 Pass `--no-login` or `--no-open` to skip either step. The panel has no runtime
 npm dependencies.
 
+The app appears as **DSH Quota** in Finder and the About window (localized to
+**DSH 额度** on Chinese systems). The on-disk bundle keeps the
+`DSH Provider Usage.app` filename so the login item and the updater keep
+addressing the same copy across releases.
+
 | Path | Purpose |
 |---|---|
 | `~/Applications/DSH Provider Usage.app` | the app bundle |
@@ -291,7 +296,7 @@ Appearance → Panel position → On the desktop** puts the panel at the
 desktop-icon level instead — behind normal windows and above the wallpaper. The
 same settings
 surface controls provider visibility, refresh cadence, cache lifetime, balance
-display, language, automatic update checks, and the launch-at-login item; changes
+display, language, and the launch-at-login item; changes
 apply immediately and
 are stored in `desktop.json` (mode 0600). Each quota window shows two bars: the
 upper one is actual usage, and the lower one is a time track with elapsed time
@@ -309,18 +314,19 @@ subscription-period stats). A low balance turns amber at 5 and red at 1, a chang
 counts to its new value with a floating delta, and GLM / Command Code cards
 carry a live peak-hours chip computed on the Beijing clock.
 
-**Updates** — the app checks the npm registry for a newer
-`dsh-multi-provider-usage` at launch (and from **Settings → Updates → Check now**;
-the automatic check can be turned off there). When a newer version exists, a
-small version badge appears in the footer; click it once to confirm and once
-more to update. The app downloads the published npm tarball, verifies its
-SHA-512 integrity, stages the package, backs up the current app, and runs the
-published `desktop/cli.mjs install` to rebuild and replace the bundle; the new
-app opens automatically. This is an app-only path: it never installs or changes
-the DSH plugin. The build uses the same Node 18+ and Xcode Command Line Tools
-requirements as `desktop:install`; if they are missing the app reports it and
-leaves the current app running. There are no prebuilt app assets or silent
-installs in this version.
+**Updates** — at launch the app checks the npm registry for a newer
+`dsh-multi-provider-usage` and, when one exists, **installs it automatically**:
+it downloads the published npm tarball, verifies its SHA-512 integrity, stages
+the package, backs up the current app, and runs the published
+`desktop/cli.mjs install` to rebuild and replace the bundle; the new app opens
+automatically. No click is needed, and there is no switch to turn it off.
+**Settings → Updates → Check and update** only triggers one check on demand; a
+discovered update installs immediately. This is an app-only path: it never
+installs or changes the DSH plugin. The build uses
+the same Node 18+ and Xcode Command Line Tools requirements as `desktop:install`;
+if they are missing the app reports it and leaves the current app running.
+There are no prebuilt app assets in this version; updates are still built
+locally.
 
 <img src="docs/settings.png" alt="Desktop settings: providers, panel position, launch at login" width="420">
 
@@ -344,7 +350,9 @@ mutations; mutating `POST` requests must carry `X-DSH-Desktop: 1` and a matching
 values are never returned by the API. A browser tab has no token, so the panel
 is only usable inside the app. The app-only `GET /api/update` and
 `POST /api/update` routes use the same bearer/POST checks; the apply body only
-accepts an exact published version and an explicit confirmation.
+accepts an exact published version and an explicit confirmation. The launch
+auto-update sends that confirmation itself once the check reports a supported
+install.
 
 **CLI**
 

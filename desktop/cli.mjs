@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { buildDesktopApp } from "./build.mjs";
+import { APP_DISPLAY_NAME, buildDesktopApp } from "./build.mjs";
 import { installDesktop, uninstallDesktop, installStatus, stopRunningApp } from "./install.mjs";
 import { disableLaunchAgent, enableLaunchAgent } from "./lib/launch-agent.mjs";
 import { appExecutablePath, appInstallPath, desktopLogPath } from "./lib/paths.mjs";
@@ -97,7 +97,7 @@ function commandIndexIn(argv) {
 
 function printStatus(status) {
 	const lines = [];
-	lines.push("DSH Provider Usage" + (status.version ? " " + status.version : ""));
+	lines.push(APP_DISPLAY_NAME + (status.version ? " " + status.version : ""));
 	lines.push("App:        " + status.appPath + (status.appInstalled ? "" : " (not installed)"));
 	if (status.runtime) {
 		lines.push("Server:     " + status.runtime.serverPath);
@@ -204,7 +204,7 @@ export async function main(argv) {
 
 	if (command === "stop") {
 		const stopped = stopRunningApp({ quiet: false });
-		console.log(stopped ? "Stopped DSH Provider Usage" : "DSH Provider Usage is not running");
+		console.log(stopped ? "Stopped " + APP_DISPLAY_NAME : APP_DISPLAY_NAME + " is not running");
 		return;
 	}
 

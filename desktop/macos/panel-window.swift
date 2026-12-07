@@ -60,7 +60,7 @@ extension AppDelegate {
 		// the panel stuck at ~90% scale until the display wakes.
 		window.animationBehavior = .none
 		window.delegate = self
-		window.title = "DSH Provider Usage"
+		window.title = localized("DSH 额度", "DSH Quota")
 		window.alphaValue = 0
 
 		let effect = NSVisualEffectView(frame: frame)

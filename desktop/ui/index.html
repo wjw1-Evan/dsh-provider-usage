@@ -9,7 +9,7 @@
 	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<meta name="color-scheme" content="light dark">
-	<title>Provider Usage</title>
+	<title>DSH Quota</title>
 	<link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,7 +20,7 @@
 			<div class="brand">
 				<div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
 				<div class="brand-text">
-					<h1 data-i18n="app.title">Provider Usage</h1>
+					<h1 data-i18n="app.title">DSH Quota</h1>
 					<p id="status-line" aria-live="polite">Loading…</p>
 				</div>
 			</div>
@@ -133,12 +133,9 @@
 							<span data-i18n="settings.updateCurrent">Current version</span>
 							<code id="update-version">—</code>
 						</div>
-						<label class="switch-row">
-							<span class="switch-text"><strong data-i18n="settings.updateCheck">Check automatically</strong><small data-i18n="settings.updateCheckHint"></small></span>
-							<input class="switch" type="checkbox" id="update-toggle">
-						</label>
+						<p class="settings-hint" data-i18n="settings.updateHint"></p>
 						<p class="settings-hint" id="update-status"></p>
-						<button class="button button-ghost" id="update-check" type="button" data-i18n="settings.updateCheckNow">Check now</button>
+						<button class="button button-ghost" id="update-check" type="button" data-i18n="settings.updateCheckNow">Check and update</button>
 					</fieldset>
 
 					<fieldset class="settings-group">

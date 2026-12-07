@@ -272,7 +272,6 @@ test("settings redact credentials and POSTs require the desktop header", async (
 	assert.equal(settings.json.app.bundleVersion, null);
 	assert.equal(typeof settings.json.app.nodePath, "string");
 	assert.equal(typeof settings.json.app.nodeKind, "string");
-	assert.equal(settings.json.config.updateCheck, true);
 	assert.equal(settings.json.file, desktopConfigPath({ home, env: {} }));
 
 	const noHeader = await request(port, "/api/settings", {

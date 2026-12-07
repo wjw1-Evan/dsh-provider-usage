@@ -23,7 +23,6 @@
 		if (!UPDATE_VERSION) return;
 		const app = state.settings && state.settings.app ? state.settings.app : null;
 		UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
-		if (UPDATE_TOGGLE && state.config) UPDATE_TOGGLE.checked = state.config.updateCheck !== false;
 		const data = state.update;
 		let status = "";
 		if (state.updatePhase === "checking") status = t("update.checking");
@@ -48,7 +47,7 @@
 		const data = state.update;
 		const phase = state.updatePhase;
 		const available = Boolean(data && data.available);
-		const visible = available || phase === "confirm" || phase === "running" || phase === "failed";
+		const visible = available || phase === "running" || phase === "failed";
 		if (UPDATE_BADGE) {
 			UPDATE_BADGE.hidden = !visible;
 			if (!visible) {
@@ -58,10 +57,7 @@
 			} else {
 				let text = "";
 				let title = "";
-				if (phase === "confirm") {
-					text = t("update.confirm");
-					title = t("update.confirm.title", { v: data.latest });
-				} else if (phase === "running") {
+				if (phase === "running") {
 					text = t("update.running");
 					title = t("update.running.title", { v: data.latest });
 				} else if (phase === "failed") {
@@ -93,14 +89,25 @@
 			const data = await api("/api/update" + (force ? "?refresh=1" : ""));
 			state.update = data;
 			const job = data && data.job ? data.job : null;
-			if (job && job.phase === "failed") {
+			const jobRunning = job && ["starting", "downloading", "verifying", "extracting", "installing"].includes(job.phase);
+			if (jobRunning) {
+				// The app is restarting into an update that was already started;
+				// follow its journal instead of starting a second install.
+				state.updatePhase = "running";
+				startUpdatePoll();
+			} else if (job && job.phase === "failed") {
 				state.updatePhase = "failed";
 				state.updateError = job.message || t("update.failed");
 			} else {
 				state.updatePhase = data && data.available ? "available" : "idle";
 				state.updateError = data && data.error ? (data.error.message || data.error.code || "") : null;
+				// Every check installs on the spot; there is no confirmation step.
+				if (data && data.available && data.canApply) {
+					await applyAppUpdate();
+					return;
+				}
 			}
-			if (manual) {
+			if (manual && state.updatePhase !== "running") {
 				if (state.updatePhase === "failed") showToast(t("update.failed.title", { error: state.updateError }));
 				else if (data && data.available) showToast(t("update.availableTitle", { v: data.latest }));
 				else if (data && data.error) showToast(t("update.checkFailed", { error: data.error.message || data.error.code || "" }));
@@ -117,10 +124,6 @@
 
 	function onUpdateBadgeClick() {
 		if (state.updatePhase === "running") return;
-		if (state.updatePhase === "confirm") {
-			void applyAppUpdate();
-			return;
-		}
 		if (state.updatePhase === "failed") {
 			void checkForAppUpdate(true, { manual: true });
 			return;
@@ -132,17 +135,7 @@
 			openSettings();
 			return;
 		}
-		state.updatePhase = "confirm";
-		state.updateError = null;
-		if (state.updateConfirmTimer) clearTimeout(state.updateConfirmTimer);
-		state.updateConfirmTimer = setTimeout(() => {
-			state.updateConfirmTimer = null;
-			if (state.updatePhase === "confirm") {
-				state.updatePhase = "available";
-				renderUpdate();
-			}
-		}, 8000);
-		renderUpdate();
+		void applyAppUpdate();
 	}
 
 	async function applyAppUpdate() {
@@ -151,10 +144,6 @@
 		if (state.updatePhase === "running") return;
 		state.updatePhase = "running";
 		state.updateError = null;
-		if (state.updateConfirmTimer) {
-			clearTimeout(state.updateConfirmTimer);
-			state.updateConfirmTimer = null;
-		}
 		renderUpdate();
 		try {
 			await api("/api/update", { method: "POST", body: { version: data.latest, confirm: true } });
@@ -207,7 +196,6 @@
 		if (!NATIVE) return;
 		const app = state.settings && state.settings.app ? state.settings.app : null;
 		if (!app || !app.installed) return;
-		if (state.config && state.config.updateCheck === false) return;
 		void checkForAppUpdate(false);
 	}
 

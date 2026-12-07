@@ -15,8 +15,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const APP_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "app.js"), "utf8");
 const STYLE_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "style.css"), "utf8");
 const INDEX_SOURCE = readFileSync(join(HERE, "..", "desktop", "ui", "index.html"), "utf8");
-const UNAUTHORIZED_EN = "Unauthorized: open this page inside the desktop app";
-const UNAUTHORIZED_ZH = "未授权：请在 DSH Provider Usage 桌面应用中打开此页面";
+const UNAUTHORIZED_EN = "Unauthorized: open this page inside the DSH Quota desktop app";
+const UNAUTHORIZED_ZH = "未授权：请在 DSH 额度 桌面应用中打开此页面";
 
 const ok = (payload) => ({ ok: true, status: 200, json: async () => payload });
 const unauthorized = () => ({ ok: false, status: 401, json: async () => ({ error: "unauthorized" }) });
@@ -31,7 +31,7 @@ const settingsPayload = (config = {}) => ok({
 });
 const settingsWithApp = (config = {}) => ok({
 	file: "/Users/example/.dsh-provider-usage/desktop.json",
-	config: { panelMode: "floating", locale: "en", refreshMs: 60000, cacheMs: 30000, providerOrder: ["opencode-go"], updateCheck: true, ...config },
+	config: { panelMode: "floating", locale: "en", refreshMs: 60000, cacheMs: 30000, providerOrder: ["opencode-go"], ...config },
 	app: { version: "0.17.0", installed: true, path: "/Users/example/Applications/DSH Provider Usage.app", platform: "darwin" },
 });
 const updatePayload = () => ({
@@ -880,7 +880,7 @@ test("a changed balance counts to the new value and floats a signed delta", asyn
 	assert.match(delta.title, /\$5\.11 → \$4\.85/);
 });
 
-test("the native app checks npm and installs an update after two clicks", async () => {
+test("the native app installs a discovered update automatically at launch", async () => {
 	let applied = null;
 	const respond = (call) => {
 		if (call.path === "/api/settings") return settingsWithApp();
@@ -898,59 +898,101 @@ test("the native app checks npm and installs an update after two clicks", async 
 	await settle();
 
 	assert.ok(harness.fetchCalls.some((call) => call.path === "/api/update"), "launch checks npm");
-	const badge = harness.elements.get("update-badge");
-	assert.equal(badge.hidden, false);
-	assert.equal(badge.textContent, "v0.18.0");
-	assert.match(badge.title, /Version v0\.18\.0 is available/);
-
-	await badge.dispatch("click");
-	assert.equal(badge.textContent, "Confirm update");
-	await badge.dispatch("click");
-	await settle();
+	const post = harness.fetchCalls.find((call) => call.path === "/api/update" && call.method === "POST");
+	assert.ok(post, "the discovered update starts without a click");
 	assert.deepEqual(applied, { version: "0.18.0", confirm: true });
-	const post = harness.fetchCalls.find((call) => call.method === "POST");
-	assert.equal(post.path, "/api/update");
 	assert.equal(post.headers.Authorization, "Bearer abc");
 	assert.equal(post.headers["X-DSH-Desktop"], "1");
+	const badge = harness.elements.get("update-badge");
+	assert.equal(badge.hidden, false);
 	assert.equal(badge.textContent, "Updating…");
+	assert.equal(badge.getAttribute("data-phase"), "running");
 	assert.ok(harness.timers.length > 0, "the update poll is scheduled");
 });
 
-test("the update settings show the current version and save the auto-check toggle", async () => {
-	const harness = createHarness({
-		native: true,
-		token: "abc",
-		respond: (call) => {
-			if (call.path === "/api/settings" && call.method === "POST") return settingsWithApp({ updateCheck: true });
-			if (call.path === "/api/settings") return settingsWithApp({ updateCheck: false });
-			if (call.path.startsWith("/api/usage")) return ok(usagePayload());
-			return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
-		}
-	});
-	await settle();
-	assert.equal(harness.fetchCalls.some((call) => call.path === "/api/update"), false, "auto-check is off");
-
-	harness.window.dshOpenSettings();
-	await settle();
-	assert.equal(harness.elements.get("update-version").textContent, "0.17.0");
-	const toggle = harness.elements.get("update-toggle");
-	assert.equal(toggle.checked, false);
-	toggle.checked = true;
-	await harness.elements.get("settings-form").dispatch("submit");
-	await settle();
-	const post = harness.fetchCalls.find((call) => call.method === "POST");
-	const patch = JSON.parse(post.body);
-	assert.equal(patch.updateCheck, true);
-});
-
-test("the settings Check now forces a registry check", async () => {
+test("an automatic check does not install when the app cannot update itself", async () => {
+	const payload = Object.assign(updatePayload(), { canApply: false, reason: "build-tools-missing" });
 	const harness = createHarness({
 		native: true,
 		token: "abc",
 		respond: (call) => {
 			if (call.path === "/api/settings") return settingsWithApp();
 			if (call.path.startsWith("/api/usage")) return ok(usagePayload());
-			if (call.path.startsWith("/api/update")) return ok(updatePayload());
+			if (call.path.startsWith("/api/update")) return ok(payload);
+			return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
+		}
+	});
+	await settle();
+	assert.equal(harness.fetchCalls.some((call) => call.method === "POST"), false, "an unsupported install is never attempted");
+	const badge = harness.elements.get("update-badge");
+	assert.equal(badge.textContent, "v0.18.0");
+	assert.match(badge.title, /Xcode Command Line Tools/);
+});
+
+test("a manual check also installs immediately", async () => {
+	let applied = null;
+	const respond = (call) => {
+		if (call.path === "/api/settings") return settingsWithApp();
+		if (call.path.startsWith("/api/usage")) return ok(usagePayload());
+		if (call.path === "/api/update?refresh=1") return ok(updatePayload());
+		if (call.path === "/api/update" && call.method === "POST") {
+			applied = JSON.parse(call.body);
+			return ok({ ok: true, phase: "starting", version: "0.18.0" });
+		}
+		if (call.path.startsWith("/api/update")) return ok(Object.assign(updatePayload(), { latest: null, available: false }));
+		return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
+	};
+	const harness = createHarness({ native: true, token: "abc", respond });
+	await settle();
+	assert.equal(harness.fetchCalls.some((call) => call.method === "POST"), false, "the launch check found no update");
+
+	harness.window.dshOpenSettings();
+	await settle();
+	await harness.elements.get("update-check").dispatch("click");
+	await settle();
+	assert.ok(harness.fetchCalls.some((call) => call.path === "/api/update?refresh=1"));
+	assert.deepEqual(applied, { version: "0.18.0", confirm: true });
+	assert.equal(harness.elements.get("update-badge").textContent, "Updating…");
+});
+
+test("the update settings show the current version without an auto-update toggle", async () => {
+	assert.equal(MARKUP.has("update-toggle"), false, "the auto-update switch is gone");
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings" && call.method === "POST") return settingsWithApp();
+			if (call.path === "/api/settings") return settingsWithApp();
+			if (call.path.startsWith("/api/usage")) return ok(usagePayload());
+			if (call.path.startsWith("/api/update")) return ok(Object.assign(updatePayload(), { latest: null, available: false }));
+			return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
+		}
+	});
+	await settle();
+	harness.window.dshOpenSettings();
+	await settle();
+	assert.equal(harness.elements.get("update-version").textContent, "0.17.0");
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const post = harness.fetchCalls.find((call) => call.path === "/api/settings" && call.method === "POST");
+	const patch = JSON.parse(post.body);
+	assert.equal(Object.hasOwn(patch, "updateCheck"), false);
+});
+
+test("the settings Check and update forces a registry read and installs", async () => {
+	let applied = null;
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsWithApp();
+			if (call.path.startsWith("/api/usage")) return ok(usagePayload());
+			if (call.path === "/api/update?refresh=1") return ok(updatePayload());
+			if (call.path === "/api/update" && call.method === "POST") {
+				applied = JSON.parse(call.body);
+				return ok({ ok: true, phase: "starting", version: "0.18.0" });
+			}
+			if (call.path.startsWith("/api/update")) return ok(Object.assign(updatePayload(), { latest: null, available: false }));
 			return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
 		}
 	});
@@ -960,9 +1002,10 @@ test("the settings Check now forces a registry check", async () => {
 	await harness.elements.get("update-check").dispatch("click");
 	await settle();
 	assert.ok(harness.fetchCalls.some((call) => call.path === "/api/update?refresh=1"));
+	assert.deepEqual(applied, { version: "0.18.0", confirm: true });
 });
 
-test("a refused update leaves the failure phase on the badge", async () => {
+test("a refused automatic update leaves the failure phase on the badge", async () => {
 	const harness = createHarness({
 		native: true,
 		token: "abc",
@@ -978,9 +1021,6 @@ test("a refused update leaves the failure phase on the badge", async () => {
 	});
 	await settle();
 	const badge = harness.elements.get("update-badge");
-	await badge.dispatch("click");
-	await badge.dispatch("click");
-	await settle();
 	assert.equal(badge.textContent, "Update failed");
 	assert.match(badge.title, /Update failed/);
 	assert.equal(badge.getAttribute("data-phase"), "failed");

@@ -9,17 +9,34 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DESKTOP_DIR = dirname(fileURLToPath(import.meta.url));
 export const PACKAGE_DIR = dirname(DESKTOP_DIR);
 export const BUILD_DIR = join(DESKTOP_DIR, "build");
+// The on-disk bundle name never changes: the login item and the updater use it
+// to find the installed copy. What users see is APP_DISPLAY_NAME, localized per
+// system language through InfoPlist.strings.
 export const APP_BUNDLE_NAME = "DSH Provider Usage.app";
 export const APP_EXECUTABLE_NAME = "DSHProviderUsage";
+export const APP_ICON_NAME = "AppIcon";
+// Classic artwork has the 824px squircle and transparent margins; the modern
+// variant is edge-to-edge for macOS 26's icon treatment (see appIconSource).
+export const APP_ICON_CLASSIC = "app-icon.png";
+export const APP_ICON_MODERN = "app-icon-bleed.png";
 export const BUNDLE_IDENTIFIER = "com.dsh.provider-usage.desktop";
+
+/** User-visible app name per system language. */
+export const LOCALIZED_DISPLAY_NAMES = {
+	en: "DSH Quota",
+	"zh-Hans": "DSH 额度",
+	"zh-Hant": "DSH 額度"
+};
+
+export const APP_DISPLAY_NAME = LOCALIZED_DISPLAY_NAMES.en;
 
 /**
  * Ordered list of the Swift sources compiled into the native shell. The module
@@ -54,6 +71,27 @@ export function defaultAppPath(root = PACKAGE_DIR) {
 /** Escape text for an XML text node (Info.plist values). @param {string} text */
 export function xmlEscape(text) {
 	return String(text).replace(/[<>&'"]/g, (ch) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[ch]);
+}
+
+/** Escape a value in an old-style .strings file. @param {string} text */
+function stringsEscape(text) {
+	return String(text).replace(/[\\"]/g, (ch) => "\\" + ch);
+}
+
+/**
+ * Contents of Resources/<language>.lproj/InfoPlist.strings. Launch Services
+ * reads these when LSHasLocalizedDisplayName is set, so Finder and the About
+ * window show the app under its localized name while the bundle path stays put.
+ * @param {string} language
+ */
+export function infoPlistStrings(language) {
+	const name = LOCALIZED_DISPLAY_NAMES[language];
+	if (name === undefined) throw new Error("unknown localization: " + language);
+	return [
+		'"CFBundleDisplayName" = "' + stringsEscape(name) + '";',
+		'"CFBundleName" = "' + stringsEscape(name) + '";',
+		""
+	].join("\n");
 }
 
 /** @param {string} plistPath */
@@ -133,21 +171,29 @@ export function infoPlist(version) {
 		'	<key>CFBundleDevelopmentRegion</key>',
 		'	<string>en</string>',
 		'	<key>CFBundleDisplayName</key>',
-		'	<string>DSH Provider Usage</string>',
+		'	<string>' + xmlEscape(APP_DISPLAY_NAME) + '</string>',
 		'	<key>CFBundleExecutable</key>',
 		'	<string>' + xmlEscape(APP_EXECUTABLE_NAME) + '</string>',
+		'	<key>CFBundleIconFile</key>',
+		'	<string>' + xmlEscape(APP_ICON_NAME) + '</string>',
 		'	<key>CFBundleIdentifier</key>',
 		'	<string>' + xmlEscape(BUNDLE_IDENTIFIER) + '</string>',
 		'	<key>CFBundleInfoDictionaryVersion</key>',
 		'	<string>6.0</string>',
+		'	<key>CFBundleLocalizations</key>',
+		'	<array>',
+		...Object.keys(LOCALIZED_DISPLAY_NAMES).map((language) => '\t\t<string>' + xmlEscape(language) + '</string>'),
+		'	</array>',
 		'	<key>CFBundleName</key>',
-		'	<string>DSH Provider Usage</string>',
+		'	<string>' + xmlEscape(APP_DISPLAY_NAME) + '</string>',
 		'	<key>CFBundlePackageType</key>',
 		'	<string>APPL</string>',
 		'	<key>CFBundleShortVersionString</key>',
 		'	<string>' + xmlEscape(version) + '</string>',
 		'	<key>CFBundleVersion</key>',
 		'	<string>' + xmlEscape(version) + '</string>',
+		'	<key>LSHasLocalizedDisplayName</key>',
+		'	<true/>',
 		'	<key>LSMinimumSystemVersion</key>',
 		'	<string>12.0</string>',
 		'	<key>LSMultipleInstancesProhibited</key>',
@@ -159,7 +205,7 @@ export function infoPlist(version) {
 		'	<key>NSPrincipalClass</key>',
 		'	<string>NSApplication</string>',
 		'	<key>NSHumanReadableCopyright</key>',
-		'	<string>DSH Provider Usage</string>',
+		'	<string>' + xmlEscape(APP_DISPLAY_NAME) + '</string>',
 		'</dict>',
 		'</plist>',
 		''
@@ -169,6 +215,65 @@ export function infoPlist(version) {
 function copyFile(from, to) {
 	mkdirSync(dirname(to), { recursive: true });
 	cpSync(from, to);
+}
+
+/** iconutil's required iconset entries: rendered size and file suffix. */
+const ICONSET_ENTRIES = [
+	[16, "16x16"],
+	[32, "16x16@2x"],
+	[32, "32x32"],
+	[64, "32x32@2x"],
+	[128, "128x128"],
+	[256, "128x128@2x"],
+	[256, "256x256"],
+	[512, "256x256@2x"],
+	[512, "512x512"],
+	[1024, "512x512@2x"]
+];
+
+/**
+ * Pick the artwork for the build host. macOS 26 masks edge-to-edge icons into
+ * its new squircle; an icon with transparent margins is instead placed on a
+ * compatibility plate, so newer hosts get APP_ICON_MODERN. Older releases show
+ * the classic 824px artwork as-is. Both files ship with the package.
+ * @param {string} root
+ * @param {number} major macOS major version (26+ means the new icon style)
+ */
+export function appIconSource(root, major) {
+	const name = Number(major) >= 26 ? APP_ICON_MODERN : APP_ICON_CLASSIC;
+	return join(root, "desktop", "macos", name);
+}
+
+/** Major macOS version of the build host, or 0 when sw_vers is unavailable. */
+export function macOSMajorVersion() {
+	try {
+		const value = execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+		const major = Number.parseInt(String(value).trim().split(".")[0], 10);
+		return Number.isFinite(major) ? major : 0;
+	} catch {
+		return 0;
+	}
+}
+
+/**
+ * Render the checked-in 1024px artwork into Contents/Resources/AppIcon.icns.
+ * sips and iconutil ship with macOS, so the build needs no image tooling.
+ * @param {string} source
+ * @param {string} destination
+ */
+export function buildAppIcon(source, destination) {
+	if (!existsSync(source)) throw new Error("app icon artwork is missing: " + source);
+	const temp = mkdtempSync(join(tmpdir(), "dsh-appicon-"));
+	const iconset = join(temp, APP_ICON_NAME + ".iconset");
+	mkdirSync(iconset);
+	try {
+		for (const [size, name] of ICONSET_ENTRIES) {
+			run("sips", ["-z", String(size), String(size), source, "--out", join(iconset, "icon_" + name + ".png")]);
+		}
+		run("iconutil", ["-c", "icns", iconset, "-o", destination]);
+	} finally {
+		rmSync(temp, { recursive: true, force: true });
+	}
 }
 
 /**
@@ -199,6 +304,17 @@ export function buildDesktopApp(options = {}) {
 
 	writeFileSync(join(output, "Contents", "Info.plist"), infoPlist(version));
 	writeFileSync(join(output, "Contents", "PkgInfo"), "APPL????");
+
+	// Icon and per-language display names live next to the executable. Finder
+	// and the About window pick the name for the current system language.
+	buildAppIcon(appIconSource(root, macOSMajorVersion()), join(resourceDir, APP_ICON_NAME + ".icns"));
+	for (const language of Object.keys(LOCALIZED_DISPLAY_NAMES)) {
+		const lproj = join(resourceDir, language + ".lproj");
+		mkdirSync(lproj, { recursive: true });
+		// Write the traditional UTF-16 (.strings) encoding with its BOM, the
+		// format the system's localization loaders expect for InfoPlist.strings.
+		writeFileSync(join(lproj, "InfoPlist.strings"), Buffer.from("\uFEFF" + infoPlistStrings(language), "utf16le"));
+	}
 
 	// Server, UI, and desktop helper modules.
 	copyFile(join(root, "desktop", "server.mjs"), join(resourceDir, "desktop", "server.mjs"));

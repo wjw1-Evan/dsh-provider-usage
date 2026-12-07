@@ -36,7 +36,6 @@
 	const LAUNCH_NOTE = document.getElementById("launch-note");
 	const CREDENTIAL_NOTE = document.getElementById("credential-note");
 	const UPDATE_BADGE = document.getElementById("update-badge");
-	const UPDATE_TOGGLE = document.getElementById("update-toggle");
 	const UPDATE_VERSION = document.getElementById("update-version");
 	const UPDATE_STATUS = document.getElementById("update-status");
 	const UPDATE_CHECK = document.getElementById("update-check");

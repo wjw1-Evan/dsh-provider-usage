@@ -57,7 +57,6 @@
 		selectValue(CACHE_SELECT, config.cacheMs);
 		SHOW_BALANCES.checked = config.showBalances !== false;
 		LOCALE_SELECT.value = normalizeLocale(config.locale);
-		if (UPDATE_TOGGLE) UPDATE_TOGGLE.checked = config.updateCheck !== false;
 		if (UPDATE_VERSION) {
 			const app = state.settings && state.settings.app ? state.settings.app : null;
 			UPDATE_VERSION.textContent = app && app.version ? app.version : "—";

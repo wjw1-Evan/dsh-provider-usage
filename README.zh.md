@@ -194,6 +194,10 @@ npx dsh-multi-provider-usage install
 `~/Applications/DSH Provider Usage.app`，启用登录项并打开。`--no-login` /
 `--no-open` 可跳过对应步骤。面板没有运行时 npm 依赖。
 
+应用在 Finder 和「关于」里显示为 **DSH 额度**（英文系统为 **DSH Quota**）。
+磁盘上的 bundle 仍保留 `DSH Provider Usage.app` 这个文件名，好让登录项和
+自动更新在升级前后始终指向同一份应用。
+
 | 路径 | 用途 |
 |---|---|
 | `~/Applications/DSH Provider Usage.app` | 应用本体 |
@@ -214,7 +218,7 @@ npx dsh-multi-provider-usage install
 默认面板位置是「悬浮在窗口上方」：始终位于普通窗口之上，跟随切换 Space，也能
 显示在全屏应用的 Space 上。**设置 → 外观 → 面板位置 → 贴在桌面上**会把面板
 放到桌面图标层：位于普通窗口之后、壁纸之上。设置面板还可切换服务商、刷新频率、
-缓存时长、余额显示、语言、自动检查更新和登录启动；改动立即生效，并保存在 `desktop.json`
+缓存时长、余额显示、语言和登录启动；改动立即生效，并保存在 `desktop.json`
 （0600）里。每个配额窗口显示两条进度条：上方是实际用量，下方是时间轨道——
 灰色为已流逝，蓝色为按该窗口剩余时间计算的预计剩余；悬停可对比两者，
 页脚图例标明了颜色。重置倒计时位于百分比前面，二者共用右侧一行；
@@ -228,12 +232,13 @@ npx dsh-multi-provider-usage install
 实时高峰/非高峰标记。
 
 **自动更新** — app 启动时会检查 npm 上是否有更新的
-`dsh-multi-provider-usage`（也可在**设置 → 更新 → 立即检查**手动检查；自动检查
-可在同一处关闭）。有新版时页脚出现版本徽标；第一次点击确认，第二次点击开始
-更新：下载已发布的 npm tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
-`desktop/cli.mjs install` 重新构建和替换，最后自动打开新 app。这条路径只更新
-app，不会安装或修改 DSH 插件。构建仍需要 Node 18+ 与 Xcode Command Line Tools；
-缺少时 app 会提示并保持当前版本运行。当前版本不包含预构建 app 资产，也不会静默安装。
+`dsh-multi-provider-usage`，发现新版本后**直接自动安装**：下载已发布的 npm
+tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
+`desktop/cli.mjs install` 重新构建和替换，最后自动重新打开新 app（无需点击）。
+更新是常开的，没有开关；**设置 → 更新 → 检查并更新** 只是手动触发一次检查，
+发现新版本后同样直接安装。这条路径只更新 app，不会安装或修改 DSH 插件。构建
+仍需要 Node 18+ 与 Xcode Command Line Tools；缺少时 app 会提示并保持当前版本
+运行。当前版本不包含预构建 app 资产，更新仍需在本机构建。
 
 <img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
 

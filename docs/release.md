@@ -9,6 +9,8 @@
 
 **打 tag、发 GitHub Release，其余全自动：** publish 工作流自动跑测试并发布到 npm（trusted publishing，不依赖本地登录），npmmirror 分钟级自动同步；已安装用户由插件的 `updateCheck` 提示新版本（组件徽标 + 命令一行提示），点击徽标两次即调用 DSH 插件管理器的 `updateBundle` 完成升级，实际安装始终由 DSH 插件管理器或插件市场执行。
 
+macOS app 是另一条路径：启动时检查 npm，发现新版本后**自动下载、校验、备份、重建并重启**，没有开关也不需要确认；设置里的「检查并更新」只是手动触发同一流程。发布后在 app 设置 → 更新 里能看到版本从旧版跳到新版本。
+
 ## 2. 发布步骤
 
 1. `package.json` 改版本号；同步 docs/、README.md、README.zh.md；
@@ -41,7 +43,8 @@ curl -s https://registry.npmmirror.com/dsh-multi-provider-usage/latest | head -c
 - npm 出现更高版本后，组件标题栏显示「新版本 vX」徽标；第一次点击进入确认态，第二次经客户端 `remote.pluginManager.updateBundle` 让 DSH 执行更新（进度事件 `plugin-manager/update-state`），成功提示刷新页面、需要重启时提示「重启后生效」，`/provider-usage` 命令打印一行提示；
 - DSH 没有该接口或插件是本地 `link:` 检出时，徽标打开官方插件详情页，再退回 npm 包页面；
 - 用户实际升级仍走 DSH 插件管理器或插件市场（它们拥有 profile 的 `package.json` 与 `pnpm-lock.yaml`，单一写者不会与插件冲突）；
-- npmmirror 自动同步（分钟级）只影响国内用户手动安装的速度，不影响提示。
+- npmmirror 自动同步（分钟级）只影响国内用户手动安装的速度，不影响提示；
+- macOS app：启动时读 `/latest`，发现新版本自动安装并重启；`~/Applications/DSH Provider Usage.app` 的 Info.plist 版本应在重启后等于新版本。
 
 ## 5. v0.14.0 实录与教训
 

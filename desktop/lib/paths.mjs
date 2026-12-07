@@ -11,6 +11,9 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 export const DESKTOP_HOME_NAME = ".dsh-provider-usage";
+// Stable on-disk name. The visible name is localized from InfoPlist.strings
+// ("DSH Quota" / "DSH 额度"), while this path keeps the login item and the
+// updater pointed at the same copy across releases.
 export const APP_BUNDLE_NAME = "DSH Provider Usage.app";
 export const APP_EXECUTABLE_NAME = "DSHProviderUsage";
 export const LAUNCH_AGENT_LABEL = "com.dsh.provider-usage.desktop";

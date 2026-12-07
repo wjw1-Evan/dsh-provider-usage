@@ -27,7 +27,6 @@
 		update: null,
 		updatePhase: "idle",
 		updateError: null,
-		updateConfirmTimer: null,
 		updatePollTimer: null
 	};
 

@@ -7,40 +7,41 @@ extension AppDelegate {
 		let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 		item.autosaveName = "com.dsh.provider-usage.desktop.status-item"
 		if let button = item.button {
-			if let image = NSImage(systemSymbolName: "gauge", accessibilityDescription: "Provider Usage") {
+			let name = localized("DSH 额度", "DSH Quota")
+			if let image = NSImage(systemSymbolName: "gauge", accessibilityDescription: name) {
 				image.isTemplate = true
 				button.image = image
 			} else {
 				button.title = "DSH"
 			}
-			button.toolTip = "DSH Provider Usage"
+			button.toolTip = name
 		}
 
 		let menu = NSMenu()
 		menu.autoenablesItems = false
 		menu.delegate = self
 
-		let toggle = menuItem(localized("显示面板", "Show Panel"), #selector(togglePanel))
+		let toggle = menuItem(localized("显示面板", "Show Panel"), #selector(togglePanel), symbol: "eye")
 		toggleItem = toggle
 		menu.addItem(toggle)
 
-		let refresh = menuItem(localized("刷新用量", "Refresh Usage"), #selector(refreshUsage))
+		let refresh = menuItem(localized("刷新用量", "Refresh Usage"), #selector(refreshUsage), symbol: "arrow.clockwise")
 		refresh.keyEquivalent = "r"
 		refresh.keyEquivalentModifierMask = [.command]
 		refreshItem = refresh
 		menu.addItem(refresh)
 
-		let settings = menuItem(localized("设置…", "Settings…"), #selector(openSettings))
+		let settings = menuItem(localized("设置…", "Settings…"), #selector(openSettings), symbol: "gearshape")
 		settings.keyEquivalent = ","
 		settings.keyEquivalentModifierMask = [.command]
 		settingsItem = settings
 		menu.addItem(settings)
 
-		let update = menuItem(localized("检查更新…", "Check for Updates…"), #selector(checkForUpdates))
+		let update = menuItem(localized("检查更新…", "Check for Updates…"), #selector(checkForUpdates), symbol: "arrow.down.circle")
 		updateItem = update
 		menu.addItem(update)
 
-		let size = menuItem(localized("恢复默认大小", "Reset Window Size"), #selector(resetWindowSize))
+		let size = menuItem(localized("恢复默认大小", "Reset Window Size"), #selector(resetWindowSize), symbol: "arrow.up.left.and.arrow.down.right")
 		sizeItem = size
 		menu.addItem(size)
 
@@ -49,13 +50,13 @@ extension AppDelegate {
 		// per-launch token that only this shell holds, so a browser tab could
 		// never talk to the backend.
 
-		let restart = menuItem(localized("重新启动服务", "Restart Server"), #selector(restartServer))
+		let restart = menuItem(localized("重新启动服务", "Restart Server"), #selector(restartServer), symbol: "arrow.clockwise.circle")
 		restartItem = restart
 		menu.addItem(restart)
 
 		menu.addItem(NSMenuItem.separator())
 
-		let quit = menuItem(localized("退出", "Quit"), #selector(quitApp))
+		let quit = menuItem(localized("退出", "Quit"), #selector(quitApp), symbol: "power")
 		quit.keyEquivalent = "q"
 		quit.keyEquivalentModifierMask = [.command]
 		quitItem = quit
@@ -65,17 +66,35 @@ extension AppDelegate {
 		statusItem = item
 	}
 
-	private func menuItem(_ title: String, _ action: Selector) -> NSMenuItem {
+	private func menuItem(_ title: String, _ action: Selector, symbol: String) -> NSMenuItem {
 		let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
 		item.target = self
+		item.image = symbolImage(symbol)
+		// macOS 27 hides menu item images by default (Automatic visibility);
+		// ask AppKit to keep them so every row shows its symbol.
+		if #available(macOS 27.0, *) {
+			item.preferredImageVisibility = .visible
+		}
 		return item
+	}
+
+	/// A template symbol sized to the menu row grid. Returns nil when the
+	/// symbol is unavailable on this macOS version; the row then shows no icon
+	/// rather than a broken placeholder.
+	private func symbolImage(_ name: String) -> NSImage? {
+		guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+		image.isTemplate = true
+		image.size = NSSize(width: 16, height: 16)
+		return image
 	}
 
 	func menuWillOpen(_ menu: NSMenu) {
 		if let toggleItem {
-			toggleItem.title = (panel?.isVisible ?? false)
+			let visible = panel?.isVisible ?? false
+			toggleItem.title = visible
 				? localized("隐藏面板", "Hide Panel")
 				: localized("显示面板", "Show Panel")
+			toggleItem.image = symbolImage(visible ? "eye.slash" : "eye")
 		}
 		let serverReady = serverPort != nil && webView?.url != nil
 		refreshItem?.isEnabled = serverReady

@@ -38,7 +38,6 @@
 	const LAUNCH_NOTE = document.getElementById("launch-note");
 	const CREDENTIAL_NOTE = document.getElementById("credential-note");
 	const UPDATE_BADGE = document.getElementById("update-badge");
-	const UPDATE_TOGGLE = document.getElementById("update-toggle");
 	const UPDATE_VERSION = document.getElementById("update-version");
 	const UPDATE_STATUS = document.getElementById("update-status");
 	const UPDATE_CHECK = document.getElementById("update-check");
@@ -58,7 +57,7 @@
 
 	const STRINGS = {
 		zh: {
-			"app.title": "额度用量",
+			"app.title": "DSH 额度",
 			"action.refresh": "刷新",
 			"action.settings": "设置",
 			"action.hide": "隐藏",
@@ -72,7 +71,7 @@
 			"status.cached": "显示缓存数据",
 			"status.noProviders": "未启用任何供应商",
 			"status.offline": "网络不可用，保留上次结果",
-		"status.unauthorized": "未授权：请在 DSH Provider Usage 桌面应用中打开此页面",
+			"status.unauthorized": "未授权：请在 DSH 额度 桌面应用中打开此页面",
 			"status.updated": "更新于 {time}",
 			"chip.cached": "缓存",
 			"chip.error": "错误",
@@ -203,14 +202,11 @@
 			"settings.browserOnly": "浏览器预览中无法更改面板位置。",
 			"settings.updates": "更新",
 			"settings.updateCurrent": "当前版本",
-			"settings.updateCheck": "自动检查更新",
-			"settings.updateCheckHint": "启动时检查 npm；发现新版本后由你确认安装。",
-			"settings.updateCheckNow": "立即检查",
-			"settings.updateIdle": "启动时自动检查更新。",
+			"settings.updateHint": "发现新版本会自动下载、构建并重启，无需确认。",
+			"settings.updateCheckNow": "检查并更新",
+			"settings.updateIdle": "启动时会自动检查并安装更新。",
 			"update.available": "v{v}",
 			"update.availableTitle": "新版本 v{v} 可用；点击更新",
-			"update.confirm": "确认更新",
-			"update.confirm.title": "再次点击确认更新到 v{v}；应用会重新构建并重启",
 			"update.running": "更新中…",
 			"update.running.title": "正在下载、校验并构建 v{v}，完成后应用会自动重启",
 			"update.failed": "更新失败",
@@ -240,7 +236,7 @@
 			"toast.hideUnavailable": "隐藏功能仅在桌面应用中可用。"
 		},
 		en: {
-			"app.title": "Provider Usage",
+			"app.title": "DSH Quota",
 			"action.refresh": "Refresh",
 			"action.settings": "Settings",
 			"action.hide": "Hide",
@@ -254,7 +250,7 @@
 			"status.cached": "Showing cached results",
 			"status.noProviders": "No providers enabled",
 			"status.offline": "Network unavailable — keeping the last results",
-		"status.unauthorized": "Unauthorized: open this page inside the desktop app",
+			"status.unauthorized": "Unauthorized: open this page inside the DSH Quota desktop app",
 			"status.updated": "Updated {time}",
 			"chip.cached": "Cached",
 			"chip.error": "Error",
@@ -385,14 +381,11 @@
 			"settings.browserOnly": "Panel position can only be changed in the desktop app.",
 			"settings.updates": "Updates",
 			"settings.updateCurrent": "Current version",
-			"settings.updateCheck": "Check automatically",
-			"settings.updateCheckHint": "Checks npm at launch; you confirm before installing.",
-			"settings.updateCheckNow": "Check now",
-			"settings.updateIdle": "Updates are checked automatically at launch.",
+			"settings.updateHint": "A new version downloads, builds and restarts the app automatically — no confirmation.",
+			"settings.updateCheckNow": "Check and update",
+			"settings.updateIdle": "Updates are checked and installed automatically at launch.",
 			"update.available": "v{v}",
 			"update.availableTitle": "Version v{v} is available; click to update",
-			"update.confirm": "Confirm update",
-			"update.confirm.title": "Click again to update to v{v}; the app will rebuild and restart",
 			"update.running": "Updating…",
 			"update.running.title": "Downloading, verifying and building v{v}; the app will restart when done",
 			"update.failed": "Update failed",
@@ -452,7 +445,6 @@
 		update: null,
 		updatePhase: "idle",
 		updateError: null,
-		updateConfirmTimer: null,
 		updatePollTimer: null
 	};
 
@@ -2245,7 +2237,6 @@
 		selectValue(CACHE_SELECT, config.cacheMs);
 		SHOW_BALANCES.checked = config.showBalances !== false;
 		LOCALE_SELECT.value = normalizeLocale(config.locale);
-		if (UPDATE_TOGGLE) UPDATE_TOGGLE.checked = config.updateCheck !== false;
 		if (UPDATE_VERSION) {
 			const app = state.settings && state.settings.app ? state.settings.app : null;
 			UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
@@ -2341,7 +2332,6 @@
 			cacheMs: Number(CACHE_SELECT.value),
 			panelMode: normalizePanelMode(modeInput && NATIVE ? modeInput.value : state.config.panelMode),
 			showBalances: SHOW_BALANCES.checked,
-			updateCheck: UPDATE_TOGGLE.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
 
@@ -2507,7 +2497,6 @@
 		if (!UPDATE_VERSION) return;
 		const app = state.settings && state.settings.app ? state.settings.app : null;
 		UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
-		if (UPDATE_TOGGLE && state.config) UPDATE_TOGGLE.checked = state.config.updateCheck !== false;
 		const data = state.update;
 		let status = "";
 		if (state.updatePhase === "checking") status = t("update.checking");
@@ -2532,7 +2521,7 @@
 		const data = state.update;
 		const phase = state.updatePhase;
 		const available = Boolean(data && data.available);
-		const visible = available || phase === "confirm" || phase === "running" || phase === "failed";
+		const visible = available || phase === "running" || phase === "failed";
 		if (UPDATE_BADGE) {
 			UPDATE_BADGE.hidden = !visible;
 			if (!visible) {
@@ -2542,10 +2531,7 @@
 			} else {
 				let text = "";
 				let title = "";
-				if (phase === "confirm") {
-					text = t("update.confirm");
-					title = t("update.confirm.title", { v: data.latest });
-				} else if (phase === "running") {
+				if (phase === "running") {
 					text = t("update.running");
 					title = t("update.running.title", { v: data.latest });
 				} else if (phase === "failed") {
@@ -2577,14 +2563,25 @@
 			const data = await api("/api/update" + (force ? "?refresh=1" : ""));
 			state.update = data;
 			const job = data && data.job ? data.job : null;
-			if (job && job.phase === "failed") {
+			const jobRunning = job && ["starting", "downloading", "verifying", "extracting", "installing"].includes(job.phase);
+			if (jobRunning) {
+				// The app is restarting into an update that was already started;
+				// follow its journal instead of starting a second install.
+				state.updatePhase = "running";
+				startUpdatePoll();
+			} else if (job && job.phase === "failed") {
 				state.updatePhase = "failed";
 				state.updateError = job.message || t("update.failed");
 			} else {
 				state.updatePhase = data && data.available ? "available" : "idle";
 				state.updateError = data && data.error ? (data.error.message || data.error.code || "") : null;
+				// Every check installs on the spot; there is no confirmation step.
+				if (data && data.available && data.canApply) {
+					await applyAppUpdate();
+					return;
+				}
 			}
-			if (manual) {
+			if (manual && state.updatePhase !== "running") {
 				if (state.updatePhase === "failed") showToast(t("update.failed.title", { error: state.updateError }));
 				else if (data && data.available) showToast(t("update.availableTitle", { v: data.latest }));
 				else if (data && data.error) showToast(t("update.checkFailed", { error: data.error.message || data.error.code || "" }));
@@ -2601,10 +2598,6 @@
 
 	function onUpdateBadgeClick() {
 		if (state.updatePhase === "running") return;
-		if (state.updatePhase === "confirm") {
-			void applyAppUpdate();
-			return;
-		}
 		if (state.updatePhase === "failed") {
 			void checkForAppUpdate(true, { manual: true });
 			return;
@@ -2616,17 +2609,7 @@
 			openSettings();
 			return;
 		}
-		state.updatePhase = "confirm";
-		state.updateError = null;
-		if (state.updateConfirmTimer) clearTimeout(state.updateConfirmTimer);
-		state.updateConfirmTimer = setTimeout(() => {
-			state.updateConfirmTimer = null;
-			if (state.updatePhase === "confirm") {
-				state.updatePhase = "available";
-				renderUpdate();
-			}
-		}, 8000);
-		renderUpdate();
+		void applyAppUpdate();
 	}
 
 	async function applyAppUpdate() {
@@ -2635,10 +2618,6 @@
 		if (state.updatePhase === "running") return;
 		state.updatePhase = "running";
 		state.updateError = null;
-		if (state.updateConfirmTimer) {
-			clearTimeout(state.updateConfirmTimer);
-			state.updateConfirmTimer = null;
-		}
 		renderUpdate();
 		try {
 			await api("/api/update", { method: "POST", body: { version: data.latest, confirm: true } });
@@ -2691,7 +2670,6 @@
 		if (!NATIVE) return;
 		const app = state.settings && state.settings.app ? state.settings.app : null;
 		if (!app || !app.installed) return;
-		if (state.config && state.config.updateCheck === false) return;
 		void checkForAppUpdate(false);
 	}
 

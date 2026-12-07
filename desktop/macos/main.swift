@@ -2,7 +2,7 @@ import AppKit
 import Darwin
 import WebKit
 
-// DSH Provider Usage — native macOS shell.
+// DSH Quota — native macOS shell.
 //
 // The Swift side owns the panel, the status item, and the Node child process.
 // All provider data comes from the local server in desktop/server.mjs; the web

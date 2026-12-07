@@ -9,11 +9,18 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	APP_BUNDLE_NAME,
+	APP_DISPLAY_NAME,
+	APP_ICON_CLASSIC,
+	APP_ICON_MODERN,
+	APP_ICON_NAME,
 	BUNDLE_IDENTIFIER,
+	LOCALIZED_DISPLAY_NAMES,
 	PACKAGE_DIR,
+	appIconSource,
 	buildDesktopApp,
 	defaultAppPath,
 	infoPlist,
+	infoPlistStrings,
 	validateOutputPath,
 	xmlEscape
 } from "../desktop/build.mjs";
@@ -42,6 +49,37 @@ test("infoPlist escapes the version string instead of splicing it in", () => {
 	assert.ok(!plist.includes("</string><string>x"), "no raw markup from the version");
 	assert.ok(plist.includes("1.0&lt;/string&gt;&lt;string&gt;x&amp;y"));
 	assert.ok(plist.includes("<key>CFBundleIdentifier</key>\n\t<string>" + BUNDLE_IDENTIFIER + "</string>"));
+});
+
+test("infoPlist declares the icon and asks Launch Services to localize the name", () => {
+	const plist = infoPlist("1.2.3");
+	assert.ok(plist.includes("<key>CFBundleIconFile</key>\n\t<string>" + APP_ICON_NAME + "</string>"));
+	assert.ok(plist.includes("<key>LSHasLocalizedDisplayName</key>\n\t<true/>"));
+	assert.ok(plist.includes("<key>CFBundleDisplayName</key>\n\t<string>" + APP_DISPLAY_NAME + "</string>"));
+	assert.ok(plist.includes("<key>CFBundleName</key>\n\t<string>" + APP_DISPLAY_NAME + "</string>"));
+	for (const language of Object.keys(LOCALIZED_DISPLAY_NAMES)) {
+		assert.ok(plist.includes("<string>" + language + "</string>"), language + " is declared");
+	}
+});
+
+test("infoPlistStrings carries the display name for each system language", () => {
+	assert.match(infoPlistStrings("en"), /"CFBundleDisplayName" = "DSH Quota";/);
+	assert.match(infoPlistStrings("zh-Hans"), /"CFBundleDisplayName" = "DSH 额度";/);
+	assert.match(infoPlistStrings("zh-Hant"), /"CFBundleDisplayName" = "DSH 額度";/);
+	assert.match(infoPlistStrings("zh-Hans"), /"CFBundleName" = "DSH 额度";/);
+	assert.throws(() => infoPlistStrings("fr"), /unknown localization/);
+});
+
+test("the icon artwork the build renders into AppIcon.icns is part of the package", () => {
+	assert.equal(existsSync(appIconSource(PACKAGE_DIR, 15)), true);
+	assert.equal(existsSync(appIconSource(PACKAGE_DIR, 27)), true);
+});
+
+test("appIconSource uses edge-to-edge artwork on macOS 26 and later only", () => {
+	assert.equal(appIconSource("/repo", 15).endsWith("/desktop/macos/" + APP_ICON_CLASSIC), true);
+	assert.equal(appIconSource("/repo", 26).endsWith("/desktop/macos/" + APP_ICON_MODERN), true);
+	assert.equal(appIconSource("/repo", 27).endsWith("/desktop/macos/" + APP_ICON_MODERN), true);
+	assert.equal(appIconSource("/repo", 0).endsWith("/desktop/macos/" + APP_ICON_CLASSIC), true);
 });
 
 test("validateOutputPath accepts the default location and a fresh .app path", () => {
