@@ -259,13 +259,18 @@ test("usage is cached and refresh=1 forces a new read", async (t) => {
 	assert.equal(forced.json.fetchedAt.length > 0, true);
 });
 
-test("settings redact credentials and POSTs require the desktop header", async (t) => {
+test("settings redact credentials and the settings patch cannot write keys", async (t) => {
 	const { home, port } = await startServer(t);
 
 	const settings = await request(port, "/api/settings");
 	assert.equal(settings.status, 200);
 	assert.equal(settings.json.config.credentials, undefined);
 	assert.equal(settings.json.config.credentialOverrideCount, 0);
+	assert.deepEqual(settings.json.credentials["opencode-go"], {
+		ref: "OPENCODE_GO_API_KEY",
+		configured: false,
+		source: null
+	});
 	assert.equal(settings.json.launchAtLogin.appInstalled, false);
 	assert.equal(settings.json.app.version, "9.9.9-test");
 	assert.equal(settings.json.app.runtimePath, join(home, ".dsh-provider-usage", "runtime.json"));
@@ -306,6 +311,80 @@ test("settings redact credentials and POSTs require the desktop header", async (
 	const file = desktopConfigPath({ home, env: {} });
 	assert.equal(readFileSync(file, "utf8").includes("must-not-be-written"), false);
 	assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+test("the credential route saves a key to desktop.json and never returns it", async (t) => {
+	const { home, port } = await startServer(t);
+	const secret = "sk-live-very-secret";
+	const headers = { "x-dsh-desktop": "1", origin: "http://127.0.0.1:" + port };
+
+	const noHeader = await request(port, "/api/credentials", {
+		method: "POST",
+		body: { provider: "opencode-go", value: secret }
+	});
+	assert.equal(noHeader.status, 403);
+	assert.equal(noHeader.json.error, "missing-desktop-header");
+
+	const unknown = await request(port, "/api/credentials", {
+		method: "POST",
+		headers,
+		body: { provider: "not-a-provider", value: secret }
+	});
+	assert.equal(unknown.status, 400);
+	assert.equal(unknown.json.error, "unknown-credential-provider");
+
+	const saved = await request(port, "/api/credentials", {
+		method: "POST",
+		headers,
+		body: { provider: "opencode-go", value: secret }
+	});
+	assert.equal(saved.status, 200);
+	assert.deepEqual(saved.json.credentials["opencode-go"], {
+		ref: "OPENCODE_GO_API_KEY",
+		configured: true,
+		source: "override"
+	});
+	assert.equal(JSON.stringify(saved.json).includes(secret), false);
+
+	const file = desktopConfigPath({ home, env: {} });
+	const stored = JSON.parse(readFileSync(file, "utf8"));
+	assert.equal(stored.credentials.OPENCODE_GO_API_KEY, secret);
+	assert.equal(statSync(file).mode & 0o777, 0o600);
+
+	const settings = await request(port, "/api/settings");
+	assert.equal(settings.json.config.credentialOverrideCount, 1);
+	assert.equal(settings.json.credentials["opencode-go"].source, "override");
+	assert.equal(JSON.stringify(settings.json).includes(secret), false);
+
+	// Saving ordinary settings must not drop the key.
+	const patched = await request(port, "/api/settings", {
+		method: "POST",
+		headers,
+		body: { refreshMs: 120000 }
+	});
+	assert.equal(patched.status, 200);
+	assert.equal(patched.json.config.credentialOverrideCount, 1);
+	assert.equal(JSON.parse(readFileSync(file, "utf8")).credentials.OPENCODE_GO_API_KEY, secret);
+
+	const cleared = await request(port, "/api/credentials", {
+		method: "POST",
+		headers,
+		body: { provider: "opencode-go", value: "" }
+	});
+	assert.equal(cleared.status, 200);
+	assert.equal(cleared.json.credentials["opencode-go"].configured, false);
+	assert.equal(Object.hasOwn(JSON.parse(readFileSync(file, "utf8")).credentials, "OPENCODE_GO_API_KEY"), false);
+});
+
+test("credential status reports the environment fallback without the value", async (t) => {
+	const { port } = await startServer(t, { env: { ZAI_API_KEY: "env-only-secret" } });
+	const settings = await request(port, "/api/settings");
+	assert.deepEqual(settings.json.credentials.glm, {
+		ref: "ZAI_API_KEY",
+		configured: true,
+		source: "env"
+	});
+	assert.equal(JSON.stringify(settings.json).includes("env-only-secret"), false);
 });
 
 test("the app update route checks and applies behind the existing auth guards", async (t) => {

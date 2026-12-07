@@ -3,9 +3,8 @@
  * Desktop settings: a small, explicit schema stored in
  * ~/.dsh-provider-usage/desktop.json.
  *
- * The file is user-editable (that is where `credentials` overrides live), but
- * the HTTP API only accepts the whitelisted, non-secret fields in
- * `applyDesktopSettings`.
+ * The file holds the panel's settings plus any provider keys entered in
+ * Settings; the HTTP API never returns a credential value.
  */
 
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -48,7 +47,7 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	locale: "auto",
 	panelMode: "floating",
 	showBalances: true,
-	// Non-secret settings only; never returned by /api/settings.
+	// Keys entered in Settings; never returned by /api/settings.
 	credentials: {}
 });
 

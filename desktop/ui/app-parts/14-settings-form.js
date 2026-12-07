@@ -1,3 +1,11 @@
+	/** Editable key rows; `refKey` is the desktop settings field naming the credential ref. */
+	const CREDENTIAL_FIELDS = [
+		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
+		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
+		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
+		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" }
+	];
+
 	function selectValue(select, value) {
 		const text = String(value);
 		const exists = Array.prototype.some.call(select.options, (option) => option.value === text);
@@ -70,12 +78,105 @@
 		}
 
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
-		const overrides = Number(config.credentialOverrideCount) || 0;
-		CREDENTIAL_NOTE.textContent = overrides > 0
-			? t("settings.credentialOverrides", { count: overrides })
-			: t("settings.credentialStore");
+		renderCredentialRows();
 
 		updateLaunchUI();
 		renderUpdateSettings();
+	}
+
+	/** Presence/source of one editable key, from the last settings payload. */
+	function credentialStatus(provider) {
+		const statuses = state.settings && state.settings.credentials;
+		const status = statuses && typeof statuses === "object" ? statuses[provider] : null;
+		return status && typeof status === "object"
+			? status
+			: { ref: "", configured: false, source: null };
+	}
+
+	function credentialNoteText(status) {
+		if (!status.configured) return t("credentials.missing");
+		if (status.source === "override") return t("credentials.saved");
+		return t("credentials.fromEnv", { ref: status.ref || "" });
+	}
+
+	/**
+	 * Rebuild the key rows. Inputs are always empty: a saved value is never
+	 * sent back to the page, so the row only shows its presence and source.
+	 */
+	function renderCredentialRows() {
+		if (!CREDENTIAL_LIST || !state.config) return;
+		CREDENTIAL_LIST.replaceChildren();
+		for (const field of CREDENTIAL_FIELDS) {
+			const status = credentialStatus(field.provider);
+			const row = el("div", "credential-row");
+			const head = el("div", "credential-head");
+			const label = el("label", "credential-label", t(field.labelKey));
+			const ref = el("code", "credential-ref", state.config[field.refKey] || "—");
+			head.appendChild(label);
+			head.appendChild(ref);
+
+			const controls = el("div", "credential-controls");
+			const input = el("input", "credential-input");
+			input.type = "password";
+			input.autocomplete = "new-password";
+			input.spellcheck = false;
+			input.placeholder = t("credentials.placeholder");
+			input.id = "credential-input-" + field.provider;
+			label.setAttribute("for", input.id);
+			const save = el("button", "button button-ghost credential-save", t("credentials.save"));
+			save.type = "button";
+			const clear = el("button", "button button-ghost credential-clear", t("credentials.clear"));
+			clear.type = "button";
+			controls.appendChild(input);
+			controls.appendChild(save);
+			controls.appendChild(clear);
+
+			const note = el("p", "settings-hint credential-note", credentialNoteText(status));
+			note.classList.toggle("is-ok", status.configured === true);
+			save.addEventListener("click", () => saveCredential(field, input, note, false));
+			clear.addEventListener("click", () => saveCredential(field, input, note, true));
+			input.addEventListener("keydown", (event) => {
+				if (event.key !== "Enter") return;
+				event.preventDefault();
+				saveCredential(field, input, note, false);
+			});
+
+			row.appendChild(head);
+			row.appendChild(controls);
+			row.appendChild(note);
+			CREDENTIAL_LIST.appendChild(row);
+		}
+	}
+
+	/**
+	 * Save (or with `clear`, remove) one key through the API. The response
+	 * carries presence/source only, never the value.
+	 */
+	async function saveCredential(field, input, note, clear) {
+		const value = clear ? "" : String(input.value || "").trim();
+		if (!clear && value === "") return;
+		input.disabled = true;
+		note.textContent = t("credentials.saving");
+		note.classList.remove("is-ok");
+		try {
+			const payload = await api("/api/credentials", {
+				method: "POST",
+				body: { provider: field.provider, value }
+			});
+			if (state.settings && payload && payload.credentials) {
+				state.settings.credentials = payload.credentials;
+			}
+			const status = credentialStatus(field.provider);
+			note.textContent = credentialNoteText(status);
+			note.classList.toggle("is-ok", status.configured === true);
+			input.value = "";
+			showToast(t(clear ? "credentials.cleared" : "credentials.saved"));
+			refreshUsage({ force: true });
+		} catch (error) {
+			note.textContent = t("credentials.saveFailed", { error: error.message });
+			note.classList.remove("is-ok");
+		} finally {
+			input.disabled = false;
+		}
 	}
 

@@ -25,9 +25,10 @@ const usagePayload = () => ({
 	providers: [{ id: "opencode-go", status: "ok", windows: [] }],
 	fetchedAt: "2026-12-04T10:00:00.000Z",
 });
-const settingsPayload = (config = {}) => ok({
+const settingsPayload = (config = {}, credentials = {}) => ok({
 	file: "/Users/example/.dsh-provider-usage/desktop.json",
 	config: { panelMode: "floating", locale: "en", refreshMs: 60000, cacheMs: 30000, providerOrder: ["opencode-go"], ...config },
+	credentials,
 });
 const settingsWithApp = (config = {}) => ok({
 	file: "/Users/example/.dsh-provider-usage/desktop.json",
@@ -422,6 +423,64 @@ test("saving settings posts a normalised patch with the token and the desktop he
 	assert.equal(patch.cacheMs, 30000);
 	assert.equal("apiKey" in patch, false);
 	assert.deepEqual(harness.posted.filter((message) => message.type === "panel-mode").map((message) => message.mode), ["floating", "desktop"]);
+});
+
+test("credential rows save and clear a key without rendering its value", async () => {
+	const secret = "sk-test-secret";
+	const statuses = {
+		"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null },
+		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
+		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
+		glm: { ref: "ZAI_API_KEY", configured: true, source: "env" },
+	};
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsPayload({}, statuses);
+			if (call.path === "/api/credentials" && call.method === "POST") {
+				const body = JSON.parse(call.body);
+				const saved = body.value !== "";
+				return ok({
+					credentials: {
+						...statuses,
+						[body.provider]: { ...statuses[body.provider], configured: saved, source: saved ? "override" : null },
+					},
+				});
+			}
+			return defaultRespond(call);
+		},
+	});
+	await settle();
+
+	const list = harness.elements.get("credential-list");
+	assert.equal(list.children.length, 4);
+	const row = list.children[0];
+	const input = row.children[1].children[0];
+	const save = row.children[1].children[1];
+	const clear = row.children[1].children[2];
+	const note = row.children[2];
+	assert.equal(input.type, "password");
+	assert.equal(note.textContent, "Not configured.");
+	assert.equal(list.children[3].children[2].textContent, "Currently from environment variable ZAI_API_KEY.");
+
+	input.value = secret;
+	await save.dispatch("click");
+	await settle();
+
+	const post = harness.fetchCalls.find((call) => call.path === "/api/credentials" && call.method === "POST");
+	assert.ok(post, "credential POST sent");
+	assert.equal(post.headers.Authorization, "Bearer abc");
+	assert.equal(post.headers["X-DSH-Desktop"], "1");
+	assert.deepEqual(JSON.parse(post.body), { provider: "opencode-go", value: secret });
+	assert.equal(input.value, "");
+	assert.equal(note.textContent, "Saved in desktop.json.");
+	assert.equal(list.children[0].children[2].textContent.includes(secret), false);
+
+	await clear.dispatch("click");
+	await settle();
+	const posts = harness.fetchCalls.filter((call) => call.path === "/api/credentials");
+	assert.equal(JSON.parse(posts[posts.length - 1].body).value, "");
+	assert.equal(note.textContent, "Not configured.");
 });
 
 test("a source fallback marks built-in delivery, not cached data", async () => {

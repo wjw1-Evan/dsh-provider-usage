@@ -68,6 +68,61 @@ test("the update badge names each phase of the DSH update", () => {
 	assert.equal(calls.at(-1).params.reason, "boom", "other host errors travel verbatim");
 });
 
+test("a linked install gets a restart or manual chip, never the update button", () => {
+	const exports = loadExports();
+	const calls = [];
+	const t = (key, params) => { calls.push({ key, params }); return key; };
+	const restart = exports.localUpdateBadge(t, { restartRequired: true, installed: "1.2.3", current: "1.2.2" });
+	assert.deepEqual(restart, { kind: "restart", text: "update.restartChip", title: "update.restartLocal.title" });
+	assert.deepEqual(calls.at(-1), {
+		key: "update.restartLocal.title",
+		params: { installed: "1.2.3", current: "1.2.2" }
+	});
+	const manual = exports.localUpdateBadge(t, { managed: false, available: true, latest: "1.3.0" });
+	assert.deepEqual(manual, { kind: "manual", text: "update.manual", title: "update.manual.title" });
+	assert.deepEqual(calls.at(-1), { key: "update.manual.title", params: { v: "1.3.0" } });
+});
+
+test("a linked checkout renders its chip instead of a plugin-manager button", () => {
+	const base = {
+		providers: [{
+			id: "command-code",
+			name: "Command Code",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 42, status: "ok", resetsAt: null, windowMs: null }],
+			meta: {}
+		}],
+		defaultProvider: "auto"
+	};
+	const restart = findClassName(renderWidgetData({
+		...base,
+		update: { current: "0.24.0", installed: "0.25.0", available: false, latest: null, managed: false, restartRequired: true }
+	}, (key) => key), "dpu-update");
+	assert.ok(restart !== null, "a checkout ahead of the host still shows a badge");
+	assert.notEqual(restart.type, "button", "the chip must not trigger the plugin manager");
+	assert.equal(restart.props.children, "update.restartChip");
+	assert.equal(restart.props.text, "update.restartLocal.title", "the instant tooltip carries the restart instruction");
+
+	const manual = findClassName(renderWidgetData({
+		...base,
+		update: { current: "0.24.0", installed: "0.24.0", available: true, latest: "0.25.0", managed: false, restartRequired: false }
+	}, (key) => key), "dpu-update");
+	assert.ok(manual !== null);
+	assert.notEqual(manual.type, "button");
+	assert.equal(manual.props.children, "update.manual");
+	assert.equal(manual.props.text, "update.manual.title");
+
+	const managed = findClassName(renderWidgetData({
+		...base,
+		update: { current: "0.24.0", installed: "0.24.0", available: true, latest: "0.25.0", managed: true, restartRequired: false }
+	}, (key) => key), "dpu-update");
+	assert.equal(managed.type, "button", "a registry copy keeps the DSH-managed update button");
+});
+
 test("the update API is optional and probed without throwing", async () => {
 	const exports = loadExports();
 	assert.equal(exports.dshUpdateApi(null), null);

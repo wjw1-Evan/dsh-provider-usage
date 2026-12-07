@@ -228,6 +228,87 @@ select {
 	user-select: all;
 }
 
+.credential-list {
+	display: flex;
+	flex-direction: column;
+	gap: 9px;
+	margin-top: 9px;
+}
+
+.credential-row {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding-top: 9px;
+	border-top: 1px solid var(--line);
+}
+
+.credential-row:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+
+.credential-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.credential-label {
+	font-size: 10px;
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.credential-ref {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: ui-monospace, "SF Mono", Menlo, monospace;
+	font-size: 8.5px;
+	color: var(--faint);
+}
+
+.credential-controls {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.credential-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 26px;
+	padding: 0 8px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--control);
+	color: var(--fg);
+	font-size: 10px;
+}
+
+.credential-input:focus {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.credential-controls .button {
+	flex: 0 0 auto;
+	height: 26px;
+	padding: 0 8px;
+	font-size: 9.5px;
+}
+
+.credential-note {
+	margin-top: 0;
+}
+
+.credential-note.is-ok {
+	color: var(--ok);
+}
+
 .settings-status {
 	min-height: 13px;
 	margin: 8px 0 0;

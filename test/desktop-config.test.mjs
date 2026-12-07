@@ -93,7 +93,10 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 });
 
 test("settings patches are whitelisted and credentials are never writable through the API", () => {
-	const current = normalizeDesktopConfig({ showBalances: true });
+	const current = normalizeDesktopConfig({
+		showBalances: true,
+		credentials: { ZAI_API_KEY: "keep-me" }
+	});
 	const next = applyDesktopSettings(current, {
 		opencodeGoEnabled: false,
 		refreshMs: 90000,
@@ -106,7 +109,7 @@ test("settings patches are whitelisted and credentials are never writable throug
 	assert.equal(next.refreshMs, 90000);
 	assert.equal(next.panelMode, "desktop");
 	assert.equal(next.showBalances, true, "wrong type is ignored");
-	assert.deepEqual(next.credentials, current.credentials);
+	assert.deepEqual(next.credentials, { ZAI_API_KEY: "keep-me" }, "a settings save keeps saved keys");
 	assert.equal(Object.hasOwn(next, "notAField"), false);
 });
 

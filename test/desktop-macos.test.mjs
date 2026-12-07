@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAIN_SWIFT = join(dirname(fileURLToPath(import.meta.url)), "..", "desktop", "macos", "main.swift");
+const APP_DELEGATE_SWIFT = join(dirname(fileURLToPath(import.meta.url)), "..", "desktop", "macos", "app-delegate.swift");
 const TOKEN = "synthetic_Token-0123456789abcdefghijklmn";
 const INTERPOLATION = "\u0000INTERPOLATION\u0000";
 
@@ -98,5 +99,17 @@ test("tokens containing characters that need escaping still inject cleanly", () 
 		const script = emittedScript(token);
 		assertParses(script);
 		assert.equal(evaluateScript(script), token);
+	}
+});
+
+test("the accessory shell installs an Edit menu so web text fields can paste", () => {
+	const source = readFileSync(APP_DELEGATE_SWIFT, "utf8");
+	assert.match(source, /applicationDidFinishLaunching[\s\S]*buildMainMenu\(\)/, "the menu must be installed at launch");
+	assert.match(source, /NSApp\.mainMenu = mainMenu/, "AppKit routes editing key equivalents through the main menu");
+	assert.match(source, /installEditingMonitor\(\)/, "the nonactivating panel needs the paste monitor at launch");
+	assert.match(source, /NSApp\.sendAction\(#selector\(NSText\.paste\(_:\)\)/, "the monitor sends paste to the first responder");
+	for (const [selector, key] of [["cut", "x"], ["copy", "c"], ["paste", "v"], ["selectAll", "a"]]) {
+		const pattern = new RegExp(`#selector\\(NSText\\.${selector}\\(_:\\)\\)[\\s\\S]{0,160}keyEquivalent: "${key}"`);
+		assert.match(source, pattern, `${selector} must keep the Cmd+${key.toUpperCase()} shortcut`);
 	}
 });

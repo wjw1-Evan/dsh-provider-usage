@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 	var effectView: NSVisualEffectView?
 	var dragMonitor: Any?
 	var resizeGlobalMonitor: Any?
+	var editingMonitor: Any?
 	private var showObserver: NSObjectProtocol?
 	var resizeSession: ResizeSession?
 	var manualSize = UserDefaults.standard.bool(forKey: "PanelManualSize")
@@ -42,9 +43,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
 		NSApp.setActivationPolicy(.accessory)
+		buildMainMenu()
 		buildStatusItem()
 		buildPanel()
 		installDragMonitor()
+		installEditingMonitor()
 		let center = DistributedNotificationCenter.default()
 		showObserver = center.addObserver(forName: showNotificationName, object: nil, queue: .main) { [weak self] _ in
 			self?.showPanel()
@@ -66,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 			NSEvent.removeMonitor(monitor)
 			resizeGlobalMonitor = nil
 		}
+		if let monitor = editingMonitor {
+			NSEvent.removeMonitor(monitor)
+			editingMonitor = nil
+		}
 		stopServer()
 	}
 
@@ -76,5 +83,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 	func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
 		showPanel()
 		return true
+	}
+
+	// MARK: - Main menu
+
+	/// An accessory app shows no menu bar, but AppKit still routes standard
+	/// editing key equivalents through `NSApp.mainMenu`. Without an Edit menu,
+	/// a WKWebView text field accepts typing yet ignores Cmd+C/V/X/A/Z — paste
+	/// included. The menu is invisible; it exists for those key equivalents.
+	private func buildMainMenu() {
+		let mainMenu = NSMenu()
+
+		let appItem = NSMenuItem()
+		let appMenu = NSMenu(title: localized("DSH 额度", "DSH Quota"))
+		appMenu.addItem(
+			withTitle: localized("关于 DSH 额度", "About DSH Quota"),
+			action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+			keyEquivalent: ""
+		)
+		appMenu.addItem(NSMenuItem.separator())
+		appMenu.addItem(
+			withTitle: localized("退出 DSH 额度", "Quit DSH Quota"),
+			action: #selector(NSApplication.terminate(_:)),
+			keyEquivalent: "q"
+		)
+		appItem.submenu = appMenu
+		mainMenu.addItem(appItem)
+
+		let editItem = NSMenuItem()
+		let editMenu = NSMenu(title: localized("编辑", "Edit"))
+		editMenu.addItem(
+			withTitle: localized("撤销", "Undo"),
+			action: Selector(("undo:")),
+			keyEquivalent: "z"
+		)
+		editMenu.addItem(
+			withTitle: localized("重做", "Redo"),
+			action: Selector(("redo:")),
+			keyEquivalent: "Z"
+		)
+		editMenu.addItem(NSMenuItem.separator())
+		editMenu.addItem(
+			withTitle: localized("剪切", "Cut"),
+			action: #selector(NSText.cut(_:)),
+			keyEquivalent: "x"
+		)
+		editMenu.addItem(
+			withTitle: localized("复制", "Copy"),
+			action: #selector(NSText.copy(_:)),
+			keyEquivalent: "c"
+		)
+		editMenu.addItem(
+			withTitle: localized("粘贴", "Paste"),
+			action: #selector(NSText.paste(_:)),
+			keyEquivalent: "v"
+		)
+		editMenu.addItem(
+			withTitle: localized("全选", "Select All"),
+			action: #selector(NSText.selectAll(_:)),
+			keyEquivalent: "a"
+		)
+		editItem.submenu = editMenu
+		mainMenu.addItem(editItem)
+
+		NSApp.mainMenu = mainMenu
+	}
+
+	/// The panel is a `.nonactivatingPanel`: it accepts typing while another
+	/// app stays active, and in that state AppKit can skip menu key-equivalent
+	/// dispatch. Send Cmd+V straight to the key window's responder chain so
+	/// paste works whether or not the shell is the active app.
+	private func installEditingMonitor() {
+		editingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+			guard let self, let panel = self.panel, panel.isKeyWindow else { return event }
+			let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+			guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else { return event }
+			return NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) ? nil : event
+		}
 	}
 }

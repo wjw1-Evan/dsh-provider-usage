@@ -19,7 +19,7 @@ panel settings page — extended from one provider to three.
 
 The package ships both surfaces: install the DSH plugin, the macOS app, or both.
 The macOS panel starts at login and keeps refreshing when DSH is closed; it
-resolves keys from its own environment or from `~/.dsh-provider-usage/desktop.json`
+reads keys from `~/.dsh-provider-usage/desktop.json` or its own environment
 (no DSH process or credential store involved; see
 [macOS desktop companion](#macos-desktop-companion)). The same numbers stay in
 the DSH sidebar:
@@ -137,10 +137,13 @@ the DSH sidebar:
   downloads or replaces files: DSH's plugin manager or the plugin market stays
   the single writer, which avoids version ping-pong, installs rolled back as
   `unexpected-package`, and stale modules running against new files. When this
-  DSH build exposes no update API — or the plugin is a local `link:` checkout
-  (development mode) — the badge opens the official Plugins detail page instead,
-  then falls back to the npm package page; `/provider-usage` still prints a
-  one-line notice.
+  DSH build exposes no update API the badge opens the official Plugins detail
+  page instead, then falls back to the npm package page. A local `link:`
+  checkout (development mode) is never offered that update — DSH's plugin
+  manager refuses it — so the badge shows **restart to apply** when the
+  checkout already moved ahead of the running host, or **vX · manual update**
+  when npm is ahead of the checkout; the instant, click-pinnable tooltip and
+  `/provider-usage` carry the same instruction.
 - **Balance-change animation** — the widget polls on its normal interval; when
   a provider's balance differs from the previous poll, the number counts from
   the old value to the refreshed one while a red/green delta chip (for example
@@ -194,8 +197,9 @@ the DSH sidebar:
 - **Chinese and English UI** through the DSH locale service.
 - **Standalone macOS panel** — the same numbers in a menu-bar app that floats
   above other windows or sits on the desktop, can start at login, and keeps
-  refreshing when DSH is closed. It reads keys from its own environment or
-  `desktop.json` (no DSH store) and mirrors the widget's card details (the header percentage and
+  refreshing when DSH is closed. Keys entered in Settings are saved in
+  `desktop.json` (mode 0600), with the process environment as fallback, and
+  the panel mirrors the widget's card details (the header percentage and
   low-balance-toned balance, absolute used/cap or token totals, projected
   run-out dates, GLM subscription-period stats and reset cards, live peak/off-peak chips,
   folding, and instant click-pinnable tooltips). The panel has its own app-only
@@ -331,26 +335,16 @@ locally.
 
 <img src="docs/settings.png" alt="Desktop settings: providers, panel position, launch at login" width="420">
 
-**Credentials** — the panel is standalone and never starts or reads DSH. Each
-credential reference resolves from the `credentials` object in
-`~/.dsh-provider-usage/desktop.json` (the panel tightens it to mode 0600) first,
-then from the panel's own environment:
+**Credentials** — the panel is standalone and never starts or reads DSH. Open
+**Settings → Credentials** to enter a key for OpenCode GO, its console token,
+Command Code, or GLM. Saved keys are written to
+`~/.dsh-provider-usage/desktop.json` (mode 0600; the panel tightens the file on
+read) and take precedence over the panel's own environment variables; clear a
+key to fall back to the environment. `DSH_PROVIDER_USAGE_HOME` relocates the
+app's settings and log. A login item started by launchd reads the same file, so
+saved keys are available at login.
 
-```json
-{
-  "credentials": {
-    "OPENCODE_GO_API_KEY": "sk-…",
-    "COMMANDCODE_API_KEY": "…",
-    "ZAI_API_KEY": "…"
-  }
-}
-```
-
-`DSH_PROVIDER_USAGE_HOME` relocates the app's settings and log. A login item is
-started by launchd and does not inherit your shell environment, so keep keys in
-`desktop.json` when you want them available at login. The panel never reads
-DSH's credential store: if a key previously came only from DSH, copy it into
-`desktop.json` (or set the environment variable) after upgrading.
+<img src="docs/settings-keys.png" alt="Desktop settings: editable provider keys and the settings file" width="420">
 
 **Local API and security** — the server binds only to `127.0.0.1` on a random
 port. Every `/api/*` request, including `/api/health`, must carry the
@@ -397,9 +391,8 @@ readers; they never call macOS APIs.
 
 For the DSH plugin, all values are resolved through the DSH credentials domain
 (the process environment, `$DSH_HOME/.credentials.yaml` and `.env` layers).
-The standalone macOS panel does not use that domain: it reads its own
-environment and the `credentials` overrides in `desktop.json` instead (see
-[macOS desktop companion](#macos-desktop-companion)). Values are never
+The standalone macOS panel does not use that domain: it reads its own settings
+file and process environment. Values are never
 returned by the settings route and never reach the browser.
 
 | Provider | Default ref | Resolution order | Fallback source |

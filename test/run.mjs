@@ -5,6 +5,7 @@
 // `node:test` case and runs them without spawning.
 import "./config.test.mjs";
 import "./version.test.mjs";
+import "./update-state.test.mjs";
 import "./providers-parse.test.mjs";
 import "./providers-command-code.test.mjs";
 import "./providers-glm.test.mjs";

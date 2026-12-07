@@ -10,6 +10,7 @@
  *   GET  /api/usage[?refresh=1]      provider snapshot
  *   GET  /api/settings               redacted settings + login-item state
  *   POST /api/settings               whitelisted settings patch
+ *   POST /api/credentials            save or clear one provider key
  *   POST /api/launch-at-login        { enabled: boolean }
  *   GET  /api/update[?refresh=1]     app-only npm update check / job state
  *   POST /api/update                 { version, confirm: true }
@@ -30,17 +31,32 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyDesktopSettings, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
+import { createCredentialResolver } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
 import { createUpdateService } from "./lib/update.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
 import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath } from "./lib/paths.mjs";
 import { readRuntime } from "./lib/runtime.mjs";
+import { isCredentialRefName } from "../lib/util.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
 const PACKAGE_JSON = fileURLToPath(new URL("../package.json", import.meta.url));
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_CREDENTIAL_LENGTH = 16384;
 const MIN_FORCED_REFRESH_INTERVAL_MS = 5000;
 const STOP_TIMEOUT_MS = 2000;
+
+/**
+ * Provider rows with an editable key in Settings. The value maps a stable row
+ * id to the configured credential reference so a rename in Settings keeps
+ * working without a schema change here.
+ */
+const CREDENTIAL_PROVIDERS = {
+	"opencode-go": (config) => config.opencodeGoApiKeyEnv,
+	"opencode-console": (config) => config.opencodeConsoleApiKeyEnv,
+	"command-code": (config) => config.commandCodeApiKeyEnv,
+	"glm": (config) => config.glmApiKeyEnv
+};
 
 const MIME_TYPES = {
 	".html": "text/html; charset=utf-8",
@@ -191,6 +207,30 @@ export function createDesktopServer(options = {}) {
 	const startedAt = Date.now();
 
 	const load = () => loadDesktopConfig({ home, env });
+
+	/**
+	 * Presence and source of each editable key, never its value. "override"
+	 * means the key is stored in desktop.json; "env" means it comes from the
+	 * process environment.
+	 * @param {ReturnType<typeof load>["config"]} config
+	 */
+	function credentialStatuses(config) {
+		const resolver = createCredentialResolver({ env, overrides: config.credentials });
+		/** @type {Record<string, { ref: string, configured: boolean, source: string | null }>} */
+		const credentials = {};
+		for (const [provider, refFor] of Object.entries(CREDENTIAL_PROVIDERS)) {
+			const ref = refFor(config);
+			const valid = isCredentialRefName(ref);
+			const described = valid ? resolver.describe([ref]) : { configured: false, source: null };
+			credentials[provider] = {
+				ref: valid ? ref : "",
+				configured: described.configured === true,
+				source: described.configured === true ? described.source ?? null : null
+			};
+		}
+		return credentials;
+	}
+
 	const collector = options.collector ?? createUsageCollector({
 		env,
 		getConfig: () => load().config,
@@ -234,6 +274,7 @@ export function createDesktopServer(options = {}) {
 		const state = load();
 		return {
 			config: publicDesktopConfig(state.config),
+			credentials: credentialStatuses(state.config),
 			file: state.file,
 			exists: state.exists,
 			error: state.error,
@@ -413,6 +454,60 @@ export function createDesktopServer(options = {}) {
 				sendJson(response, 200, settingsPayload());
 			} catch (error) {
 				sendJson(response, 500, { error: "cannot-save-settings", message: error instanceof Error ? error.message : String(error) });
+			}
+			return;
+		}
+
+		if (pathname === "/api/credentials") {
+			// HEAD reaches here too: answer instead of leaving the request hanging.
+			if (request.method !== "POST") {
+				sendJson(response, 405, { error: "method-not-allowed" });
+				return;
+			}
+			if (!postGuard()) return;
+			const body = await readJsonBody(request);
+			if (body.error !== undefined) {
+				sendJson(response, body.status ?? 400, { error: body.error });
+				return;
+			}
+			if (!isRecord(body.value)) {
+				sendJson(response, 400, { error: "credential-must-be-an-object" });
+				return;
+			}
+			const provider = typeof body.value.provider === "string" ? body.value.provider : "";
+			if (!Object.prototype.hasOwnProperty.call(CREDENTIAL_PROVIDERS, provider)) {
+				sendJson(response, 400, { error: "unknown-credential-provider" });
+				return;
+			}
+			if (typeof body.value.value !== "string") {
+				sendJson(response, 400, { error: "credential-must-be-a-string" });
+				return;
+			}
+			// An empty value clears the saved key. Reject control characters so a
+			// pasted header block cannot smuggle newlines into the JSON file.
+			const value = body.value.value.trim();
+			if (value.length > MAX_CREDENTIAL_LENGTH || /[\u0000-\u001f\u007f]/.test(value)) {
+				sendJson(response, 400, { error: "invalid-credential" });
+				return;
+			}
+			const current = load();
+			const ref = CREDENTIAL_PROVIDERS[provider](current.config);
+			if (!isCredentialRefName(ref)) {
+				sendJson(response, 400, { error: "invalid-credential-ref" });
+				return;
+			}
+			const credentials = { ...current.config.credentials };
+			if (value === "") delete credentials[ref];
+			else credentials[ref] = value;
+			try {
+				const config = saveDesktopConfig({ ...current.config, credentials }, { home, env });
+				collector.invalidate();
+				sendJson(response, 200, { credentials: credentialStatuses(config) });
+			} catch (error) {
+				sendJson(response, 500, {
+					error: "cannot-save-credential",
+					message: error instanceof Error ? error.message : String(error)
+				});
 			}
 			return;
 		}

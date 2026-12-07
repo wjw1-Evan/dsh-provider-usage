@@ -140,9 +140,10 @@
 
 					<fieldset class="settings-group">
 						<legend data-i18n="settings.credentials">Credentials</legend>
-						<p class="settings-hint" data-i18n="settings.credentialsBody">Keys come from the environment, or from the credentials field in this file:</p>
+						<p class="settings-hint" data-i18n="settings.credentialsBody">Keys saved here are stored in the settings file (mode 0600) and are used before environment variables. Clear a key to fall back to the environment.</p>
+						<div class="credential-list" id="credential-list"></div>
+						<p class="settings-hint" data-i18n="settings.fileBody">Settings file:</p>
 						<code class="path" id="config-path">~/.dsh-provider-usage/desktop.json</code>
-						<p class="settings-hint" id="credential-note"></p>
 					</fieldset>
 					<p class="settings-status" id="settings-status" role="alert"></p>
 				</div>

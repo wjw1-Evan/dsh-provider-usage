@@ -22,6 +22,7 @@
 	const SETTINGS_SAVE = document.getElementById("settings-save");
 	const SETTINGS_STATUS = document.getElementById("settings-status");
 	const SETTINGS_PATH = document.getElementById("config-path");
+	const CREDENTIAL_LIST = document.getElementById("credential-list");
 	const PROVIDER_NOTE_OPENCODE = document.getElementById("provider-note-opencode-go");
 	const PROVIDER_NOTE_COMMAND = document.getElementById("provider-note-command-code");
 	const PROVIDER_NOTE_GLM = document.getElementById("provider-note-glm");
@@ -34,7 +35,6 @@
 	const LOCALE_SELECT = document.getElementById("locale-select");
 	const LAUNCH_TOGGLE = document.getElementById("launch-toggle");
 	const LAUNCH_NOTE = document.getElementById("launch-note");
-	const CREDENTIAL_NOTE = document.getElementById("credential-note");
 	const UPDATE_BADGE = document.getElementById("update-badge");
 	const UPDATE_VERSION = document.getElementById("update-version");
 	const UPDATE_STATUS = document.getElementById("update-status");

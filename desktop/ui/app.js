@@ -24,6 +24,7 @@
 	const SETTINGS_SAVE = document.getElementById("settings-save");
 	const SETTINGS_STATUS = document.getElementById("settings-status");
 	const SETTINGS_PATH = document.getElementById("config-path");
+	const CREDENTIAL_LIST = document.getElementById("credential-list");
 	const PROVIDER_NOTE_OPENCODE = document.getElementById("provider-note-opencode-go");
 	const PROVIDER_NOTE_COMMAND = document.getElementById("provider-note-command-code");
 	const PROVIDER_NOTE_GLM = document.getElementById("provider-note-glm");
@@ -36,7 +37,6 @@
 	const LOCALE_SELECT = document.getElementById("locale-select");
 	const LAUNCH_TOGGLE = document.getElementById("launch-toggle");
 	const LAUNCH_NOTE = document.getElementById("launch-note");
-	const CREDENTIAL_NOTE = document.getElementById("credential-note");
 	const UPDATE_BADGE = document.getElementById("update-badge");
 	const UPDATE_VERSION = document.getElementById("update-version");
 	const UPDATE_STATUS = document.getElementById("update-status");
@@ -168,7 +168,7 @@
 			"provider.usesKey": "凭据：{ref}",
 			"provider.usesStore": "未设置凭据引用",
 			"empty.title": "还没有可显示的用量",
-			"empty.body": "在设置中启用至少一个供应商。密钥来自环境变量或 desktop.json 的 credentials。",
+			"empty.body": "在设置中启用至少一个供应商。密钥来自应用进程的环境变量。",
 			"empty.action": "打开设置",
 			"settings.title": "设置",
 			"settings.subtitle": "设置只保存在这台 Mac 上。",
@@ -185,7 +185,21 @@
 			"settings.startup": "启动",
 			"settings.launchAtLogin": "登录时打开",
 			"settings.credentials": "密钥",
-			"settings.credentialsBody": "密钥来自环境变量；也可以在这个文件的 credentials 中单独设置：",
+			"settings.credentialsBody": "在这里保存的密钥写入设置文件（0600），并优先于环境变量。清除后会回退到环境变量。",
+			"settings.fileBody": "设置文件：",
+			"credentials.opencodeGo": "OpenCode GO API 密钥",
+			"credentials.opencodeConsole": "OpenCode 控制台令牌",
+			"credentials.commandCode": "Command Code API 密钥",
+			"credentials.glm": "GLM API 密钥",
+			"credentials.placeholder": "输入密钥",
+			"credentials.save": "保存",
+			"credentials.clear": "清除",
+			"credentials.saving": "保存中…",
+			"credentials.saved": "已保存到 desktop.json。",
+			"credentials.fromEnv": "当前来自环境变量 {ref}。",
+			"credentials.missing": "未配置。",
+			"credentials.saveFailed": "保存失败：{error}",
+			"credentials.cleared": "已清除。",
 			"settings.cancel": "取消",
 			"settings.save": "保存",
 			"settings.saving": "正在保存…",
@@ -197,8 +211,6 @@
 			"settings.launchEnabled": "登录时将自动启动。",
 			"settings.launchDisabled": "登录时不会自动启动。",
 			"settings.launchUpdating": "正在更新登录项…",
-			"settings.credentialOverrides": "desktop.json 中已配置 {count} 个密钥。",
-			"settings.credentialStore": "desktop.json 中未设置密钥（使用环境变量）。",
 			"settings.browserOnly": "浏览器预览中无法更改面板位置。",
 			"settings.updates": "更新",
 			"settings.updateCurrent": "当前版本",
@@ -347,7 +359,7 @@
 			"provider.usesKey": "Key: {ref}",
 			"provider.usesStore": "No credential reference configured",
 			"empty.title": "No usage to show yet",
-			"empty.body": "Enable at least one provider in Settings. Keys come from the environment or the credentials field in desktop.json.",
+			"empty.body": "Enable at least one provider in Settings. Keys come from the app’s process environment.",
 			"empty.action": "Open settings",
 			"settings.title": "Settings",
 			"settings.subtitle": "Settings stay on this Mac.",
@@ -364,7 +376,21 @@
 			"settings.startup": "Startup",
 			"settings.launchAtLogin": "Open at login",
 			"settings.credentials": "Credentials",
-			"settings.credentialsBody": "Keys come from the environment, or from the credentials field in this file:",
+			"settings.credentialsBody": "Keys saved here are stored in the settings file (mode 0600) and are used before environment variables. Clear a key to fall back to the environment.",
+			"settings.fileBody": "Settings file:",
+			"credentials.opencodeGo": "OpenCode GO API key",
+			"credentials.opencodeConsole": "OpenCode console token",
+			"credentials.commandCode": "Command Code API key",
+			"credentials.glm": "GLM API key",
+			"credentials.placeholder": "Enter a key",
+			"credentials.save": "Save",
+			"credentials.clear": "Clear",
+			"credentials.saving": "Saving…",
+			"credentials.saved": "Saved in desktop.json.",
+			"credentials.fromEnv": "Currently from environment variable {ref}.",
+			"credentials.missing": "Not configured.",
+			"credentials.saveFailed": "Could not save: {error}",
+			"credentials.cleared": "Cleared.",
 			"settings.cancel": "Cancel",
 			"settings.save": "Save",
 			"settings.saving": "Saving…",
@@ -376,8 +402,6 @@
 			"settings.launchEnabled": "Starts automatically at login.",
 			"settings.launchDisabled": "Does not start at login.",
 			"settings.launchUpdating": "Updating the login item…",
-			"settings.credentialOverrides": "{count} credential(s) configured in desktop.json.",
-			"settings.credentialStore": "No credentials in desktop.json; using the environment.",
 			"settings.browserOnly": "Panel position can only be changed in the desktop app.",
 			"settings.updates": "Updates",
 			"settings.updateCurrent": "Current version",
@@ -2178,6 +2202,14 @@
 			: launch.enabled ? t("settings.launchEnabled") : t("settings.launchDisabled");
 	}
 
+	/** Editable key rows; `refKey` is the desktop settings field naming the credential ref. */
+	const CREDENTIAL_FIELDS = [
+		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
+		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
+		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
+		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" }
+	];
+
 	function selectValue(select, value) {
 		const text = String(value);
 		const exists = Array.prototype.some.call(select.options, (option) => option.value === text);
@@ -2250,13 +2282,106 @@
 		}
 
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
-		const overrides = Number(config.credentialOverrideCount) || 0;
-		CREDENTIAL_NOTE.textContent = overrides > 0
-			? t("settings.credentialOverrides", { count: overrides })
-			: t("settings.credentialStore");
+		renderCredentialRows();
 
 		updateLaunchUI();
 		renderUpdateSettings();
+	}
+
+	/** Presence/source of one editable key, from the last settings payload. */
+	function credentialStatus(provider) {
+		const statuses = state.settings && state.settings.credentials;
+		const status = statuses && typeof statuses === "object" ? statuses[provider] : null;
+		return status && typeof status === "object"
+			? status
+			: { ref: "", configured: false, source: null };
+	}
+
+	function credentialNoteText(status) {
+		if (!status.configured) return t("credentials.missing");
+		if (status.source === "override") return t("credentials.saved");
+		return t("credentials.fromEnv", { ref: status.ref || "" });
+	}
+
+	/**
+	 * Rebuild the key rows. Inputs are always empty: a saved value is never
+	 * sent back to the page, so the row only shows its presence and source.
+	 */
+	function renderCredentialRows() {
+		if (!CREDENTIAL_LIST || !state.config) return;
+		CREDENTIAL_LIST.replaceChildren();
+		for (const field of CREDENTIAL_FIELDS) {
+			const status = credentialStatus(field.provider);
+			const row = el("div", "credential-row");
+			const head = el("div", "credential-head");
+			const label = el("label", "credential-label", t(field.labelKey));
+			const ref = el("code", "credential-ref", state.config[field.refKey] || "—");
+			head.appendChild(label);
+			head.appendChild(ref);
+
+			const controls = el("div", "credential-controls");
+			const input = el("input", "credential-input");
+			input.type = "password";
+			input.autocomplete = "new-password";
+			input.spellcheck = false;
+			input.placeholder = t("credentials.placeholder");
+			input.id = "credential-input-" + field.provider;
+			label.setAttribute("for", input.id);
+			const save = el("button", "button button-ghost credential-save", t("credentials.save"));
+			save.type = "button";
+			const clear = el("button", "button button-ghost credential-clear", t("credentials.clear"));
+			clear.type = "button";
+			controls.appendChild(input);
+			controls.appendChild(save);
+			controls.appendChild(clear);
+
+			const note = el("p", "settings-hint credential-note", credentialNoteText(status));
+			note.classList.toggle("is-ok", status.configured === true);
+			save.addEventListener("click", () => saveCredential(field, input, note, false));
+			clear.addEventListener("click", () => saveCredential(field, input, note, true));
+			input.addEventListener("keydown", (event) => {
+				if (event.key !== "Enter") return;
+				event.preventDefault();
+				saveCredential(field, input, note, false);
+			});
+
+			row.appendChild(head);
+			row.appendChild(controls);
+			row.appendChild(note);
+			CREDENTIAL_LIST.appendChild(row);
+		}
+	}
+
+	/**
+	 * Save (or with `clear`, remove) one key through the API. The response
+	 * carries presence/source only, never the value.
+	 */
+	async function saveCredential(field, input, note, clear) {
+		const value = clear ? "" : String(input.value || "").trim();
+		if (!clear && value === "") return;
+		input.disabled = true;
+		note.textContent = t("credentials.saving");
+		note.classList.remove("is-ok");
+		try {
+			const payload = await api("/api/credentials", {
+				method: "POST",
+				body: { provider: field.provider, value }
+			});
+			if (state.settings && payload && payload.credentials) {
+				state.settings.credentials = payload.credentials;
+			}
+			const status = credentialStatus(field.provider);
+			note.textContent = credentialNoteText(status);
+			note.classList.toggle("is-ok", status.configured === true);
+			input.value = "";
+			showToast(t(clear ? "credentials.cleared" : "credentials.saved"));
+			refreshUsage({ force: true });
+		} catch (error) {
+			note.textContent = t("credentials.saveFailed", { error: error.message });
+			note.classList.remove("is-ok");
+		} finally {
+			input.disabled = false;
+		}
 	}
 
 	function updateProviderNotes() {
