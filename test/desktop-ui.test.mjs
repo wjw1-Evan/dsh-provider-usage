@@ -1217,7 +1217,7 @@ test("an OpenCode GO card names the DeepSeek peak windows", async () => {
 	await settle();
 	const peak = findByClass(providerCard(harness, "opencode-go"), "provider-peak");
 	assert.ok(peak, "the peak footer rendered on the Go card");
-	assert.equal(findByClass(peak, "provider-peak-window").textContent, "DeepSeek ×2 · Mon–Fri 09:00–12:00, 14:00–18:00 (UTC+8)");
+	assert.equal(findByClass(peak, "provider-peak-window").textContent, "DeepSeek peak · Mon–Fri 09:00–12:00, 14:00–18:00 (UTC+8)");
 	assert.match(findByClass(peak, "provider-peak-chip").textContent, /^(Peak|Off-peak)$/);
 	assert.match(peak.title, /OpenCode GO/);
 	assert.match(peak.title, /twice the off-peak price/);
