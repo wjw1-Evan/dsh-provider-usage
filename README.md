@@ -86,6 +86,28 @@ the DSH sidebar:
   tooltip adds the subscription product, billing cycle and next renewal, and
   `TIME_LIMIT` plans list the per-tool MCP breakdown in the tool quota's
   tooltip.
+- **Automatic reset-card use (since 0.27.0)** — a GLM reset card that is about
+  to expire is used instead of being lost. Once no more than the configured
+  lead remains (5 minutes by default; 5 minutes, 1 hour, 6 hours, 24 hours or
+  3 days), the card that expires first is used — at most one per check, and a
+  weekly card before a five-hour card when both expire together — and only
+  while GLM is enabled and the switch is on (on by default; the GLM card of the
+  plugin settings and the panel's settings both carry the switch and the lead).
+  The check runs every 30
+  seconds and only touches the network once a card is due or an hour has
+  passed; the inventory is re-read right before a use, and a card is always
+  addressed by its record id, so the same card is never used twice even when
+  the widget and the macOS panel both run. The reset-card segment then counts
+  down to the use in place of the expiry date and counts the cards used in the
+  last 24 hours, and a failed use is named on the line itself — which also keeps the
+  segment for a day when a card expired while the schedule kept failing; its
+  popover marks the waiting card and states the rule, the last use and the
+  last failure. A refused use is retried with growing delays, five times at
+  most; every attempt is journaled to `glm-auto-redeem.json` in the DSH
+  profile directory (the panel keeps its own journal under
+  `~/.dsh-provider-usage/`; both are mode 0600). The Mac must be awake, with
+  DSH or the panel running, during the lead or the card still expires — raise
+  the lead to leave more room.
 - **Top-up balances** — OpenCode GO shows the OpenCode Zen prepaid balance and
   Command Code shows its purchased + free "Extra Credits" balance, both as a
   badge next to the account/plan and in the `/provider-usage` text. The OpenCode
@@ -279,6 +301,7 @@ addressing the same copy across releases.
 |---|---|
 | `~/Applications/DSH Provider Usage.app` | the app bundle |
 | `~/.dsh-provider-usage/desktop.json` | panel settings (mode 0600) |
+| `~/.dsh-provider-usage/glm-auto-redeem.json` | journal of reset cards used automatically (mode 0600) |
 | `~/.dsh-provider-usage/runtime.json` | Node/server/app paths recorded by the installer (0600) |
 | `~/.dsh-provider-usage/desktop.log` | app and server output |
 | `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | login item |
@@ -303,7 +326,11 @@ same settings
 surface controls provider visibility, refresh cadence, cache lifetime, balance
 display, language, and the launch-at-login item; changes
 apply immediately and
-are stored in `desktop.json` (mode 0600). Each quota window shows two bars: the
+are stored in `desktop.json` (mode 0600). **Settings → GLM reset cards** holds
+the switch for using a reset card before it expires (on by default) and its
+lead; the same schedule as the widget runs in the panel's server against the
+same account, and a card it uses while the panel is open is announced with a
+toast. Each quota window shows two bars: the
 upper one is actual usage, and the lower one is a time track with elapsed time
 in gray and expected remaining in blue based on the time left in that window;
 hover to compare them, and see the footer legend for the colors. The reset
@@ -626,7 +653,17 @@ input/output/cached split (`meta.usage.totals`, summed from each model's usage
 series) and the top models; available reset cards add a segment on that row (5-hour/weekly
 counts and the earliest expiry, one tooltip line per card; it wraps onto a
 second line only when the card is too narrow), and `meta.resetCards` carries
-only the cards currently available (grant type and expiry). The stats window
+only the cards currently available (grant type and expiry).
+**Automatic use (since 0.27.0)**: `meta.resetCards.auto` is the schedule's own
+view — `{ enabled, before, next, used, error }`. `enabled` and `before` are the
+switch and its lead; `next` is the card that will be used next
+(`{ kind, recordId, expireTime, expireAt }`, or `null` while none is due), in
+which case the segment counts down to it instead of showing the expiry date;
+`used` counts the cards used in the last 24 hours (`{ count, last: { at, kind } }`)
+and keeps the segment alive for a day after the last card is gone; `error`
+(`{ at, message, recordId }`) is the last failure, named on the segment as
+well. All times are absolute, so
+a countdown never changes the document or its ETag. The stats window
 follows the running subscription period: `meta.subscription.currentRenewTime`
 through `nextRenewTime` on the vendor's UTC+8 calendar (capped at the vendor's
 31-day limit), so `meta.usage.rangeStart`/`rangeEnd` name that period; only
@@ -666,6 +703,8 @@ the settings page and the auto-generated form hot-apply.
 | `glmApiKeyEnv` | `"ZAI_API_KEY"` | Credential ref |
 | `glmBaseUrl` | `""` | Optional base override |
 | `glmRegion` | `"auto"` | `auto`, `zai`, `bigmodel`, `custom` |
+| `glmResetAutoUse` | `true` | Use a GLM reset card before it expires |
+| `glmResetAutoUseBefore` | `"5m"` | How long before its expiry a card is used: `5m`, `1h`, `6h`, `24h`, `72h` |
 | `cacheMs` | `30000` | Per-provider host cache TTL |
 | `updateCheck` | `true` | npm newer-version hint (24 h) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |

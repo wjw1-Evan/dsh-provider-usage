@@ -3,6 +3,7 @@
 		PROVIDER_NOTE_OPENCODE.textContent = noteFor(PROVIDER_OPENCODE.checked, state.config.opencodeGoApiKeyEnv);
 		PROVIDER_NOTE_COMMAND.textContent = noteFor(PROVIDER_COMMAND.checked, state.config.commandCodeApiKeyEnv);
 		PROVIDER_NOTE_GLM.textContent = noteFor(PROVIDER_GLM.checked, state.config.glmApiKeyEnv);
+		syncAutoRedeemControls();
 	}
 
 	async function loadSettings() {

@@ -404,11 +404,34 @@ export function createUsageCollector(options = {}) {
 	}
 
 	/**
+	 * One provider through the same cache `collect()` uses, for a job that
+	 * needs GLM on its own: a forced read never serves stale numbers, and a
+	 * read that is already in flight is joined. Null when the provider is off.
+	 * @param {string} id
+	 * @param {boolean} [force]
+	*/
+	function read(id, force = false) {
+		const config = configNow();
+		if (!isEnabled(id, config)) return Promise.resolve(null);
+		return readProvider(id, config, force === true, resolverFor(config));
+	}
+
+	/**
+	 * What a provider is currently served from, if anything, without reading
+	 * or refreshing: the reset-card schedule adopts what the panel's own
+	 * polling already produced.
+	 * @param {string} id
+	*/
+	function peek(id) {
+		return cache.get(id)?.value ?? null;
+	}
+
+	/**
 	 * Drop one provider's cached value (and let the next read start fresh) while
 	 * keeping the last good data for a transient failure. Mirrors the host's
 	 * invalidateProviderCache.
 	 * @param {string} [id]
-	 */
+	*/
 	function invalidate(id) {
 		const ids = typeof id === "string" ? [id] : [...cache.keys()];
 		for (const providerId of ids) {
@@ -430,5 +453,5 @@ export function createUsageCollector(options = {}) {
 		}));
 	}
 
-	return { collect, invalidate, stats, getConfig: configNow };
+	return { collect, read, peek, invalidate, stats, getConfig: configNow };
 }

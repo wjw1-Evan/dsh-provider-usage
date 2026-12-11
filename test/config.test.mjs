@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadHost } from "./support/harness.mjs";
+import { unwrap } from "../lib/host/common.js";
 
 const host = await loadHost();
 
@@ -29,6 +30,8 @@ test("the exported Config schema carries every provider knob", () => {
 		"glmApiKeyEnv",
 		"glmBaseUrl",
 		"glmRegion",
+		"glmResetAutoUse",
+		"glmResetAutoUseBefore",
 		"cacheMs",
 		"updateCheck",
 		"injectSessionHeader",
@@ -69,6 +72,19 @@ test("normalizers are closed sets with documented defaults", () => {
 	assert.deepEqual(host.normalizeProviderOrder("bogus"), ["opencode-go", "command-code", "glm"]);
 	assert.equal(host.normalizeGlmRegion("bigmodel"), "bigmodel");
 	assert.equal(host.normalizeGlmRegion("bogus"), "auto");
+	assert.equal(host.normalizeGlmResetAutoUseBefore("24h"), "24h");
+	assert.equal(host.normalizeGlmResetAutoUseBefore("5m"), "5m");
+	assert.equal(host.normalizeGlmResetAutoUseBefore("30m"), "5m", "an unknown lead is the five-minute default");
+	assert.equal(host.normalizeGlmResetAutoUseBefore(undefined), "5m");
+	assert.deepEqual([...host.GLM_RESET_AUTO_USE_LEADS], ["5m", "1h", "6h", "24h", "72h"]);
+});
+
+test("the reset-card switch is on by default and its lead is five minutes", () => {
+	const resolved = host.Config({});
+	assert.equal(unwrap(resolved.glmResetAutoUse), true);
+	assert.equal(unwrap(resolved.glmResetAutoUseBefore), "5m");
+	// The schema itself refuses a lead outside the set, before the normalizer.
+	assert.throws(() => host.Config({ glmResetAutoUseBefore: "bogus" }), /expected "5m" \| "1h" \| "6h" \| "24h" \| "72h"/);
 });
 
 test("the exported runtime info names the routes and command", () => {

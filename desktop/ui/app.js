@@ -18,6 +18,7 @@
 	const SETTINGS_BUTTON = document.getElementById("settings-button");
 	const HIDE_BUTTON = document.getElementById("hide-button");
 	const SETTINGS_EL = document.getElementById("settings");
+	const SETTINGS_TITLE = document.getElementById("settings-title");
 	const SETTINGS_FORM = document.getElementById("settings-form");
 	const SETTINGS_CLOSE = document.getElementById("settings-close");
 	const SETTINGS_CANCEL = document.getElementById("settings-cancel");
@@ -31,6 +32,8 @@
 	const PROVIDER_OPENCODE = document.getElementById("provider-opencode-go");
 	const PROVIDER_COMMAND = document.getElementById("provider-command-code");
 	const PROVIDER_GLM = document.getElementById("provider-glm");
+	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
+	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
 	const REFRESH_SELECT = document.getElementById("refresh-select");
 	const CACHE_SELECT = document.getElementById("cache-select");
 	const SHOW_BALANCES = document.getElementById("show-balances");
@@ -53,7 +56,13 @@
 
 	const REFRESH_VALUES = [15000, 30000, 60000, 120000, 300000];
 	const CACHE_VALUES = [0, 15000, 30000, 60000, 300000];
+	/** How long before its expiry a GLM reset card is used, shortest first. */
+	const AUTO_REDEEM_VALUES = ["5m", "1h", "6h", "24h", "72h"];
 	const DEFAULT_REFRESH_MS = 60000;
+	/** How long a toast stays up, and how long its fade-out takes (the
+	   `.toast.is-leaving` animation in style-parts/11-toast-motion.css). */
+	const TOAST_HOLD_MS = 2800;
+	const TOAST_LEAVE_MS = 120;
 
 	const STRINGS = {
 		zh: {
@@ -161,6 +170,20 @@
 			"glm.reset.card": "{type} · {grantType} · {expireTime}（UTC+8）",
 			"glm.reset.cardPlain": "{type} · {expireTime}（UTC+8）",
 			"glm.reset.note": "使用后恢复该额度满额并重新计时；仅列出当前可用的卡。",
+			"glm.reset.autoIn": "{time}后自动使用",
+			"glm.reset.autoUsed": "已自动用 {n} 张",
+			"glm.reset.autoMark": "将自动使用",
+			"glm.reset.autoPolicy": "将在到期前 {lead}自动使用最早到期的一张。",
+			"glm.reset.autoOff": "自动使用已关闭，可在设置中开启。",
+			"glm.reset.autoUsedAt": "已于 {time} 自动使用{type}。",
+			"glm.reset.autoFailed": "{time} 自动使用失败：{message}",
+			"glm.reset.autoFailedShort": "自动使用失败",
+			"glm.reset.lead.5m": "5 分钟",
+			"glm.reset.lead.1h": "1 小时",
+			"glm.reset.lead.6h": "6 小时",
+			"glm.reset.lead.24h": "24 小时",
+			"glm.reset.lead.72h": "3 天",
+			"glm.reset.autoUsedToast": "已自动使用一张{type}",
 			"provider.retry": "重试",
 			"provider.error": "读取失败",
 			"error.no-subscription": "当前账号没有 OpenCode GO 订阅，暂时读不到用量。开通订阅后会自动恢复；如果不需要，可在设置中关闭 OpenCode GO。",
@@ -173,6 +196,10 @@
 			"settings.title": "设置",
 			"settings.subtitle": "设置只保存在这台 Mac 上。",
 			"settings.providers": "供应商",
+			"settings.resetCards": "GLM 重置卡",
+			"settings.autoRedeem": "到期前自动使用",
+			"settings.autoRedeemBefore": "提前多久自动使用",
+			"settings.autoRedeemHint": "用卡不可撤销：卡进入提前期后，每次检查最多用掉最早到期的一张。这台 Mac 需保持清醒并联网。",
 			"settings.refresh": "刷新",
 			"settings.interval": "刷新间隔",
 			"settings.cache": "结果复用",
@@ -352,6 +379,20 @@
 			"glm.reset.card": "{type} · {grantType} · {expireTime} (UTC+8)",
 			"glm.reset.cardPlain": "{type} · {expireTime} (UTC+8)",
 			"glm.reset.note": "Using one restores that allowance in full and restarts its period; only cards available now are listed.",
+			"glm.reset.autoIn": "auto-use in {time}",
+			"glm.reset.autoUsed": "{n} used automatically",
+			"glm.reset.autoMark": "will be used automatically",
+			"glm.reset.autoPolicy": "The card that expires first is used automatically {lead} before it expires.",
+			"glm.reset.autoOff": "Automatic use is off; turn it on in Settings.",
+			"glm.reset.autoUsedAt": "{type} used automatically at {time}.",
+			"glm.reset.autoFailed": "{time}: automatic use failed: {message}",
+			"glm.reset.autoFailedShort": "automatic use failed",
+			"glm.reset.lead.5m": "5 minutes",
+			"glm.reset.lead.1h": "1 hour",
+			"glm.reset.lead.6h": "6 hours",
+			"glm.reset.lead.24h": "24 hours",
+			"glm.reset.lead.72h": "3 days",
+			"glm.reset.autoUsedToast": "{type} used automatically",
 			"provider.retry": "Retry",
 			"provider.error": "Read failed",
 			"error.no-subscription": "This account has no OpenCode GO subscription, so usage can't be read yet. It will come back once the subscription is active — or turn OpenCode GO off in Settings if you don't need it.",
@@ -364,6 +405,10 @@
 			"settings.title": "Settings",
 			"settings.subtitle": "Settings stay on this Mac.",
 			"settings.providers": "Providers",
+			"settings.resetCards": "GLM reset cards",
+			"settings.autoRedeem": "Use before expiry",
+			"settings.autoRedeemBefore": "This long before expiry",
+			"settings.autoRedeemHint": "Using a card cannot be undone: once a card enters its lead, at most one — the earliest to expire — is used per check. This Mac must stay awake and online.",
 			"settings.refresh": "Refresh",
 			"settings.interval": "Refresh every",
 			"settings.cache": "Reuse results for",
@@ -466,6 +511,12 @@
 		collapsed: null,
 		balances: {},
 		pendingDeltas: {},
+		// The last automatic reset-card use a poll has shown, and the page clock
+		// when that poll ran. Undefined until the first snapshot, which is the
+		// baseline rather than news; a use older than the previous snapshot is
+		// history as well.
+		autoRedeemSeen: undefined,
+		autoRedeemSeenAt: undefined,
 		update: null,
 		updatePhase: "idle",
 		updateError: null,
@@ -582,6 +633,22 @@
 		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
 	}
 
+	/**
+	 * Countdown until a reset card is spent automatically. Unlike `resetLabel`
+	 * it never falls back to 「即将重置」: a card inside its last minute is
+	 * still a card about to be used, so it reads as one minute. "" when the
+	 * moment is unknown.
+	 */
+	function cardCountdown(expireAt) {
+		const at = numberOf(expireAt);
+		if (at === null) return "";
+		const minutes = Math.floor(Math.max(60000, at - Date.now()) / 60000);
+		if (minutes < 60) return t("time.minutes", { n: minutes });
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
+		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+	}
+
 	function resetTitle(iso) {
 		if (!iso) return "";
 		const date = new Date(iso);
@@ -590,6 +657,17 @@
 			return t("time.resetsAt", { time: date.toLocaleString(locale) });
 		} catch (error) {
 			return date.toISOString();
+		}
+	}
+
+	/** Local date+time for the reset-card journal stamps; "" when invalid. */
+	function formatDateTime(value) {
+		const at = numberOf(value);
+		if (at === null) return "";
+		try {
+			return new Date(at).toLocaleString(locale, { hour12: false });
+		} catch (error) {
+			return new Date(at).toISOString();
 		}
 	}
 
@@ -1858,10 +1936,18 @@
 	// compact line: a visible summary plus one tooltip line per card. Expiry
 	// times arrive as Beijing time without a zone marker, so the tooltip labels
 	// them UTC+8 instead of letting the browser guess the local zone.
+	//
+	// `resetCards.auto` is the automatic-use schedule's own view. A card
+	// waiting to be spent replaces the expiry date with its countdown, the
+	// cards spent that way today are counted at the end — which keeps the line
+	// for a day after the last card is gone, as does a recent failure — and the
+	// tooltip states the rule, the last use and the last failure. It carries
+	// absolute times only, so the panel's poll never changes the snapshot's bytes.
 	function renderResetCards(provider) {
 		const meta = provider && typeof provider.meta === "object" && provider.meta !== null ? provider.meta : null;
 		const cards = meta && typeof meta.resetCards === "object" && meta.resetCards !== null ? meta.resetCards : null;
 		if (!cards) return null;
+		const auto = cards.auto && typeof cards.auto === "object" ? cards.auto : null;
 		const read = (list) => (Array.isArray(list) ? list : []).filter((card) => {
 			return card && typeof card === "object" && typeof card.expireTime === "string" && card.expireTime.length >= 10;
 		});
@@ -1877,24 +1963,87 @@
 				if (!earliest || card.expireTime < earliest) earliest = card.expireTime;
 			}
 		}
-		if (!total) return null;
+		const used = auto && auto.used && typeof auto.used === "object"
+			&& numberOf(auto.used.count) !== null && auto.used.count > 0 ? auto.used : null;
+		const failure = auto && auto.error && typeof auto.error === "object" && typeof auto.error.message === "string"
+			? auto.error
+			: null;
+		// A recent failure keeps the line on its own: a card that expired while
+		// the schedule kept failing must not vanish without a trace.
+		if (!total && !used && !failure) return null;
 		const parts = [];
 		for (const group of groups) {
 			if (group.cards.length) parts.push(t("glm.reset.count", { type: group.type, count: group.cards.length }));
 		}
-		parts.push(t("glm.reset.expires", { date: earliest.slice(0, 10) }));
+		// The card inside its lead is the next one spent: its countdown stands
+		// where the expiry date was.
+		const next = auto && auto.enabled === true && auto.next && typeof auto.next === "object" ? auto.next : null;
+		const countdown = next ? cardCountdown(next.expireAt) : "";
+		if (countdown) parts.push(t("glm.reset.autoIn", { time: countdown }));
+		else if (earliest) parts.push(t("glm.reset.expires", { date: earliest.slice(0, 10) }));
+		if (used) parts.push(t("glm.reset.autoUsed", { n: used.count }));
+		if (failure) parts.push(t("glm.reset.autoFailedShort"));
 		const line = el("p", "provider-resets", t("glm.reset.label") + " " + parts.join(" · "));
 		const tip = [t("glm.reset.title")];
 		for (const group of groups) {
 			for (const card of group.cards) {
 				const grantType = typeof card.grantType === "string" ? card.grantType.trim() : "";
-				tip.push(grantType
+				const detail = grantType
 					? t("glm.reset.card", { type: group.type, grantType: grantType, expireTime: card.expireTime })
-					: t("glm.reset.cardPlain", { type: group.type, expireTime: card.expireTime }));
+					: t("glm.reset.cardPlain", { type: group.type, expireTime: card.expireTime });
+				tip.push(next && card.recordId === next.recordId ? detail + " · " + t("glm.reset.autoMark") : detail);
 			}
 		}
+		if (auto) {
+			// Only a lead this build knows is named; another version's value
+			// would otherwise print its raw key.
+			if (auto.enabled !== true) tip.push(t("glm.reset.autoOff"));
+			else if (AUTO_REDEEM_VALUES.indexOf(auto.before) >= 0) tip.push(t("glm.reset.autoPolicy", { lead: t("glm.reset.lead." + auto.before) }));
+		}
+		if (used && used.last && typeof used.last === "object") {
+			tip.push(t("glm.reset.autoUsedAt", {
+				time: formatDateTime(used.last.at),
+				type: t(used.last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
+			}));
+		}
+		if (failure) tip.push(t("glm.reset.autoFailed", { time: formatDateTime(failure.at), message: failure.message }));
 		tip.push(t("glm.reset.note"));
 		return attachTip(line, tip.join("\n"));
+	}
+
+	/** The GLM card's last automatic use from a usage payload, or null. */
+	function lastAutoRedeemUse(usage) {
+		const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+		const glm = providers.find((provider) => provider && provider.id === "glm");
+		const meta = glm && typeof glm.meta === "object" && glm.meta !== null ? glm.meta : null;
+		const cards = meta && typeof meta.resetCards === "object" && meta.resetCards !== null ? meta.resetCards : null;
+		const auto = cards && cards.auto && typeof cards.auto === "object" ? cards.auto : null;
+		const last = auto && auto.used && typeof auto.used === "object" && typeof auto.used.last === "object" && auto.used.last !== null
+			? auto.used.last
+			: null;
+		return last && numberOf(last.at) !== null ? last : null;
+	}
+
+	/**
+	 * A reset card the schedule spent while this panel was open deserves a
+	 * word: the line under the GLM card only changes for someone looking at
+	 * it. Only a use newer than the previous snapshot is news. The first
+	 * snapshot of a page session is the baseline, and so is an older use that
+	 * only shows up now — after the GLM card was switched off for a while, or
+	 * while the server answered without the journal.
+	 */
+	function noteAutoRedeemUse(usage) {
+		const last = lastAutoRedeemUse(usage);
+		const stamp = last ? last.at : null;
+		const seen = state.autoRedeemSeen;
+		const seenAt = state.autoRedeemSeenAt;
+		state.autoRedeemSeen = stamp;
+		state.autoRedeemSeenAt = Date.now();
+		if (seen === undefined || stamp === null || stamp === seen) return;
+		if (!(stamp > seenAt)) return;
+		showToast(t("glm.reset.autoUsedToast", {
+			type: t(last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
+		}));
 	}
 
 	function createProviderCard(provider, deltas) {
@@ -1903,18 +2052,21 @@
 		const collapsed = collapsedProviders().has(provider.id);
 		if (collapsed) card.classList.add("is-collapsed");
 
-		// The collapse button and the balance controls are siblings: a link or a
-		// role="button" tooltip must never nest inside the header button.
+		// The logo, header and balance controls are siblings: a link or a
+		// role="button" tooltip must never nest inside the header button. The
+		// logo keeps its own collapse listener so it stays part of the click
+		// target while sitting in the grid column beside both text lines.
 		const top = el("div", "provider-top");
-		const head = el("div", "provider-head");
-		head.setAttribute("role", "button");
-		head.setAttribute("tabindex", "0");
-		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
 		// A provider that is not usable right now (error, disabled, unknown) is
 		// greyed out while keeping the same shape; partial failures still read ok.
 		const badge = el("div", "provider-badge", info.short);
 		if (provider.status !== "ok") badge.classList.add("is-muted");
-		head.appendChild(badge);
+		top.appendChild(badge);
+
+		const head = el("div", "provider-head");
+		head.setAttribute("role", "button");
+		head.setAttribute("tabindex", "0");
+		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
 
 		const title = el("div", "provider-title");
 		title.appendChild(el("h2", null, info.name));
@@ -1927,14 +2079,18 @@
 		head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
 		top.appendChild(head);
 
-		const side = createProviderSide(provider, deltas);
-		if (side) top.appendChild(side);
 		card.appendChild(top);
 
-		// Plan/account/region stay visible when the card is folded, and their
+		// Plan/account/region and the balance badge share the second line, so
+		// the header percentage and every window percentage end on the same
+		// right edge. They stay visible when the card is folded, and their
 		// tooltips are outside the collapse control.
+		const sub = el("div", "provider-sub");
 		const metaLine = providerMetaLine(provider);
-		if (metaLine) card.appendChild(metaLine);
+		if (metaLine) sub.appendChild(metaLine);
+		const side = createProviderSide(provider, deltas);
+		if (side) sub.appendChild(side);
+		if (sub.children.length > 0) top.appendChild(sub);
 
 		const body = el("div", "provider-body");
 		const windows = Array.isArray(provider.windows) ? provider.windows : [];
@@ -1971,6 +2127,9 @@
 				toggleProviderCard(card, head, provider.id);
 			}
 		});
+		// The logo sits outside the header button so it can span both text
+		// lines; clicking it collapses the card exactly like the header.
+		badge.addEventListener("click", () => toggleProviderCard(card, head, provider.id));
 		return card;
 	}
 
@@ -2111,6 +2270,7 @@
 				state.fetchError = null;
 				state.unauthorized = false;
 				state.lastFetch = Date.now();
+				noteAutoRedeemUse(usage);
 				renderUsage();
 			} catch (error) {
 				state.fetchError = error;
@@ -2161,13 +2321,21 @@
 
 	function showToast(message) {
 		if (!message) return;
+		if (state.toastTimer) clearTimeout(state.toastTimer);
+		TOAST.classList.remove("is-leaving");
 		TOAST.textContent = message;
 		TOAST.hidden = false;
-		if (state.toastTimer) clearTimeout(state.toastTimer);
+		state.toastTimer = setTimeout(fadeOutToast, TOAST_HOLD_MS);
+	}
+
+	/** Starts the fade-out; the toast is hidden once it has played. */
+	function fadeOutToast() {
+		TOAST.classList.add("is-leaving");
 		state.toastTimer = setTimeout(() => {
 			TOAST.hidden = true;
+			TOAST.classList.remove("is-leaving");
 			state.toastTimer = null;
-		}, 2800);
+		}, TOAST_LEAVE_MS);
 	}
 
 	function setSettingsStatus(message, tone) {
@@ -2252,6 +2420,22 @@
 			option.textContent = t("locale." + value);
 			LOCALE_SELECT.appendChild(option);
 		}
+
+		// The leads are a closed set the server validates, so the select lists
+		// exactly those and never a stray saved value.
+		AUTO_REDEEM_BEFORE.replaceChildren();
+		for (const value of AUTO_REDEEM_VALUES) {
+			const option = document.createElement("option");
+			option.value = value;
+			option.textContent = t("glm.reset.lead." + value);
+			AUTO_REDEEM_BEFORE.appendChild(option);
+		}
+	}
+
+	/** The lead only matters while the switch is on and GLM itself is enabled. */
+	function syncAutoRedeemControls() {
+		AUTO_REDEEM_TOGGLE.disabled = !PROVIDER_GLM.checked;
+		AUTO_REDEEM_BEFORE.disabled = !PROVIDER_GLM.checked || !AUTO_REDEEM_TOGGLE.checked;
 	}
 
 	function populateSettings() {
@@ -2267,6 +2451,11 @@
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
+		// A reset card that expires is simply lost, so spending it is on unless
+		// the settings say otherwise; an unknown lead falls back to the default.
+		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse !== false;
+		AUTO_REDEEM_BEFORE.value = AUTO_REDEEM_VALUES.indexOf(config.glmResetAutoUseBefore) >= 0 ? config.glmResetAutoUseBefore : "5m";
+		syncAutoRedeemControls();
 		SHOW_BALANCES.checked = config.showBalances !== false;
 		LOCALE_SELECT.value = normalizeLocale(config.locale);
 		if (UPDATE_VERSION) {
@@ -2315,9 +2504,11 @@
 			const row = el("div", "credential-row");
 			const head = el("div", "credential-head");
 			const label = el("label", "credential-label", t(field.labelKey));
-			const ref = el("code", "credential-ref", state.config[field.refKey] || "—");
+			const refValue = state.config[field.refKey] || "";
 			head.appendChild(label);
-			head.appendChild(ref);
+			// The env-var name is useful when one is configured; the empty
+			// placeholder used to render as a stray dash at the row's right edge.
+			if (refValue !== "") head.appendChild(el("code", "credential-ref", refValue));
 
 			const controls = el("div", "credential-controls");
 			const input = el("input", "credential-input");
@@ -2389,6 +2580,7 @@
 		PROVIDER_NOTE_OPENCODE.textContent = noteFor(PROVIDER_OPENCODE.checked, state.config.opencodeGoApiKeyEnv);
 		PROVIDER_NOTE_COMMAND.textContent = noteFor(PROVIDER_COMMAND.checked, state.config.commandCodeApiKeyEnv);
 		PROVIDER_NOTE_GLM.textContent = noteFor(PROVIDER_GLM.checked, state.config.glmApiKeyEnv);
+		syncAutoRedeemControls();
 	}
 
 	async function loadSettings() {
@@ -2432,7 +2624,7 @@
 		SETTINGS_EL.setAttribute("aria-hidden", "false");
 		nativePost({ type: "settings", open: true });
 		setSettingsStatus("", null);
-		SETTINGS_CLOSE.focus();
+		SETTINGS_TITLE.focus();
 		nativePostHeight();
 	}
 
@@ -2453,6 +2645,8 @@
 			opencodeGoEnabled: PROVIDER_OPENCODE.checked,
 			commandCodeEnabled: PROVIDER_COMMAND.checked,
 			glmEnabled: PROVIDER_GLM.checked,
+			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
+			glmResetAutoUseBefore: AUTO_REDEEM_VALUES.indexOf(AUTO_REDEEM_BEFORE.value) >= 0 ? AUTO_REDEEM_BEFORE.value : "5m",
 			refreshMs: Number(REFRESH_SELECT.value),
 			cacheMs: Number(CACHE_SELECT.value),
 			panelMode: normalizePanelMode(modeInput && NATIVE ? modeInput.value : state.config.panelMode),
@@ -2538,6 +2732,7 @@
 		PROVIDER_OPENCODE.addEventListener("change", updateProviderNotes);
 		PROVIDER_COMMAND.addEventListener("change", updateProviderNotes);
 		PROVIDER_GLM.addEventListener("change", updateProviderNotes);
+		AUTO_REDEEM_TOGGLE.addEventListener("change", syncAutoRedeemControls);
 
 		PROVIDERS_EL.addEventListener("click", (event) => {
 			const target = event.target;

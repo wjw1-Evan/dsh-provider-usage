@@ -194,10 +194,18 @@
 	// compact line: a visible summary plus one tooltip line per card. Expiry
 	// times arrive as Beijing time without a zone marker, so the tooltip labels
 	// them UTC+8 instead of letting the browser guess the local zone.
+	//
+	// `resetCards.auto` is the automatic-use schedule's own view. A card
+	// waiting to be spent replaces the expiry date with its countdown, the
+	// cards spent that way today are counted at the end — which keeps the line
+	// for a day after the last card is gone, as does a recent failure — and the
+	// tooltip states the rule, the last use and the last failure. It carries
+	// absolute times only, so the panel's poll never changes the snapshot's bytes.
 	function renderResetCards(provider) {
 		const meta = provider && typeof provider.meta === "object" && provider.meta !== null ? provider.meta : null;
 		const cards = meta && typeof meta.resetCards === "object" && meta.resetCards !== null ? meta.resetCards : null;
 		if (!cards) return null;
+		const auto = cards.auto && typeof cards.auto === "object" ? cards.auto : null;
 		const read = (list) => (Array.isArray(list) ? list : []).filter((card) => {
 			return card && typeof card === "object" && typeof card.expireTime === "string" && card.expireTime.length >= 10;
 		});
@@ -213,23 +221,86 @@
 				if (!earliest || card.expireTime < earliest) earliest = card.expireTime;
 			}
 		}
-		if (!total) return null;
+		const used = auto && auto.used && typeof auto.used === "object"
+			&& numberOf(auto.used.count) !== null && auto.used.count > 0 ? auto.used : null;
+		const failure = auto && auto.error && typeof auto.error === "object" && typeof auto.error.message === "string"
+			? auto.error
+			: null;
+		// A recent failure keeps the line on its own: a card that expired while
+		// the schedule kept failing must not vanish without a trace.
+		if (!total && !used && !failure) return null;
 		const parts = [];
 		for (const group of groups) {
 			if (group.cards.length) parts.push(t("glm.reset.count", { type: group.type, count: group.cards.length }));
 		}
-		parts.push(t("glm.reset.expires", { date: earliest.slice(0, 10) }));
+		// The card inside its lead is the next one spent: its countdown stands
+		// where the expiry date was.
+		const next = auto && auto.enabled === true && auto.next && typeof auto.next === "object" ? auto.next : null;
+		const countdown = next ? cardCountdown(next.expireAt) : "";
+		if (countdown) parts.push(t("glm.reset.autoIn", { time: countdown }));
+		else if (earliest) parts.push(t("glm.reset.expires", { date: earliest.slice(0, 10) }));
+		if (used) parts.push(t("glm.reset.autoUsed", { n: used.count }));
+		if (failure) parts.push(t("glm.reset.autoFailedShort"));
 		const line = el("p", "provider-resets", t("glm.reset.label") + " " + parts.join(" · "));
 		const tip = [t("glm.reset.title")];
 		for (const group of groups) {
 			for (const card of group.cards) {
 				const grantType = typeof card.grantType === "string" ? card.grantType.trim() : "";
-				tip.push(grantType
+				const detail = grantType
 					? t("glm.reset.card", { type: group.type, grantType: grantType, expireTime: card.expireTime })
-					: t("glm.reset.cardPlain", { type: group.type, expireTime: card.expireTime }));
+					: t("glm.reset.cardPlain", { type: group.type, expireTime: card.expireTime });
+				tip.push(next && card.recordId === next.recordId ? detail + " · " + t("glm.reset.autoMark") : detail);
 			}
 		}
+		if (auto) {
+			// Only a lead this build knows is named; another version's value
+			// would otherwise print its raw key.
+			if (auto.enabled !== true) tip.push(t("glm.reset.autoOff"));
+			else if (AUTO_REDEEM_VALUES.indexOf(auto.before) >= 0) tip.push(t("glm.reset.autoPolicy", { lead: t("glm.reset.lead." + auto.before) }));
+		}
+		if (used && used.last && typeof used.last === "object") {
+			tip.push(t("glm.reset.autoUsedAt", {
+				time: formatDateTime(used.last.at),
+				type: t(used.last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
+			}));
+		}
+		if (failure) tip.push(t("glm.reset.autoFailed", { time: formatDateTime(failure.at), message: failure.message }));
 		tip.push(t("glm.reset.note"));
 		return attachTip(line, tip.join("\n"));
+	}
+
+	/** The GLM card's last automatic use from a usage payload, or null. */
+	function lastAutoRedeemUse(usage) {
+		const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+		const glm = providers.find((provider) => provider && provider.id === "glm");
+		const meta = glm && typeof glm.meta === "object" && glm.meta !== null ? glm.meta : null;
+		const cards = meta && typeof meta.resetCards === "object" && meta.resetCards !== null ? meta.resetCards : null;
+		const auto = cards && cards.auto && typeof cards.auto === "object" ? cards.auto : null;
+		const last = auto && auto.used && typeof auto.used === "object" && typeof auto.used.last === "object" && auto.used.last !== null
+			? auto.used.last
+			: null;
+		return last && numberOf(last.at) !== null ? last : null;
+	}
+
+	/**
+	 * A reset card the schedule spent while this panel was open deserves a
+	 * word: the line under the GLM card only changes for someone looking at
+	 * it. Only a use newer than the previous snapshot is news. The first
+	 * snapshot of a page session is the baseline, and so is an older use that
+	 * only shows up now — after the GLM card was switched off for a while, or
+	 * while the server answered without the journal.
+	 */
+	function noteAutoRedeemUse(usage) {
+		const last = lastAutoRedeemUse(usage);
+		const stamp = last ? last.at : null;
+		const seen = state.autoRedeemSeen;
+		const seenAt = state.autoRedeemSeenAt;
+		state.autoRedeemSeen = stamp;
+		state.autoRedeemSeenAt = Date.now();
+		if (seen === undefined || stamp === null || stamp === seen) return;
+		if (!(stamp > seenAt)) return;
+		showToast(t("glm.reset.autoUsedToast", {
+			type: t(last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
+		}));
 	}
 

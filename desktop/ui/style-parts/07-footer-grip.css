@@ -4,10 +4,10 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	padding: 0 11px;
+	padding: 0 10px;
 	border-top: 1px solid var(--line);
 	color: var(--faint);
-	font-size: 9px;
+	font-size: var(--text-xs);
 	line-height: 1;
 }
 
@@ -25,7 +25,7 @@
 .footer-legend {
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
+	gap: 8px;
 	min-width: 0;
 	color: var(--faint);
 	white-space: nowrap;
@@ -34,14 +34,14 @@
 .legend-item {
 	display: inline-flex;
 	align-items: center;
-	gap: 3px;
+	gap: 4px;
 }
 
 .legend-bar {
 	flex: none;
 	width: 10px;
 	height: 3px;
-	border-radius: 99px;
+	border-radius: var(--r-bar);
 }
 
 .legend-bar.is-actual { background: var(--ok); }
@@ -64,7 +64,7 @@
 	height: 12px;
 	cursor: nwse-resize;
 	opacity: 0.55;
-	transition: opacity 0.12s ease;
+	transition: opacity var(--t-press) var(--ease);
 }
 
 html.native .resize-grip {
@@ -88,7 +88,7 @@ html.native .resize-grip {
 .resize-grip::before {
 	width: 8px;
 	height: 8px;
-	border-radius: 0 0 2px 0;
+	border-radius: 0 0 var(--r-bar) 0;
 }
 
 .resize-grip::after {

@@ -4,18 +4,21 @@
 		const collapsed = collapsedProviders().has(provider.id);
 		if (collapsed) card.classList.add("is-collapsed");
 
-		// The collapse button and the balance controls are siblings: a link or a
-		// role="button" tooltip must never nest inside the header button.
+		// The logo, header and balance controls are siblings: a link or a
+		// role="button" tooltip must never nest inside the header button. The
+		// logo keeps its own collapse listener so it stays part of the click
+		// target while sitting in the grid column beside both text lines.
 		const top = el("div", "provider-top");
-		const head = el("div", "provider-head");
-		head.setAttribute("role", "button");
-		head.setAttribute("tabindex", "0");
-		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
 		// A provider that is not usable right now (error, disabled, unknown) is
 		// greyed out while keeping the same shape; partial failures still read ok.
 		const badge = el("div", "provider-badge", info.short);
 		if (provider.status !== "ok") badge.classList.add("is-muted");
-		head.appendChild(badge);
+		top.appendChild(badge);
+
+		const head = el("div", "provider-head");
+		head.setAttribute("role", "button");
+		head.setAttribute("tabindex", "0");
+		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
 
 		const title = el("div", "provider-title");
 		title.appendChild(el("h2", null, info.name));
@@ -28,14 +31,18 @@
 		head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
 		top.appendChild(head);
 
-		const side = createProviderSide(provider, deltas);
-		if (side) top.appendChild(side);
 		card.appendChild(top);
 
-		// Plan/account/region stay visible when the card is folded, and their
+		// Plan/account/region and the balance badge share the second line, so
+		// the header percentage and every window percentage end on the same
+		// right edge. They stay visible when the card is folded, and their
 		// tooltips are outside the collapse control.
+		const sub = el("div", "provider-sub");
 		const metaLine = providerMetaLine(provider);
-		if (metaLine) card.appendChild(metaLine);
+		if (metaLine) sub.appendChild(metaLine);
+		const side = createProviderSide(provider, deltas);
+		if (side) sub.appendChild(side);
+		if (sub.children.length > 0) top.appendChild(sub);
 
 		const body = el("div", "provider-body");
 		const windows = Array.isArray(provider.windows) ? provider.windows : [];
@@ -72,6 +79,9 @@
 				toggleProviderCard(card, head, provider.id);
 			}
 		});
+		// The logo sits outside the header button so it can span both text
+		// lines; clicking it collapses the card exactly like the header.
+		badge.addEventListener("click", () => toggleProviderCard(card, head, provider.id));
 		return card;
 	}
 

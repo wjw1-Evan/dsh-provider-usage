@@ -734,6 +734,168 @@ test("both locales name the two GLM Code Plan versions", () => {
 	assert.equal(tables.en["region.bigmodel"], "China");
 });
 
+/** The reset-card switch's label and the lead select of a rendered settings page. */
+function glmAutoRedeemControls(tree) {
+	const label = findType(tree, "label").find((entry) => Array.isArray(entry.props.children)
+		&& entry.props.children[1] === "cfg.glm.autoRedeem");
+	const select = findType(tree, "select").find((entry) => Array.isArray(entry.props.children)
+		&& entry.props.children.map((option) => option.props.value).join(",") === "5m,1h,6h,24h,72h");
+	return { label: label ?? null, select: select ?? null };
+}
+
+test("the GLM settings card offers the reset-card switch and its lead", () => {
+	const exports = loadExports();
+	const descriptor = {
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		glmRegion: "auto",
+		glmResetAutoUse: true,
+		glmResetAutoUseBefore: "5m",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const render = (value, form) => {
+		react.reset();
+		react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
+		// An unseeded form slot starts from the bundle's own defaults.
+		if (form !== undefined) react.seed(1, form);
+		react.seed(2, { save: false, reload: false });
+		react.seed(3, null);
+		react.seed(4, null);
+		react.seed(5, { phase: "idle", data: null, error: null });
+		return exports.SettingsPage({ t: (key) => key });
+	};
+
+	const page = render(descriptor, descriptor);
+	const tree = JSON.stringify(page);
+	const { label, select } = glmAutoRedeemControls(page);
+	assert.ok(label !== null, "the GLM card carries the reset-card switch");
+	assert.ok(select !== null, "the lead is chosen beside the switch");
+	assert.equal((tree.match(/"key":"glm-auto-redeem"/g) ?? []).length, 1, "only the GLM card gets the row");
+	assert.equal(label.props.children[0].props.checked, true, "spending cards before they expire is on by default");
+	assert.equal(select.props.value, "5m", "five minutes is the default lead");
+	assert.deepEqual(select.props.children.map((option) => option.props.children), [
+		"glm.reset.lead.5m", "glm.reset.lead.1h", "glm.reset.lead.6h", "glm.reset.lead.24h", "glm.reset.lead.72h"
+	], "the leads run from five minutes to three days");
+	assert.equal(select.props.disabled, false);
+	assert.match(tree, /cfg\.glm\.autoRedeemHint/, "the card says a use cannot be undone");
+
+	select.props.onChange({ target: { value: "1h" } });
+	assert.equal(react.peek(1).glmResetAutoUseBefore, "1h", "choosing a lead updates the form");
+	label.props.children[0].props.onChange({ target: { checked: false } });
+	assert.equal(react.peek(1).glmResetAutoUse, false, "the switch updates the form");
+
+	// A descriptor from an older host half carries neither field: the page
+	// still opens on the defaults instead of an unchecked switch.
+	const legacy = { ...descriptor };
+	delete legacy.glmResetAutoUse;
+	delete legacy.glmResetAutoUseBefore;
+	const fallback = glmAutoRedeemControls(render(legacy));
+	assert.equal(fallback.label.props.children[0].props.checked, true, "a legacy descriptor keeps the switch on");
+	assert.equal(fallback.select.props.value, "5m", "a legacy descriptor keeps the default lead");
+
+	// A disabled GLM card has nothing to spend with.
+	const paused = { ...descriptor, glmEnabled: false };
+	const off = glmAutoRedeemControls(render(paused, paused));
+	assert.equal(off.label.props.children[0].props.disabled, true, "the switch follows the provider's enabled state");
+	assert.equal(off.select.props.disabled, true, "so does the lead");
+});
+
+test("saving the GLM card writes the reset-card switch and its lead", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const value = {
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		glmRegion: "auto",
+		glmResetAutoUse: true,
+		glmResetAutoUseBefore: "5m",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const saved = { ...value, glmResetAutoUse: false, glmResetAutoUseBefore: "1h" };
+	const settings = (revision, descriptor) => ({ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision, value: descriptor, detection: null } });
+	const usage = { status: 200, body: { ok: true, providers: [], enabled: [], providerOrder: [] } };
+	const failover = { status: 200, body: { ok: true, available: true, status: { enabled: true, auto: true, chain: [], health: [], active: [], lastDecision: null, lastError: null } } };
+	const net = installFetch([
+		settings(3, value), usage, failover,
+		{ status: 200, body: { ok: true, revision: 4 } },
+		settings(4, saved), usage, failover
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: (key) => key });
+		const { label, select } = glmAutoRedeemControls(engine.tree);
+		assert.ok(label !== null && select !== null, "the mounted page carries both controls");
+		select.props.onChange({ target: { value: "1h" } });
+		label.props.children[0].props.onChange({ target: { checked: false } });
+		await engine.paint();
+
+		const save = findType(engine.tree, "button").find((button) => button.props.children === "cfg.save");
+		assert.ok(save, "the page offers a save button once the form is dirty");
+		await save.props.onClick();
+		await engine.paint();
+
+		const writes = net.requests.filter((request) => request.init.method === "POST");
+		assert.equal(writes.length, 1, "one settings write");
+		assert.equal(writes[0].url, "/provider-usage/settings");
+		assert.deepEqual(JSON.parse(writes[0].init.body), {
+			patch: { glmResetAutoUse: false, glmResetAutoUseBefore: "1h" },
+			expectedRevision: 3
+		}, "only the two reset-card fields are written, against the loaded revision");
+		assert.equal(net.requests.length, 7, "the page re-reads settings, usage and failover after saving");
+		assert.equal(engine.peek(1).glmResetAutoUse, false, "the form follows the saved descriptor");
+		assert.equal(engine.peek(1).glmResetAutoUseBefore, "1h");
+	} finally {
+		net.restore();
+		resetTimers();
+		engine.unmount();
+	}
+});
+
+test("both locales word the automatic use of a reset card", () => {
+	const locales = [];
+	loadExports().apply({
+		effect: (fn) => fn(),
+		locale: { register: (_ns, tables) => { locales.push(tables); return () => {}; } },
+		slots: { inject: (_name, callback) => { callback(); }, register: () => () => {} }
+	});
+	const tables = locales[0];
+	for (const key of [
+		"glm.reset.autoIn",
+		"glm.reset.autoUsed",
+		"glm.reset.autoMark",
+		"glm.reset.autoPolicy",
+		"glm.reset.autoOff",
+		"glm.reset.autoUsedAt",
+		"glm.reset.autoFailed",
+		"glm.reset.autoFailedShort",
+		"glm.reset.lead.5m",
+		"glm.reset.lead.1h",
+		"glm.reset.lead.6h",
+		"glm.reset.lead.24h",
+		"glm.reset.lead.72h",
+		"cfg.glm.autoRedeem",
+		"cfg.glm.autoRedeemHint"
+	]) {
+		assert.ok(tables.zh[key], `zh ${key} exists`);
+		assert.ok(tables.en[key], `en ${key} exists`);
+	}
+	// The lead labels are bare durations: the sentence around them owns the wording.
+	assert.equal(tables.zh["glm.reset.lead.5m"], "5 分钟");
+	assert.equal(tables.en["glm.reset.lead.5m"], "5 minutes");
+	assert.equal(tables.zh["glm.reset.lead.72h"], "3 天");
+	assert.equal(tables.en["glm.reset.lead.72h"], "3 days");
+	assert.equal(tables.zh["glm.reset.autoUsed"], "已自动用 {n} 张");
+	assert.equal(tables.en["glm.reset.autoUsed"], "{n} used automatically");
+});
+
 test("a failed usage refresh keeps the stale numbers, the stamp and the error line", () => {
 	// The page must degrade to "stale numbers + error line + old stamp", never
 	// to a blank card that hides the last known percentages.

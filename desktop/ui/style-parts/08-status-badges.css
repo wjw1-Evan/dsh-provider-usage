@@ -12,9 +12,9 @@
 
 .badge {
 	padding: 2px 6px;
-	border-radius: 99px;
-	font-size: 8.5px;
-	font-weight: 600;
+	border-radius: var(--r-pill);
+	font-size: var(--text-2xs);
+	font-weight: var(--w-semibold);
 	line-height: 1.2;
 }
 
@@ -29,6 +29,10 @@ button.badge-update {
 	background: color-mix(in srgb, var(--accent) 14%, transparent);
 	cursor: pointer;
 	font-family: inherit;
+	transition:
+		background var(--t-hover) var(--ease),
+		color var(--t-hover) var(--ease),
+		opacity var(--t-hover) var(--ease);
 }
 
 button.badge-update:hover {
@@ -36,8 +40,8 @@ button.badge-update:hover {
 }
 
 button.badge-update:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 1px;
+	outline: var(--focus-ring);
+	outline-offset: var(--focus-offset);
 }
 
 button.badge-update[data-phase="confirm"] {
@@ -64,12 +68,12 @@ button.badge-update[data-phase="failed"] {
 	max-width: 300px;
 	padding: 7px 9px;
 	border: 1px solid var(--tip-line);
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	background: var(--tip-bg);
 	color: var(--tip-fg);
-	box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
-	font-size: 10px;
-	font-weight: 450;
+	box-shadow: var(--tip-shadow);
+	font-size: var(--text-sm);
+	font-weight: var(--w-regular);
 	line-height: 1.45;
 	white-space: pre-line;
 	overflow-wrap: anywhere;
@@ -82,15 +86,15 @@ button.badge-update[data-phase="failed"] {
 }
 
 .has-tip:focus-visible {
-	outline: 1px dotted var(--accent);
-	outline-offset: 1px;
+	outline: var(--focus-text);
+	outline-offset: var(--focus-text-offset);
 }
 
 .skeleton-card {
 	height: 112px;
 	flex: 0 0 auto;
 	border: 1px solid var(--line);
-	border-radius: 13px;
+	border-radius: var(--r-lg);
 	background: var(--card);
 	position: relative;
 	overflow: hidden;
@@ -101,7 +105,7 @@ button.badge-update[data-phase="failed"] {
 	position: absolute;
 	inset: 0;
 	transform: translateX(-100%);
-	background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+	background: linear-gradient(90deg, transparent, var(--shimmer), transparent);
 	animation: shimmer 1.4s ease-in-out infinite;
 }
 

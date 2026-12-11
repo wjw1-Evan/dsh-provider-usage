@@ -1,41 +1,21 @@
-.balance-row {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 8px;
-	margin-top: 6px;
-	padding-top: 5px;
-	border-top: 1px dashed var(--line);
-	font-size: 9.5px;
-}
-
-.balance-label {
-	color: var(--muted);
-}
-
-.balance-value {
-	font-weight: 650;
-	font-variant-numeric: tabular-nums;
-}
-
 .provider-error {
 	display: flex;
 	align-items: flex-start;
 	gap: 8px;
-	margin-top: 7px;
+	margin: 0;
 }
 
 .provider-error p {
 	flex: 1 1 auto;
 	margin: 0;
-	font-size: 9.5px;
+	font-size: var(--text-xs);
 	line-height: 1.4;
 	color: var(--danger);
 	overflow-wrap: anywhere;
 }
 
 .provider-error code {
-	font-size: 8.5px;
+	font-size: var(--text-2xs);
 	color: var(--faint);
 	white-space: nowrap;
 }
@@ -45,16 +25,21 @@
 	height: 22px;
 	padding: 0 8px;
 	border: 1px solid var(--line);
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	color: var(--muted);
-	font-size: 9px;
-	font-weight: 600;
+	font-size: var(--text-2xs);
+	font-weight: var(--w-semibold);
 	cursor: pointer;
+	transition:
+		color var(--t-hover) var(--ease),
+		background var(--t-hover) var(--ease),
+		border-color var(--t-hover) var(--ease);
 }
 
 .retry-button:hover {
 	color: var(--fg);
 	background: var(--control);
+	border-color: color-mix(in srgb, var(--fg) 24%, transparent);
 }
 
 .empty-state {
@@ -69,14 +54,14 @@
 
 .empty-state h2 {
 	margin: 0;
-	font-size: 12px;
-	font-weight: 600;
+	font-size: var(--text-base);
+	font-weight: var(--w-semibold);
 	color: var(--fg);
 }
 
 .empty-state p {
 	margin: 0;
-	font-size: 10px;
+	font-size: var(--text-sm);
 	line-height: 1.5;
 }
 

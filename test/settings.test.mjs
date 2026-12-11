@@ -279,6 +279,38 @@ test("POST settings persists only the failover master switch", async () => {
 	assert.equal(res.body.revision, 6);
 });
 
+test("POST settings accepts the reset-card switch and its lead, and nothing else about it", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 5 });
+	const { routes } = boot({ settings });
+	const res = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			patch: {
+				glmResetAutoUse: false,
+				glmResetAutoUseBefore: "24h",
+				glmResetAutoUseBeforeMs: 999999999,
+				glmResetCardRecordId: 16
+			},
+			expectedRevision: 5
+		})
+	});
+
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, { glmResetAutoUse: false, glmResetAutoUseBefore: "24h" });
+	assert.equal(settings.describe()[0].value.glmResetAutoUse, false);
+
+	// An unknown lead is dropped rather than guessed at, and so is a switch
+	// that is not a boolean: the patch then has nothing valid left.
+	const refused = await callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { glmResetAutoUseBefore: "0s", glmResetAutoUse: "false" }, expectedRevision: 6 })
+	});
+	assert.equal(refused.status, 400);
+	assert.equal(settings.updates.length, 1);
+});
+
 test("POST settings ignores legacy failover keys mixed into a valid patch", async () => {
 	const settings = makeSettings({ value: DEFAULTS, revision: 5 });
 	const { routes } = boot({ settings });

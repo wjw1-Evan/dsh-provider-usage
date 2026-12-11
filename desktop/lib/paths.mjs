@@ -52,6 +52,11 @@ export function desktopLogPath(options = {}) {
 	return join(desktopHome(options), "desktop.log");
 }
 
+/** Where the reset-card schedule records the cards it used (0600). */
+export function glmAutoRedeemJournalPath(options = {}) {
+	return join(desktopHome(options), "glm-auto-redeem.json");
+}
+
 /** Login item plist under the real (or injected) home. */
 export function launchAgentPath({ home = homedir() } = {}) {
 	return join(home, "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);

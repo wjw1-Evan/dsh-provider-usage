@@ -45,6 +45,7 @@
 				state.fetchError = null;
 				state.unauthorized = false;
 				state.lastFetch = Date.now();
+				noteAutoRedeemUse(usage);
 				renderUsage();
 			} catch (error) {
 				state.fetchError = error;

@@ -48,6 +48,22 @@
 			option.textContent = t("locale." + value);
 			LOCALE_SELECT.appendChild(option);
 		}
+
+		// The leads are a closed set the server validates, so the select lists
+		// exactly those and never a stray saved value.
+		AUTO_REDEEM_BEFORE.replaceChildren();
+		for (const value of AUTO_REDEEM_VALUES) {
+			const option = document.createElement("option");
+			option.value = value;
+			option.textContent = t("glm.reset.lead." + value);
+			AUTO_REDEEM_BEFORE.appendChild(option);
+		}
+	}
+
+	/** The lead only matters while the switch is on and GLM itself is enabled. */
+	function syncAutoRedeemControls() {
+		AUTO_REDEEM_TOGGLE.disabled = !PROVIDER_GLM.checked;
+		AUTO_REDEEM_BEFORE.disabled = !PROVIDER_GLM.checked || !AUTO_REDEEM_TOGGLE.checked;
 	}
 
 	function populateSettings() {
@@ -63,6 +79,11 @@
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
+		// A reset card that expires is simply lost, so spending it is on unless
+		// the settings say otherwise; an unknown lead falls back to the default.
+		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse !== false;
+		AUTO_REDEEM_BEFORE.value = AUTO_REDEEM_VALUES.indexOf(config.glmResetAutoUseBefore) >= 0 ? config.glmResetAutoUseBefore : "5m";
+		syncAutoRedeemControls();
 		SHOW_BALANCES.checked = config.showBalances !== false;
 		LOCALE_SELECT.value = normalizeLocale(config.locale);
 		if (UPDATE_VERSION) {
@@ -111,9 +132,11 @@
 			const row = el("div", "credential-row");
 			const head = el("div", "credential-head");
 			const label = el("label", "credential-label", t(field.labelKey));
-			const ref = el("code", "credential-ref", state.config[field.refKey] || "—");
+			const refValue = state.config[field.refKey] || "";
 			head.appendChild(label);
-			head.appendChild(ref);
+			// The env-var name is useful when one is configured; the empty
+			// placeholder used to render as a stray dash at the row's right edge.
+			if (refValue !== "") head.appendChild(el("code", "credential-ref", refValue));
 
 			const controls = el("div", "credential-controls");
 			const input = el("input", "credential-input");

@@ -26,6 +26,7 @@
 		PROVIDER_OPENCODE.addEventListener("change", updateProviderNotes);
 		PROVIDER_COMMAND.addEventListener("change", updateProviderNotes);
 		PROVIDER_GLM.addEventListener("change", updateProviderNotes);
+		AUTO_REDEEM_TOGGLE.addEventListener("change", syncAutoRedeemControls);
 
 		PROVIDERS_EL.addEventListener("click", (event) => {
 			const target = event.target;

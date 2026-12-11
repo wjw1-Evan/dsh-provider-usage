@@ -1,15 +1,53 @@
 /* Desktop companion for dsh-multi-provider-usage.
    The Swift shell gives this page a transparent, rounded panel; the page
-   supplies its own glassy background so it also reads well in a browser. */
+   supplies its own glassy background so it also reads well in a browser.
+
+   This is the only fragment with literal sizes: every font size, weight,
+   radius, focus ring and transition duration in the other fragments reads
+   one of the scales below (pinned by test/ui-scale.test.mjs). */
 
 :root {
 	color-scheme: light dark;
+
+	/* Type: 9 · 9.5 · 10.5 · 12 · 13 · 14. */
+	--text-2xs: 9px;
+	--text-xs: 9.5px;
+	--text-sm: 10.5px;
+	--text-md: 12px;
+	--text-base: 13px;
+	--text-lg: 14px;
+	--w-regular: 400;
+	--w-medium: 500;
+	--w-semibold: 600;
+	--w-bold: 700;
+
+	/* Shapes: 3 bars · 6 small controls and chips · 8 buttons, selects,
+	   inputs, tooltips and toasts · 13 cards · 18 panel · pills. */
+	--r-bar: 3px;
+	--r-sm: 6px;
+	--r-md: 8px;
+	--r-lg: 13px;
+	--r-xl: 18px;
+	--r-pill: 99px;
+
+	/* Motion: 120ms press and icons · 180ms hover and switches · 350ms bars. */
+	--t-press: 120ms;
+	--t-hover: 180ms;
+	--t-bar: 350ms;
+	--ease: cubic-bezier(0.2, 0, 0, 1);
+
+	/* Focus: a solid ring for controls, a dotted one for text-like targets. */
+	--focus-ring: 2px solid var(--accent);
+	--focus-offset: 1px;
+	--focus-text: 1px dotted var(--accent);
+	--focus-text-offset: 2px;
+
 	--bg: rgba(249, 249, 251, 0.82);
 	--bg-strong: rgba(249, 249, 251, 0.97);
 	--sheet: #f9f9fb;
 	--fg: #1c1c1e;
-	--muted: rgba(60, 60, 67, 0.62);
-	--faint: rgba(60, 60, 67, 0.42);
+	--muted: rgba(60, 60, 67, 0.68);
+	--faint: rgba(60, 60, 67, 0.5);
 	--line: rgba(60, 60, 67, 0.12);
 	--card: rgba(255, 255, 255, 0.55);
 	--card-hover: rgba(255, 255, 255, 0.78);
@@ -28,9 +66,23 @@
 	--tip-fg: #1c1c1e;
 	--tip-line: rgba(60, 60, 67, 0.16);
 	--shadow: 0 18px 50px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
+	--tip-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+	--toast-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
 	--provider-opencode-go: #2b8a66;
 	--provider-command-code: #2f6fed;
 	--provider-glm: #8e5bd8;
+
+	/* Brand mark gradient and its glow; the top highlight on coloured marks. */
+	--brand-a: rgba(10, 132, 255, 0.95);
+	--brand-b: rgba(94, 92, 230, 0.92);
+	--brand-glow: rgba(10, 132, 255, 0.25);
+	--mark-highlight: rgba(255, 255, 255, 0.3);
+
+	/* Depth: the hairline along a card's top edge, the sheen on a skeleton
+	   and the ring that keeps a nearly empty usage bar legible. */
+	--card-highlight: rgba(255, 255, 255, 0.6);
+	--shimmer: rgba(60, 60, 67, 0.06);
+	--bar-ring: rgba(60, 60, 67, 0.16);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,8 +91,8 @@
 		--bg-strong: rgba(23, 24, 28, 0.97);
 		--sheet: #17181c;
 		--fg: #f2f2f7;
-		--muted: rgba(235, 235, 245, 0.56);
-		--faint: rgba(235, 235, 245, 0.34);
+		--muted: rgba(235, 235, 245, 0.62);
+		--faint: rgba(235, 235, 245, 0.42);
 		--line: rgba(255, 255, 255, 0.11);
 		--card: rgba(255, 255, 255, 0.055);
 		--card-hover: rgba(255, 255, 255, 0.085);
@@ -58,9 +110,14 @@
 		--tip-fg: #f2f2f7;
 		--tip-line: rgba(255, 255, 255, 0.14);
 		--shadow: 0 22px 60px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+		--tip-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+		--toast-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 		--provider-opencode-go: #35c08a;
 		--provider-command-code: #5b8cff;
 		--provider-glm: #b48cff;
+		--card-highlight: rgba(255, 255, 255, 0.06);
+		--shimmer: rgba(255, 255, 255, 0.07);
+		--bar-ring: rgba(255, 255, 255, 0.16);
 	}
 }
 

@@ -25,14 +25,16 @@ test("routes and commands are disposed with their fiber", () => {
 	assert.equal(first.commands.length, 1);
 	// llm/stream (session header + failover), session/event (failover selection
 	// sync), agent/request-error, agent/disposed. Effects: three routes, the
-	// failover plumbing and the fenced-selection sweeper (no self-update timer).
+	// failover plumbing, the fenced-selection sweeper and the reset-card
+	// heartbeat (no self-update timer).
 	assert.equal(first.listeners.length, 5);
-	assert.equal(first.effects.length, 4);
+	assert.equal(first.effects.length, 5);
 
 	first.disposeAll();
 	assert.equal(first.routes.length, 0);
 	assert.equal(first.commands.length, 0);
 	assert.equal(first.listeners.length, 0);
+	assert.equal(first.effects.length, 0, "the reset-card heartbeat is stopped with the fiber");
 
 	// A second apply in the same context must not hit duplicate routes.
 	const { ctx } = first;

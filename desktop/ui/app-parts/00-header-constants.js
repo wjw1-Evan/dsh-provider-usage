@@ -16,6 +16,7 @@
 	const SETTINGS_BUTTON = document.getElementById("settings-button");
 	const HIDE_BUTTON = document.getElementById("hide-button");
 	const SETTINGS_EL = document.getElementById("settings");
+	const SETTINGS_TITLE = document.getElementById("settings-title");
 	const SETTINGS_FORM = document.getElementById("settings-form");
 	const SETTINGS_CLOSE = document.getElementById("settings-close");
 	const SETTINGS_CANCEL = document.getElementById("settings-cancel");
@@ -29,6 +30,8 @@
 	const PROVIDER_OPENCODE = document.getElementById("provider-opencode-go");
 	const PROVIDER_COMMAND = document.getElementById("provider-command-code");
 	const PROVIDER_GLM = document.getElementById("provider-glm");
+	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
+	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
 	const REFRESH_SELECT = document.getElementById("refresh-select");
 	const CACHE_SELECT = document.getElementById("cache-select");
 	const SHOW_BALANCES = document.getElementById("show-balances");
@@ -51,5 +54,11 @@
 
 	const REFRESH_VALUES = [15000, 30000, 60000, 120000, 300000];
 	const CACHE_VALUES = [0, 15000, 30000, 60000, 300000];
+	/** How long before its expiry a GLM reset card is used, shortest first. */
+	const AUTO_REDEEM_VALUES = ["5m", "1h", "6h", "24h", "72h"];
 	const DEFAULT_REFRESH_MS = 60000;
+	/** How long a toast stays up, and how long its fade-out takes (the
+	   `.toast.is-leaving` animation in style-parts/11-toast-motion.css). */
+	const TOAST_HOLD_MS = 2800;
+	const TOAST_LEAVE_MS = 120;
 

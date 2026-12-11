@@ -328,7 +328,9 @@ export function buildDesktopApp(options = {}) {
 	// Provider adapters. desktop/lib/usage.mjs imports ../../lib/providers.js,
 	// which resolves to Contents/Resources/lib/providers.js and re-exports the
 	// adapters from Contents/Resources/lib/providers/*.js.
-	for (const name of ["providers.js", "opencode-console.js", "util.js"]) {
+	// glm-auto-redeem.js is the reset-card schedule both surfaces share; it
+	// imports the two adapter helpers through the same barrel.
+	for (const name of ["providers.js", "opencode-console.js", "util.js", "glm-auto-redeem.js"]) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });

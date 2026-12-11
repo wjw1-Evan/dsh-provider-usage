@@ -1,11 +1,16 @@
 .button {
 	height: 28px;
 	padding: 0 13px;
-	border-radius: 7px;
-	font-size: 10.5px;
-	font-weight: 600;
+	border-radius: var(--r-md);
+	font-size: var(--text-sm);
+	font-weight: var(--w-semibold);
 	cursor: pointer;
-	transition: transform 0.12s ease, background 0.16s ease;
+	transition:
+		transform var(--t-press) var(--ease),
+		background var(--t-hover) var(--ease),
+		border-color var(--t-hover) var(--ease),
+		color var(--t-hover) var(--ease),
+		filter var(--t-hover) var(--ease);
 }
 
 .button:active {
@@ -15,6 +20,7 @@
 .button:disabled {
 	opacity: 0.5;
 	cursor: default;
+	transform: none;
 }
 
 .button-primary {
@@ -26,6 +32,10 @@
 	filter: brightness(1.06);
 }
 
+.button-primary:active {
+	filter: brightness(0.96);
+}
+
 .button-ghost {
 	color: var(--muted);
 	border: 1px solid var(--line);
@@ -34,5 +44,6 @@
 .button-ghost:hover {
 	color: var(--fg);
 	background: var(--control);
+	border-color: color-mix(in srgb, var(--fg) 24%, transparent);
 }
 

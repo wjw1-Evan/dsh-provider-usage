@@ -144,6 +144,112 @@ test("the GLM card lists available reset cards and hides an empty inventory", ()
 	assert.equal(findClassName(renderWidgetData(emptyCards, tt), "dpu-glm-stats"), null, "an empty inventory is hidden too");
 });
 
+test("the reset-card line names the waiting card, the day's uses and the rule", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const MINUTE = 60_000;
+	const now = Date.parse("2027-01-03T12:00:00Z");
+	const base = {
+		id: "glm",
+		name: "GLM Code Plan",
+		status: "ok",
+		account: null,
+		plan: null,
+		fallback: null,
+		balance: null,
+		windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12, status: "ok", resetsAt: null, windowMs: null }]
+	};
+	const cards = {
+		fiveHour: [{ recordId: 7, grantType: "DIRECT", expireTime: "2027-01-03 20:04:20" }],
+		week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-02-01 23:59:59" }]
+	};
+	const line = (auto, inventory = cards) => findClassName(
+		renderWidgetData({ providers: [{ ...base, meta: { resetCards: { ...inventory, auto } } }], defaultProvider: "auto" }, tt),
+		"dpu-glm-stats"
+	);
+	const realNow = Date.now;
+	/** The visible line: the label, then the segments separated by a middle dot. */
+	const visible = (segments) => tt("glm.reset.label") + " " + segments.join(" · ");
+	try {
+		Date.now = () => now;
+
+		// A card inside its lead: its countdown stands where the expiry date was.
+		const waiting = line({
+			enabled: true,
+			before: "5m",
+			next: { kind: "five-hour", recordId: 7, expireTime: "2027-01-03 20:04:20", expireAt: now + 4 * MINUTE + 20_000 },
+			used: { count: 2, last: { at: now - 60 * MINUTE, kind: "week" } },
+			error: null
+		});
+		assert.equal(waiting.props.children, visible([
+			tt("glm.reset.count", { type: tt("glm.reset.fiveHour"), count: 1 }),
+			tt("glm.reset.count", { type: tt("glm.reset.week"), count: 1 }),
+			tt("glm.reset.autoIn", { time: tt("time.minutes", { n: 4 }) }),
+			tt("glm.reset.autoUsed", { n: 2 })
+		]));
+		const lines = waiting.props.text.split("\n");
+		assert.equal(lines.length, 6);
+		assert.equal(lines[0], tt("glm.reset.title"));
+		assert.equal(lines[1], tt("glm.reset.card", { type: tt("glm.reset.fiveHour"), grantType: "DIRECT", expireTime: "2027-01-03 20:04:20" }) + " · " + tt("glm.reset.autoMark"), "the waiting card is the marked one");
+		assert.equal(lines[2], tt("glm.reset.card", { type: tt("glm.reset.week"), grantType: "GLOBAL", expireTime: "2027-02-01 23:59:59" }), "the other card carries no mark");
+		assert.equal(lines[3], tt("glm.reset.autoPolicy", { lead: tt("glm.reset.lead.5m") }));
+		assert.match(lines[4], /^glm\.reset\.autoUsedAt:\{"time":".+","type":"glm\.reset\.week"\}$/);
+		assert.equal(lines[5], tt("glm.reset.note"));
+
+		// The last minute is still a card about to be spent, never "resets soon".
+		const lastMinute = line({
+			enabled: true,
+			before: "5m",
+			next: { kind: "five-hour", recordId: 7, expireTime: "2027-01-03 20:00:10", expireAt: now + 10_000 },
+			used: null,
+			error: null
+		});
+		assert.ok(lastMinute.props.children.includes(tt("glm.reset.autoIn", { time: tt("time.minutes", { n: 1 }) })));
+		assert.doesNotMatch(lastMinute.props.children, /time\.soon/);
+
+		// Switched off: the expiry date returns and the popover says why.
+		const off = line({ enabled: false, before: "5m", next: null, used: null, error: null });
+		assert.equal(off.props.children, visible([
+			tt("glm.reset.count", { type: tt("glm.reset.fiveHour"), count: 1 }),
+			tt("glm.reset.count", { type: tt("glm.reset.week"), count: 1 }),
+			tt("glm.reset.expires", { date: "2027-01-03" })
+		]));
+		assert.ok(off.props.text.includes("\n" + tt("glm.reset.autoOff") + "\n"));
+
+		// The inventory is gone but a card was spent today: the line stays to say so.
+		const spent = line({
+			enabled: true,
+			before: "5m",
+			next: null,
+			used: { count: 1, last: { at: now - MINUTE, kind: "five-hour" } },
+			error: null
+		}, { fiveHour: [], week: [] });
+		assert.equal(spent.props.children, tt("glm.reset.label") + " " + tt("glm.reset.autoUsed", { n: 1 }));
+		assert.equal(spent.props.text.split("\n").length, 4, "title, rule, last use, note");
+
+		// A failure is reported with its reason; a lead this build does not know
+		// is not printed as its raw key.
+		const failing = line({ enabled: true, before: "3d", next: null, used: null, error: { at: now - MINUTE, message: "boom" } });
+		assert.equal(failing.props.children, visible([
+			tt("glm.reset.count", { type: tt("glm.reset.fiveHour"), count: 1 }),
+			tt("glm.reset.count", { type: tt("glm.reset.week"), count: 1 }),
+			tt("glm.reset.expires", { date: "2027-01-03" }),
+			tt("glm.reset.autoFailedShort")
+		]), "a failure shows on the line itself, not only in the popover");
+		assert.match(failing.props.text, /glm\.reset\.autoFailed:\{"time":".+","message":"boom"\}/);
+		assert.doesNotMatch(failing.props.text, /glm\.reset\.lead\./);
+
+		// The inventory is gone and no card was used: the failure alone keeps the
+		// line, so a card that expired unsung is still reported.
+		const lost = line({ enabled: true, before: "5m", next: null, used: null, error: { at: now - MINUTE, message: "boom" } }, { fiveHour: [], week: [] });
+		assert.equal(lost.props.children, tt("glm.reset.label") + " " + tt("glm.reset.autoFailedShort"));
+		assert.equal(lost.props.text.split("\n").length, 4, "title, rule, failure, note");
+	} finally {
+		Date.now = realNow;
+	}
+	assert.equal(exports.GLM_RESET_LEADS, undefined, "the lead list is internal to the bundle");
+});
+
 test("Command Code DeepSeek peak state follows the UTC+8 workday windows", () => {
 	const exports = loadExports();
 	const at = (iso) => exports.commandCodePeakInfo(Date.parse(iso));

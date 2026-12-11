@@ -5,15 +5,21 @@
 	z-index: 30;
 	max-width: 88%;
 	padding: 7px 11px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	background: var(--toast);
 	color: var(--toast-fg);
-	font-size: 10px;
+	font-size: var(--text-sm);
 	line-height: 1.35;
 	text-align: center;
-	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+	box-shadow: var(--toast-shadow);
 	transform: translate(-50%, 0);
-	animation: toast-in 0.16s ease both;
+	animation: toast-in var(--t-hover) var(--ease) both;
+}
+
+/* Added by showToast() a moment before the toast is hidden, so it leaves as
+   softly as it arrived. */
+.toast.is-leaving {
+	animation: toast-out var(--t-press) var(--ease) both;
 }
 
 @keyframes spin {
@@ -29,14 +35,14 @@
 	to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes fade {
-	from { opacity: 0; }
-	to { opacity: 1; }
-}
-
 @keyframes toast-in {
 	from { opacity: 0; transform: translate(-50%, 4px); }
 	to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes toast-out {
+	from { opacity: 1; transform: translate(-50%, 0); }
+	to { opacity: 0; transform: translate(-50%, 4px); }
 }
 
 @keyframes pulse {

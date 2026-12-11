@@ -27,6 +27,22 @@
 		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
 	}
 
+	/**
+	 * Countdown until a reset card is spent automatically. Unlike `resetLabel`
+	 * it never falls back to 「即将重置」: a card inside its last minute is
+	 * still a card about to be used, so it reads as one minute. "" when the
+	 * moment is unknown.
+	 */
+	function cardCountdown(expireAt) {
+		const at = numberOf(expireAt);
+		if (at === null) return "";
+		const minutes = Math.floor(Math.max(60000, at - Date.now()) / 60000);
+		if (minutes < 60) return t("time.minutes", { n: minutes });
+		const hours = Math.floor(minutes / 60);
+		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
+		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+	}
+
 	function resetTitle(iso) {
 		if (!iso) return "";
 		const date = new Date(iso);
@@ -35,6 +51,17 @@
 			return t("time.resetsAt", { time: date.toLocaleString(locale) });
 		} catch (error) {
 			return date.toISOString();
+		}
+	}
+
+	/** Local date+time for the reset-card journal stamps; "" when invalid. */
+	function formatDateTime(value) {
+		const at = numberOf(value);
+		if (at === null) return "";
+		try {
+			return new Date(at).toLocaleString(locale, { hour12: false });
+		} catch (error) {
+			return new Date(at).toISOString();
 		}
 	}
 

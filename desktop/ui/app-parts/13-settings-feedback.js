@@ -1,12 +1,20 @@
 	function showToast(message) {
 		if (!message) return;
+		if (state.toastTimer) clearTimeout(state.toastTimer);
+		TOAST.classList.remove("is-leaving");
 		TOAST.textContent = message;
 		TOAST.hidden = false;
-		if (state.toastTimer) clearTimeout(state.toastTimer);
+		state.toastTimer = setTimeout(fadeOutToast, TOAST_HOLD_MS);
+	}
+
+	/** Starts the fade-out; the toast is hidden once it has played. */
+	function fadeOutToast() {
+		TOAST.classList.add("is-leaving");
 		state.toastTimer = setTimeout(() => {
 			TOAST.hidden = true;
+			TOAST.classList.remove("is-leaving");
 			state.toastTimer = null;
-		}, 2800);
+		}, TOAST_LEAVE_MS);
 	}
 
 	function setSettingsStatus(message, tone) {

@@ -1,7 +1,7 @@
 /* The top strip is the native drag handle (see PanelWindow in panel-window.swift).
    Keep it free of controls. */
 .drag-strip {
-	flex: 0 0 20px;
+	flex: 0 0 18px;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -12,7 +12,7 @@
 .drag-grip {
 	width: 30px;
 	height: 3px;
-	border-radius: 99px;
+	border-radius: var(--r-pill);
 	background: var(--grip);
 	opacity: 0.6;
 }
@@ -22,13 +22,13 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	padding: 0 10px 7px 13px;
+	padding: 0 10px 6px 19px;
 }
 
 .brand {
 	display: flex;
 	align-items: center;
-	gap: 9px;
+	gap: 6px;
 	min-width: 0;
 }
 
@@ -42,14 +42,14 @@
 	height: 30px;
 	padding: 7px 6px;
 	flex: 0 0 auto;
-	border-radius: 9px;
-	background: linear-gradient(145deg, rgba(10, 132, 255, 0.95), rgba(94, 92, 230, 0.92));
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 8px rgba(10, 132, 255, 0.25);
+	border-radius: var(--r-md);
+	background: linear-gradient(145deg, var(--brand-a), var(--brand-b));
+	box-shadow: inset 0 1px 0 var(--mark-highlight), 0 2px 8px var(--brand-glow);
 }
 
 .brand-mark span {
 	width: 4px;
-	border-radius: 2px 2px 1px 1px;
+	border-radius: var(--r-pill);
 	background: rgba(255, 255, 255, 0.94);
 }
 
@@ -63,15 +63,15 @@
 
 .brand-text h1 {
 	margin: 0;
-	font-size: 13px;
-	font-weight: 650;
+	font-size: var(--text-base);
+	font-weight: var(--w-semibold);
 	letter-spacing: -0.01em;
 	line-height: 1.2;
 }
 
 .brand-text p {
 	margin: 1px 0 0;
-	font-size: 10px;
+	font-size: var(--text-sm);
 	line-height: 1.3;
 	color: var(--muted);
 	white-space: nowrap;
@@ -83,7 +83,7 @@
 .actions {
 	display: flex;
 	align-items: center;
-	gap: 2px;
+	gap: 4px;
 	flex: 0 0 auto;
 }
 
@@ -92,11 +92,15 @@
 	place-items: center;
 	width: 28px;
 	height: 28px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	color: var(--muted);
 	cursor: pointer;
 	-webkit-user-select: none;
 	user-select: none;
+	transition:
+		color var(--t-hover) var(--ease),
+		background var(--t-hover) var(--ease),
+		transform var(--t-press) var(--ease);
 }
 
 .icon-button:hover {

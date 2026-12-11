@@ -24,6 +24,12 @@
 		collapsed: null,
 		balances: {},
 		pendingDeltas: {},
+		// The last automatic reset-card use a poll has shown, and the page clock
+		// when that poll ran. Undefined until the first snapshot, which is the
+		// baseline rather than news; a use older than the previous snapshot is
+		// history as well.
+		autoRedeemSeen: undefined,
+		autoRedeemSeenAt: undefined,
 		update: null,
 		updatePhase: "idle",
 		updateError: null,

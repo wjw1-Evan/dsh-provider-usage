@@ -579,3 +579,87 @@ test("P-L8 the GLM monitor window is stamped on the vendor's UTC+8 calendar, not
 		else process.env.TZ = previous;
 	}
 });
+
+// ── using a reset card ─────────────────────────────────────────────────────
+
+test("glmWallClockMs reads the vendor's UTC+8 stamps as instants", () => {
+	assert.equal(providers.glmWallClockMs("2027-01-03 23:59:59"), Date.parse("2027-01-03T15:59:59Z"));
+	assert.equal(providers.glmWallClockMs("2026-11-25"), Date.parse("2026-11-24T16:00:00Z"));
+	assert.equal(providers.glmWallClockMs(" 2027-01-03T23:59:59 "), Date.parse("2027-01-03T15:59:59Z"));
+	assert.equal(providers.glmWallClockMs("2026-13-01"), null);
+	assert.equal(providers.glmWallClockMs("2026-11-25 25:00:00"), null);
+	assert.equal(providers.glmWallClockMs(7), null);
+	assert.equal(providers.glmWallClockMs(null), null);
+});
+
+test("useGlmResetCard spends one card by its record id and only trusts an explicit success", async () => {
+	const wire = installWire({ glmResetUse: { code: 200, success: true, data: { lastWeekResetTime: "2027-01-03 20:00:00" } } });
+	const card = { kind: "week", resetType: "WEEK", recordId: 16, grantType: "GLOBAL", expireTime: "2027-01-03 23:59:59", expireAt: 1798991999000 };
+	const requestId = "11111111-2222-3333-4444-555555555555";
+	const data = await providers.useGlmResetCard(globalThis.fetch, "https://open.bigmodel.cn/", "Bearer sk-glm", card, requestId);
+	assert.deepEqual(data, { lastWeekResetTime: "2027-01-03 20:00:00" });
+	assert.equal(wire.requests.length, 1, "exactly one request spends exactly one card");
+	const call = wire.requests[0];
+	assert.equal(call.method, "POST");
+	assert.equal(call.url, "https://open.bigmodel.cn/api/biz/customer-package-reset/use", "the card is spent on the host that answered");
+	assert.equal(call.headers.get("authorization"), "sk-glm", "the raw token, like every other GLM call");
+	assert.equal(call.headers.get("content-type"), "application/json");
+	assert.deepEqual(JSON.parse(call.body), {
+		targetType: "PERSONAL",
+		resetType: "WEEK",
+		recordId: 16,
+		grantType: "GLOBAL",
+		requestId
+	});
+
+	// The endpoint answers HTTP 200 for failures too: only the envelope decides.
+	for (const answer of [{ code: 200 }, { success: "true" }, { code: 500, success: false, msg: "reset record not found" }, null]) {
+		wire.state.glmResetUse = answer;
+		await assert.rejects(
+			providers.useGlmResetCard(globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", card, requestId),
+			(error) => error.code === "api-error" && /GLM reset card use/.test(error.message),
+			JSON.stringify(answer) + " is not a use"
+		);
+	}
+	wire.state.glmResetUse = { code: 500, success: false, msg: "reset record not found" };
+	await assert.rejects(providers.useGlmResetCard(globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", card, requestId), /reset card use: reset record not found$/);
+	for (const answer of [{ success: true }, { code: 0, success: true }, { code: 200, success: true, data: null }]) {
+		wire.state.glmResetUse = answer;
+		assert.equal(await providers.useGlmResetCard(globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", card, requestId), null, JSON.stringify(answer) + " is a use");
+	}
+
+	// A card without a grant type is spent without one.
+	wire.state.glmResetUse = { code: 200, success: true, data: null };
+	await providers.useGlmResetCard(globalThis.fetch, "https://api.z.ai", "sk-glm", { resetType: "FIVE_HOUR", recordId: 7, grantType: " " }, requestId);
+	assert.deepEqual(JSON.parse(wire.requests.at(-1).body), {
+		targetType: "PERSONAL",
+		resetType: "FIVE_HOUR",
+		recordId: 7,
+		requestId
+	});
+});
+
+test("useGlmResetCard never reaches the vendor without a record id, a request id or a usable host", async () => {
+	const wire = installWire({});
+	const good = { resetType: "WEEK", recordId: 16 };
+	const attempts = [
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", { ...good, recordId: null }, "r1"],
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", { ...good, recordId: 0 }, "r1"],
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", { ...good, recordId: "16x" }, "r1"],
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", { ...good, recordId: undefined }, "r1"],
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", { ...good, resetType: "MONTHLY" }, "r1"],
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", good, ""],
+		[globalThis.fetch, "https://open.bigmodel.cn", "sk-glm", good, undefined],
+		[globalThis.fetch, "http://glm.example", "sk-glm", good, "r1"],
+		[globalThis.fetch, "not a url", "sk-glm", good, "r1"],
+		[globalThis.fetch, "", "sk-glm", good, "r1"]
+	];
+	for (const args of attempts) {
+		await assert.rejects(
+			providers.useGlmResetCard(...args),
+			(error) => error.code === "api-error" && /GLM reset card use/.test(error.message),
+			JSON.stringify(args.slice(1))
+		);
+	}
+	assert.equal(wire.requests.length, 0, "nothing is sent, so nothing can be spent");
+});

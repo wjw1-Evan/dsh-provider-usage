@@ -26,6 +26,7 @@ import {
 	desktopHome,
 	desktopLogPath,
 	desktopRuntimePath,
+	glmAutoRedeemJournalPath,
 	launchAgentPath
 } from "../desktop/lib/paths.mjs";
 import { readRuntime, writeRuntime } from "../desktop/lib/runtime.mjs";
@@ -111,6 +112,52 @@ test("settings patches are whitelisted and credentials are never writable throug
 	assert.equal(next.showBalances, true, "wrong type is ignored");
 	assert.deepEqual(next.credentials, { ZAI_API_KEY: "keep-me" }, "a settings save keeps saved keys");
 	assert.equal(Object.hasOwn(next, "notAField"), false);
+});
+
+test("the reset-card switch is on by default and its lead is a closed set", () => {
+	assert.equal(DESKTOP_DEFAULTS.glmResetAutoUse, true);
+	assert.equal(DESKTOP_DEFAULTS.glmResetAutoUseBefore, "5m");
+	const defaults = normalizeDesktopConfig({});
+	assert.equal(defaults.glmResetAutoUse, true);
+	assert.equal(defaults.glmResetAutoUseBefore, "5m");
+
+	assert.equal(normalizeDesktopConfig({ glmResetAutoUse: false }).glmResetAutoUse, false);
+	assert.equal(normalizeDesktopConfig({ glmResetAutoUse: "false" }).glmResetAutoUse, true, "only a real boolean turns the switch");
+	for (const lead of ["5m", "1h", "6h", "24h", "72h"]) {
+		assert.equal(normalizeDesktopConfig({ glmResetAutoUseBefore: lead }).glmResetAutoUseBefore, lead);
+	}
+	for (const lead of ["0s", "30m", "", 300000, null, undefined]) {
+		assert.equal(normalizeDesktopConfig({ glmResetAutoUseBefore: lead }).glmResetAutoUseBefore, "5m", `${String(lead)} is not a lead`);
+	}
+
+	// The settings patch reaches both fields and nothing that is not a field.
+	const next = applyDesktopSettings(normalizeDesktopConfig({}), {
+		glmResetAutoUse: false,
+		glmResetAutoUseBefore: "1h",
+		glmResetAutoUseBeforeMs: 1,
+		glmResetCardRecordId: 16
+	});
+	assert.equal(next.glmResetAutoUse, false);
+	assert.equal(next.glmResetAutoUseBefore, "1h");
+	assert.equal(Object.hasOwn(next, "glmResetAutoUseBeforeMs"), false);
+	assert.equal(Object.hasOwn(next, "glmResetCardRecordId"), false);
+	assert.equal(publicDesktopConfig(next).glmResetAutoUseBefore, "1h", "the panel reads the saved lead");
+
+	// An existing settings file without the fields keeps the defaults.
+	const home = tempHome();
+	try {
+		const file = join(home, ".dsh-provider-usage", "desktop.json");
+		mkdirSync(join(home, ".dsh-provider-usage"), { recursive: true });
+		writeFileSync(file, JSON.stringify({ version: 1, glmEnabled: false }));
+		const loaded = loadDesktopConfig({ home, env: {} });
+		assert.equal(loaded.config.glmEnabled, false);
+		assert.equal(loaded.config.glmResetAutoUse, true);
+		assert.equal(loaded.config.glmResetAutoUseBefore, "5m");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+	assert.equal(glmAutoRedeemJournalPath({ home: "/home/alice", env: {} }), "/home/alice/.dsh-provider-usage/glm-auto-redeem.json");
+	assert.equal(glmAutoRedeemJournalPath({ home: "/home/alice", env: { DSH_PROVIDER_USAGE_HOME: "/var/usage" } }), "/var/usage/glm-auto-redeem.json");
 });
 
 test("URL, env-name and path fields reject values that would redirect credentials", () => {

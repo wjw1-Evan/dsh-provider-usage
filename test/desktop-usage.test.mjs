@@ -244,6 +244,35 @@ test("invalidating a provider refreshes only that provider next time", async () 
 	assert.equal(harness.collector.stats().find((entry) => entry.id === "glm").hasValue, true);
 });
 
+test("read() answers one provider from the same cache, never stale when forced, and nothing when disabled", async () => {
+	const harness = makeHarness({ clock: 1000 });
+	const first = await harness.collector.read("glm", true);
+	assert.equal(first.id, "glm");
+	assert.deepEqual(harness.calls, { "opencode-go": 0, "command-code": 0, glm: 1 }, "only the provider asked for is read");
+	assert.equal(await harness.collector.read("glm", false), first, "inside the cache window the same value is handed back");
+	assert.equal(harness.calls.glm, 1);
+
+	// Past the cache window an ordinary read is stale while it refreshes behind
+	// the answer; the forced read joins that refresh and waits for it.
+	harness.advance(60_000);
+	const stale = await harness.collector.read("glm", false);
+	assert.equal(stale.servedStale, true);
+	const fresh = await harness.collector.read("glm", true);
+	assert.notEqual(fresh.servedStale, true, "a forced read never decides on stale numbers");
+	assert.equal(fresh.windows[0].percent, 12, "it is the refresh that was already on its way");
+	assert.equal(harness.calls.glm, 2);
+
+	// An invalidated entry is read afresh, and keeps its last good data as the fallback.
+	harness.collector.invalidate("glm");
+	const again = await harness.collector.read("glm", true);
+	assert.equal(again.windows[0].percent, 13);
+	assert.equal(harness.calls.glm, 3);
+
+	harness.setConfig({ glmEnabled: false });
+	assert.equal(await harness.collector.read("glm", true), null, "a disabled provider reads nothing");
+	assert.equal(harness.calls.glm, 3);
+});
+
 test("disabling every provider yields an empty, non-error snapshot", async () => {
 	const harness = makeHarness({
 		config: {

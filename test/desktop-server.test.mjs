@@ -2,10 +2,12 @@
 // returns credentials. Tests inject fake readers so nothing touches the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { Agent, request as httpRequest } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { createDesktopServer } from "../desktop/server.mjs";
 import { desktopConfigPath } from "../desktop/lib/paths.mjs";
@@ -313,6 +315,80 @@ test("settings redact credentials and the settings patch cannot write keys", asy
 	assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
+test("the reset-card schedule starts and stops with the server, and follows saved settings", async (t) => {
+	const calls = [];
+	const autoRedeem = {
+		decorateUsage(snapshot) {
+			calls.push("decorate");
+			return { ...snapshot, decorated: true };
+		},
+		invalidateConfig() { calls.push("invalidate"); },
+		start() { calls.push("start"); },
+		stop() { calls.push("stop"); }
+	};
+	const { port, instance } = await startServer(t, { autoRedeem });
+	assert.deepEqual(calls, ["start"], "the schedule runs for as long as the server does, panel open or not");
+
+	const usage = await request(port, "/api/usage");
+	assert.equal(usage.status, 200);
+	assert.equal(usage.json.decorated, true, "usage answers through the reset-card view");
+
+	const saved = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { glmResetAutoUse: false, glmResetAutoUseBefore: "1h" }
+	});
+	assert.equal(saved.status, 200);
+	assert.equal(saved.json.config.glmResetAutoUse, false);
+	assert.equal(saved.json.config.glmResetAutoUseBefore, "1h");
+	assert.equal(calls.filter((call) => call === "invalidate").length, 1, "a saved switch or lead reaches the schedule at once");
+
+	// A lead outside the set is not stored as given, and neither is a switch
+	// that is not a boolean.
+	const bogus = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { glmResetAutoUseBefore: "0s", glmResetAutoUse: "false" }
+	});
+	assert.equal(bogus.status, 200);
+	assert.equal(bogus.json.config.glmResetAutoUseBefore, "5m");
+	assert.equal(bogus.json.config.glmResetAutoUse, false);
+
+	await instance.stop();
+	assert.equal(calls.at(-1), "stop");
+});
+
+test("a reset card the schedule already used shows on the GLM card after the inventory is gone", async (t) => {
+	const home = tempHome();
+	const usedAt = Date.now() - 60_000;
+	mkdirSync(join(home, ".dsh-provider-usage"), { recursive: true });
+	writeFileSync(join(home, ".dsh-provider-usage", "glm-auto-redeem.json"), JSON.stringify({
+		version: 1,
+		uses: [{ at: usedAt, kind: "week", recordId: 16, expireTime: "2027-01-03 23:59:59" }],
+		lastError: null
+	}));
+	const instance = createDesktopServer({ home, env: {}, version: "9.9.9-test", readers: fakeReaders(), token: TOKEN });
+	const { port } = await instance.start({ port: 0 });
+	t.after(async () => {
+		await instance.stop();
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	const usage = await request(port, "/api/usage");
+	assert.equal(usage.status, 200);
+	const glm = usage.json.providers.find((entry) => entry.id === "glm");
+	assert.deepEqual(glm.meta, {
+		resetCards: {
+			fiveHour: [],
+			week: [],
+			auto: { enabled: true, before: "5m", next: null, used: { count: 1, last: { at: usedAt, kind: "week" } }, error: null }
+		}
+	});
+	// Only the GLM card gains the segment; the other providers answer as they were read.
+	assert.deepEqual(usage.json.providers.find((entry) => entry.id === "command-code").meta, {});
+	assert.equal(instance.collector.stats().find((entry) => entry.id === "glm").hasValue, true);
+});
+
 test("the credential route saves a key to desktop.json and never returns it", async (t) => {
 	const { home, port } = await startServer(t);
 	const secret = "sk-live-very-secret";
@@ -513,4 +589,60 @@ test("launch-at-login refuses uninstalled apps and enables the agent when presen
 	});
 	assert.equal(disabled.status, 200);
 	assert.equal(disabled.json.launchAtLogin.enabled, false);
+});
+
+test("the server starts when it is launched through a symlinked path", { timeout: 30000 }, async (t) => {
+	// The entry check compares this module with process.argv[1]. argv keeps the
+	// symlinks of the launch path while the module has its real path, so a
+	// launch from a linked directory (macOS /tmp, a symlinked home) used to end
+	// in exit 0 without a word and without a server.
+	const dir = mkdtempSync(join(tmpdir(), "dsh-server-link-"));
+	const home = join(dir, "home");
+	mkdirSync(home);
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const link = join(dir, "linked-server.mjs");
+	try {
+		symlinkSync(fileURLToPath(new URL("../desktop/server.mjs", import.meta.url)), link);
+	} catch (error) {
+		// A shell without the privilege to create symlinks cannot build this.
+		t.skip("symlinks are not available here: " + error.code);
+		return;
+	}
+
+	// A scrubbed environment and a throwaway home keep the real keys and the
+	// real journal out of the child; without a credential it calls no vendor.
+	const child = spawn(process.execPath, [link, "--port", "0"], {
+		env: { PATH: process.env.PATH, HOME: home, DSH_PROVIDER_USAGE_HOME: home, npm_config_registry: "http://127.0.0.1:9/" },
+		stdio: ["ignore", "pipe", "pipe"]
+	});
+	t.after(() => {
+		if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+	});
+	let stderr = "";
+	child.stderr.setEncoding("utf8");
+	child.stderr.on("data", (chunk) => { stderr += chunk; });
+	const ready = await new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error("no DSH_DESKTOP_READY line within 15 s; stderr: " + stderr)), 15000);
+		let stdout = "";
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (chunk) => {
+			stdout += chunk;
+			const line = stdout.split("\n").find((entry) => entry.startsWith("DSH_DESKTOP_READY "));
+			if (line === undefined) return;
+			clearTimeout(timer);
+			resolve(JSON.parse(line.slice("DSH_DESKTOP_READY ".length)));
+		});
+		child.on("exit", (code) => {
+			clearTimeout(timer);
+			reject(new Error("the server exited with code " + code + " before it was ready; stderr: " + stderr));
+		});
+	});
+	assert.equal(Number.isInteger(ready.port) && ready.port > 0, true, "a port was chosen");
+	assert.equal(ready.version, JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version);
+
+	// SIGTERM is how the native shell stops it; the server then exits cleanly.
+	const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
+	child.kill("SIGTERM");
+	const code = await exited;
+	if (process.platform !== "win32") assert.equal(code, 0, "a clean shutdown");
 });

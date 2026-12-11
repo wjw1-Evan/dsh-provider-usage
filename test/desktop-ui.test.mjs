@@ -120,6 +120,7 @@ function fakeElement(tagName = "div") {
  * @param {string} [options.token] Value for window.__DSH_DESKTOP_TOKEN__ (undefined = plain browser).
  * @param {boolean} [options.native] Simulate the WKWebView bridge (window.webkit.messageHandlers).
  * @param {string[]} [options.languages] navigator.languages.
+ * @param {number} [options.now] Fixed clock for the page's Date.now().
  * @param {(call: object) => Promise<object>|object} [options.respond] Fetch responder.
  */
 function createHarness(options = {}) {
@@ -184,6 +185,11 @@ function createHarness(options = {}) {
 		clearTimeout: () => {},
 	};
 	if (options.storage !== undefined) sandbox.localStorage = options.storage;
+	if (options.now !== undefined) {
+		sandbox.Date = class extends Date {
+			static now() { return options.now; }
+		};
+	}
 	vm.runInNewContext(APP_SOURCE, sandbox, { filename: "app.js" });
 	return { window, document, elements, panelInputs, fetchCalls, posted, timers };
 }
@@ -576,6 +582,299 @@ test("providers without available reset cards render no reset line", async () =>
 	assert.equal(findByClass(card, "provider-resets"), null);
 });
 
+test("the reset-card line names the waiting card, the day's uses and the rule", async () => {
+	const MINUTE = 60000;
+	const now = Date.parse("2027-01-03T12:00:00.000Z");
+	const NOTE = "Using one restores that allowance in full and restarts its period; only cards available now are listed.";
+	const cards = {
+		fiveHour: [{ recordId: 7, grantType: "DIRECT", expireTime: "2027-01-03 20:04:20" }],
+		week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-02-01 23:59:59" }],
+	};
+	const waiting = {
+		enabled: true,
+		before: "5m",
+		next: { kind: "five-hour", recordId: 7, expireTime: "2027-01-03 20:04:20", expireAt: now + 4 * MINUTE + 20000 },
+		used: { count: 2, last: { at: now - 60 * MINUTE, kind: "week" } },
+		error: null,
+	};
+	/** Render the GLM card's reset line: its visible text plus tooltip lines. */
+	const panel = async (auto, options = {}) => {
+		const payload = {
+			...usagePayload(),
+			enabled: ["glm"],
+			providers: [{
+				id: "glm",
+				status: "ok",
+				windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10 }],
+				meta: { resetCards: { ...(options.inventory || cards), auto } },
+			}],
+		};
+		const harness = createHarness({
+			token: "abc",
+			now,
+			respond: (call) => (call.path === "/api/settings" ? settingsPayload({ locale: options.locale }) : ok(payload)),
+		});
+		await settle();
+		const line = findByClass(providerCard(harness, "glm"), "provider-resets");
+		return line ? { text: line.textContent, tip: line.title.split("\n") } : null;
+	};
+
+	// A card inside its lead: its countdown stands where the expiry date was.
+	const due = await panel(waiting);
+	assert.equal(due.text, "Reset cards 5h card ×1 · Weekly card ×1 · auto-use in 4m · 2 used automatically");
+	assert.deepEqual(due.tip.slice(0, 4), [
+		"GLM reset cards (available)",
+		"5h card · DIRECT · 2027-01-03 20:04:20 (UTC+8) · will be used automatically",
+		"Weekly card · GLOBAL · 2027-02-01 23:59:59 (UTC+8)",
+		"The card that expires first is used automatically 5 minutes before it expires.",
+	], "the waiting card is the marked one and the rule names the lead");
+	assert.match(due.tip[4], /^Weekly card used automatically at .+\.$/, "the last use is dated");
+	assert.equal(due.tip[5], NOTE);
+	assert.equal(due.tip.length, 6);
+
+	// The same line in Chinese: the lead reads as a bare duration.
+	const zh = await panel(waiting, { locale: "zh" });
+	assert.equal(zh.text, "重置卡 5 小时卡 ×1 · 周卡 ×1 · 4分后自动使用 · 已自动用 2 张");
+	assert.equal(zh.tip[1], "5 小时卡 · DIRECT · 2027-01-03 20:04:20（UTC+8） · 将自动使用");
+	assert.equal(zh.tip[3], "将在到期前 5 分钟自动使用最早到期的一张。");
+
+	// The last minute is still a card about to be spent, never "resets soon".
+	const lastMinute = await panel({
+		...waiting,
+		next: { kind: "five-hour", recordId: 7, expireTime: "2027-01-03 20:00:10", expireAt: now + 10000 },
+		used: null,
+	});
+	assert.equal(lastMinute.text, "Reset cards 5h card ×1 · Weekly card ×1 · auto-use in 1m");
+
+	// Switched off: the expiry date returns and the tooltip says why.
+	const off = await panel({ enabled: false, before: "5m", next: null, used: null, error: null });
+	assert.equal(off.text, "Reset cards 5h card ×1 · Weekly card ×1 · expires 2027-01-03");
+	assert.equal(off.tip[3], "Automatic use is off; turn it on in Settings.");
+
+	// The inventory is gone but a card was spent today: the line stays to say so.
+	const spent = await panel({
+		enabled: true,
+		before: "5m",
+		next: null,
+		used: { count: 1, last: { at: now - MINUTE, kind: "five-hour" } },
+		error: null,
+	}, { inventory: { fiveHour: [], week: [] } });
+	assert.equal(spent.text, "Reset cards 1 used automatically");
+	assert.equal(spent.tip.length, 4, "title, rule, last use, note");
+
+	// A failure is reported with its reason — on the line itself, not only in
+	// the tooltip; a lead this build does not know is not printed as its raw key.
+	const failing = await panel({ enabled: true, before: "3d", next: null, used: null, error: { at: now - MINUTE, message: "boom" } });
+	assert.equal(failing.text, "Reset cards 5h card ×1 · Weekly card ×1 · expires 2027-01-03 · automatic use failed");
+	assert.match(failing.tip[3], /^.+: automatic use failed: boom$/);
+	assert.doesNotMatch(failing.tip.join("\n"), /3d/);
+
+	// The inventory is gone and no card was used: the failure alone keeps the
+	// line, so a card that expired unsung is still reported.
+	const lost = await panel({ enabled: true, before: "5m", next: null, used: null, error: { at: now - MINUTE, message: "boom" } }, { inventory: { fiveHour: [], week: [] } });
+	assert.equal(lost.text, "Reset cards automatic use failed");
+	assert.equal(lost.tip.length, 4, "title, rule, failure, note");
+});
+
+test("the settings carry the reset-card switch and its lead", async () => {
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings"
+			? settingsPayload(call.method === "POST"
+				? { glmResetAutoUse: false, glmResetAutoUseBefore: "1h" }
+				: { glmResetAutoUseBefore: "6h" })
+			: defaultRespond(call)),
+	});
+	await settle();
+	const toggle = harness.elements.get("auto-redeem-toggle");
+	const before = harness.elements.get("auto-redeem-before");
+	assert.equal(toggle.tagName, "INPUT", "the markup carries the switch");
+	assert.equal(before.tagName, "SELECT", "the markup carries the lead select");
+	assert.match(INDEX_SOURCE, /<legend data-i18n="settings\.resetCards">/);
+	assert.equal(toggle.checked, true, "spending cards before they expire is on unless turned off");
+	assert.equal(before.value, "6h", "the saved lead is selected");
+	assert.deepEqual(before.options.map((option) => option.value), ["5m", "1h", "6h", "24h", "72h"]);
+	assert.deepEqual(before.options.map((option) => option.textContent), ["5 minutes", "1 hour", "6 hours", "24 hours", "3 days"]);
+	assert.equal(before.disabled, false);
+
+	// The lead only matters while the switch is on and GLM itself is enabled.
+	toggle.checked = false;
+	await toggle.dispatch("change");
+	assert.equal(before.disabled, true, "the lead follows its switch");
+	toggle.checked = true;
+	await toggle.dispatch("change");
+	const glm = harness.elements.get("provider-glm");
+	glm.checked = false;
+	await glm.dispatch("change");
+	assert.equal(toggle.disabled, true, "a disabled GLM card has nothing to spend with");
+	assert.equal(before.disabled, true);
+	glm.checked = true;
+	await glm.dispatch("change");
+
+	toggle.checked = false;
+	before.value = "1h";
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const post = harness.fetchCalls.find((call) => call.path === "/api/settings" && call.method === "POST");
+	assert.ok(post, "settings POST sent");
+	assert.equal(JSON.parse(post.body).glmResetAutoUse, false);
+	assert.equal(JSON.parse(post.body).glmResetAutoUseBefore, "1h");
+	assert.equal(toggle.checked, false, "the form follows the saved settings");
+	assert.equal(before.value, "1h");
+
+	// A settings file from before the feature, or a lead this build dropped,
+	// opens on the defaults instead of an empty select — and saving keeps them.
+	const legacy = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload({ glmResetAutoUseBefore: "9d" }) : defaultRespond(call)),
+	});
+	await settle();
+	assert.equal(legacy.elements.get("auto-redeem-toggle").checked, true, "a config without the switch keeps it on");
+	assert.equal(legacy.elements.get("auto-redeem-before").value, "5m", "an unknown lead falls back to the default");
+	await legacy.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const saved = JSON.parse(legacy.fetchCalls.find((call) => call.method === "POST").body);
+	assert.equal(saved.glmResetAutoUse, true);
+	assert.equal(saved.glmResetAutoUseBefore, "5m");
+
+	// A turned-off switch is remembered; the Chinese labels read as durations.
+	const off = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload({ locale: "zh", glmResetAutoUse: false }) : defaultRespond(call)),
+	});
+	await settle();
+	assert.equal(off.elements.get("auto-redeem-toggle").checked, false);
+	assert.equal(off.elements.get("auto-redeem-before").disabled, true);
+	assert.deepEqual(off.elements.get("auto-redeem-before").options.map((option) => option.textContent), ["5 分钟", "1 小时", "6 小时", "24 小时", "3 天"]);
+});
+
+/**
+ * A page whose only provider is GLM, fed from a mutable `view`: a test moves
+ * the page clock through `options.now`, switches the card off with
+ * `view.auto = null` and changes the auto-use record between polls.
+ */
+function glmAutoRedeemPage(view) {
+	const options = {
+		token: "abc",
+		now: view.now,
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok({
+			...usagePayload(),
+			enabled: view.auto ? ["glm"] : [],
+			providers: view.auto ? [{ id: "glm", status: "ok", windows: [], meta: { resetCards: { fiveHour: [], week: [], auto: view.auto } } }] : [],
+		})),
+	};
+	return { harness: createHarness(options), options };
+}
+
+test("a reset card spent while the panel is open is announced once", async () => {
+	const T0 = Date.parse("2026-12-11T08:00:00.000Z");
+	const view = { now: T0, auto: { enabled: true, before: "5m", next: null, used: { count: 1, last: { at: T0 - 3600e3, kind: "week" } }, error: null } };
+	const { harness, options } = glmAutoRedeemPage(view);
+	await settle();
+	const toast = harness.elements.get("toast");
+	const bootTimers = harness.timers.length;
+	assert.equal(toast.hidden, true, "a card spent before the panel opened is history, not news");
+
+	// The same last use again: still nothing to announce.
+	options.now = T0 + 30e3;
+	await harness.window.dshRefresh(true);
+	await settle();
+	assert.equal(toast.hidden, true);
+	const pollTimers = harness.timers.length;
+	assert.equal(pollTimers, bootTimers + 1, "a quiet poll schedules only the next one");
+
+	// A use after that poll lands on the next one, an hour later (the Mac slept).
+	view.auto = { ...view.auto, used: { count: 2, last: { at: T0 + 60e3, kind: "week" } } };
+	options.now = T0 + 3600e3;
+	await harness.window.dshRefresh(true);
+	await settle();
+	assert.equal(toast.hidden, false, "the spent card is announced");
+	assert.equal(toast.textContent, "Weekly card used automatically");
+	assert.equal(harness.timers.length, pollTimers + 2, "the toast schedules its own hide timer");
+
+	options.now = T0 + 3660e3;
+	await harness.window.dshRefresh(true);
+	await settle();
+	assert.equal(harness.timers.length, pollTimers + 3, "the same use is not announced twice");
+});
+
+test("a use older than the previous snapshot is not announced", async () => {
+	const T0 = Date.parse("2026-12-11T08:00:00.000Z");
+	const oldUse = { count: 1, last: { at: T0 - 3600e3, kind: "week" } };
+	const view = { now: T0, auto: { enabled: true, before: "5m", next: null, used: null, error: null } };
+	const { harness, options } = glmAutoRedeemPage(view);
+	await settle();
+	const toast = harness.elements.get("toast");
+	const poll = async (at) => {
+		options.now = at;
+		await harness.window.dshRefresh(true);
+		await settle();
+	};
+
+	// The server answered without the journal; an hour-old use shows up later.
+	view.auto = { ...view.auto, used: oldUse };
+	await poll(T0 + 60e3);
+	assert.equal(toast.hidden, true, "history is not news because it was missing a moment ago");
+
+	// The GLM card is switched off, then back on with the same old use.
+	view.auto = null;
+	await poll(T0 + 120e3);
+	view.auto = { enabled: true, before: "5m", next: null, used: oldUse, error: null };
+	await poll(T0 + 180e3);
+	assert.equal(toast.hidden, true, "a card that comes back does not announce an old use again");
+
+	// A use since that last poll is news — once.
+	view.auto = { ...view.auto, used: { count: 2, last: { at: T0 + 200e3, kind: "fiveHour" } } };
+	await poll(T0 + 240e3);
+	assert.equal(toast.hidden, false, "a use since the previous poll is announced");
+	assert.equal(toast.textContent, "5h card used automatically");
+	const announced = harness.timers.length;
+	await poll(T0 + 300e3);
+	assert.equal(harness.timers.length, announced + 1, "only the next poll is scheduled: no second toast");
+});
+
+test("the toast fades out before it is hidden", async () => {
+	const T0 = Date.parse("2026-12-11T08:00:00.000Z");
+	const view = { now: T0, auto: { enabled: true, before: "5m", next: null, used: { count: 1, last: { at: T0 - 3600e3, kind: "week" } }, error: null } };
+	const { harness, options } = glmAutoRedeemPage(view);
+	await settle();
+	const toast = harness.elements.get("toast");
+	const leaving = () => toast.classList.contains("is-leaving");
+	const poll = async (at, last) => {
+		options.now = at;
+		view.auto = { ...view.auto, used: { count: 2, last } };
+		await harness.window.dshRefresh(true);
+		await settle();
+	};
+
+	// A new use goes up at once and stays for its hold.
+	await poll(T0 + 90e3, { at: T0 + 60e3, kind: "week" });
+	assert.equal(toast.hidden, false);
+	assert.equal(leaving(), false);
+
+	// The hold ends: the fade-out starts, and the toast stays up while it plays.
+	// The toast's timer is the one scheduled before the next poll.
+	const toastTimer = harness.timers.length - 2;
+	const scheduled = harness.timers.length;
+	harness.timers[toastTimer]();
+	assert.equal(leaving(), true, "the fade-out class is on");
+	assert.equal(toast.hidden, false, "the toast is still up during the fade");
+	assert.equal(harness.timers.length, scheduled + 1, "the fade schedules the hide");
+
+	// A second announcement during the fade keeps the toast up and restarts the hold.
+	await poll(T0 + 180e3, { at: T0 + 150e3, kind: "fiveHour" });
+	assert.equal(toast.hidden, false);
+	assert.equal(leaving(), false, "a fresh toast is not leaving");
+
+	// Let the hold end and the fade finish: hidden again, class cleared.
+	harness.timers[harness.timers.length - 2]();
+	assert.equal(leaving(), true);
+	harness.timers[harness.timers.length - 1]();
+	assert.equal(toast.hidden, true, "hidden once the fade has played");
+	assert.equal(leaving(), false, "the fade class does not linger for the next toast");
+});
+
 /** Chip nodes across every rendered provider card, as "class:text". */
 function providerChips(harness) {
 	return harness.elements.get("providers").children
@@ -688,6 +987,58 @@ test("the provider header carries the primary percentage and a toned balance bad
 	assert.match(healthy.title, /purchased \$4\.00 \+ free \$1\.11/);
 	const low = findByClass(providerCard(harness, "glm"), "provider-balance");
 	assert.match(low.className, /is-low/);
+});
+
+test("the balance badge shares the second line with plan and account", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "opencode-go",
+		status: "ok",
+		plan: "pro",
+		account: { name: "Evan" },
+		windows: [{ key: "monthly", percent: 32.1 }],
+		balance: { amount: 0.47, currency: "USD", source: "console" },
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = providerCard(harness, "opencode-go");
+	const sub = findByClass(card, "provider-sub");
+	assert.ok(sub, "the second line exists");
+	assert.equal(sub.children[0].className, "provider-meta", "plan/account come first");
+	assert.equal(findByClass(sub, "provider-balance").textContent, "$0.47");
+	assert.equal(findByClass(findByClass(card, "provider-head"), "provider-balance"), null, "the title row keeps only the primary percentage");
+	assert.match(STYLE_SOURCE, /\.provider-pct\s*\{[^}]*text-align:\s*right/s, "the header percentage ends on the same edge as window percentages");
+	assert.match(STYLE_SOURCE, /\.window-value b\s*\{[^}]*text-align:\s*right/s);
+});
+
+test("the logo spans both text lines and still collapses the card", async () => {
+	const payload = usagePayload();
+	payload.providers = [{
+		id: "command-code",
+		status: "ok",
+		plan: "GOAT",
+		account: { name: "Evan" },
+		windows: [{ key: "monthly", percent: 20 }],
+	}];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)),
+	});
+	await settle();
+	const card = providerCard(harness, "command-code");
+	const top = findByClass(card, "provider-top");
+	const head = findByClass(card, "provider-head");
+	const badge = findByClass(top, "provider-badge");
+	assert.ok(badge, "the logo is a direct child of the header grid");
+	assert.equal(findByClass(head, "provider-badge"), null, "the logo stays outside the header button");
+	assert.ok(findByClass(card, "provider-meta"), "the plan/account line is still present");
+	assert.match(STYLE_SOURCE, /\.provider-badge\s*\{[^}]*grid-row:\s*1 \/ span 2/s, "the logo spans the name and key rows");
+	await badge.dispatch("click");
+	assert.equal(card.classList.contains("is-collapsed"), true);
+	assert.equal(head.getAttribute("aria-expanded"), "false");
 });
 
 test("the header follows the most constrained window, not a just-reset one", async () => {

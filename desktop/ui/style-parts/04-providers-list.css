@@ -16,7 +16,7 @@
 
 .providers::-webkit-scrollbar-thumb,
 .settings-body::-webkit-scrollbar-thumb {
-	border-radius: 99px;
+	border-radius: var(--r-pill);
 	background: var(--line);
 }
 

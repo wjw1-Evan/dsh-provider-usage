@@ -10,7 +10,7 @@
 	background: var(--bg);
 	-webkit-backdrop-filter: blur(30px) saturate(1.55);
 	backdrop-filter: blur(30px) saturate(1.55);
-	border-radius: 18px;
+	border-radius: var(--r-xl);
 }
 
 /* In the native shell the window is resized to the panel content height. */

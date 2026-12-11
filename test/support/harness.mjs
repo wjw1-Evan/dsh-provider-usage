@@ -304,6 +304,7 @@ export function consoleUsageFixture() {
  *   glm?: { zai?: object | null, bigmodel?: object | null },
  *   glmMonitor?: { usageDetail?: object | null, modelUsage?: object | null, subscription?: object | null } | null,
  *   glmReset?: object | null,
+ *   glmResetUse?: object | null | Error,
  * }} [options]
  */
 export function installWire(options = {}) {
@@ -344,13 +345,17 @@ export function installWire(options = {}) {
 			: options.glmMonitor,
 		// The reset-card inventory is a separate best-effort read; no cards by
 		// default (the endpoint answers 500 when it is absent on a base).
-		glmReset: options.glmReset ?? null
+		glmReset: options.glmReset ?? null,
+		// Using a reset card is the one POST to a vendor. An object is the
+		// envelope the endpoint answers (HTTP 200 either way); null answers the
+		// vendor's business failure; an Error makes the request fail on the wire.
+		glmResetUse: options.glmResetUse ?? null
 	};
-	/** @type {Array<{ url: string, method: string, headers: Headers }>} */
+	/** @type {Array<{ url: string, method: string, headers: Headers, body: string | null }>} */
 	const requests = [];
 	globalThis.fetch = async function testWire(input, init) {
 		const url = String(input);
-		const record = { url, method: init?.method ?? "GET", headers: new Headers(init?.headers) };
+		const record = { url, method: init?.method ?? "GET", headers: new Headers(init?.headers), body: init?.body === undefined ? null : String(init.body) };
 		requests.push(record);
 		if (url.includes("registry.npmjs.org")) return jsonResponse(state.registry);
 		if (url.includes("/console/api/billing/status")) {
@@ -404,6 +409,12 @@ export function installWire(options = {}) {
 			const fixture = state.glmReset ?? null;
 			if (fixture === null) return jsonResponse({ code: 500, success: false, msg: "no reset data" }, 500);
 			return jsonResponse(fixture);
+		}
+		if (url.includes("/api/biz/customer-package-reset/use")) {
+			if (state.glmResetUse instanceof Error) throw state.glmResetUse;
+			return state.glmResetUse === null
+				? jsonResponse({ code: 500, success: false, msg: "reset record not found" })
+				: jsonResponse(state.glmResetUse);
 		}
 		throw new Error(`unexpected fetch in hermetic test: ${url}`);
 	};

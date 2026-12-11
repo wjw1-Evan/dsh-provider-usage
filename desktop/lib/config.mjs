@@ -9,6 +9,7 @@
 
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { GLM_AUTO_REDEEM_BEFORE_OPTIONS, GLM_AUTO_REDEEM_DEFAULT_BEFORE } from "../../lib/glm-auto-redeem.js";
 import { isCredentialRefName } from "../../lib/util.js";
 import { desktopConfigPath } from "./paths.mjs";
 
@@ -40,6 +41,10 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	glmApiKeyEnv: "ZAI_API_KEY",
 	glmBaseUrl: "",
 	glmRegion: "auto",
+	// Spend a reset card before it expires. On by default: a card that expires
+	// is simply lost, and using one cannot be undone.
+	glmResetAutoUse: true,
+	glmResetAutoUseBefore: GLM_AUTO_REDEEM_DEFAULT_BEFORE,
 	// Widget behaviour
 	cacheMs: 30000,
 	refreshMs: 60000,
@@ -56,6 +61,7 @@ const BOOLEAN_KEYS = new Set([
 	"opencodeConsoleEnabled",
 	"commandCodeEnabled",
 	"glmEnabled",
+	"glmResetAutoUse",
 	"showBalances"
 ]);
 
@@ -74,6 +80,7 @@ const STRING_KEYS = new Set([
 	"glmApiKeyEnv",
 	"glmBaseUrl",
 	"glmRegion",
+	"glmResetAutoUseBefore",
 	"locale",
 	"panelMode"
 ]);
@@ -201,6 +208,7 @@ export function normalizeDesktopConfig(raw) {
 
 	const opencodeSource = normalizeString(input.opencodeGoSource, defaults.opencodeGoSource);
 	const glmRegion = normalizeString(input.glmRegion, defaults.glmRegion);
+	const glmResetAutoUseBefore = normalizeString(input.glmResetAutoUseBefore, defaults.glmResetAutoUseBefore);
 	const locale = normalizeString(input.locale, defaults.locale);
 	const panelMode = normalizeString(input.panelMode, defaults.panelMode);
 
@@ -224,6 +232,10 @@ export function normalizeDesktopConfig(raw) {
 		glmApiKeyEnv: normalizeApiKeyEnvName(input.glmApiKeyEnv, defaults.glmApiKeyEnv),
 		glmBaseUrl: normalizeBaseUrl(input.glmBaseUrl, defaults.glmBaseUrl),
 		glmRegion: ["auto", "zai", "bigmodel", "global", "custom"].includes(glmRegion) ? glmRegion : defaults.glmRegion,
+		glmResetAutoUse: typeof input.glmResetAutoUse === "boolean" ? input.glmResetAutoUse : defaults.glmResetAutoUse,
+		glmResetAutoUseBefore: Object.prototype.hasOwnProperty.call(GLM_AUTO_REDEEM_BEFORE_OPTIONS, glmResetAutoUseBefore)
+			? glmResetAutoUseBefore
+			: defaults.glmResetAutoUseBefore,
 		cacheMs: normalizeInteger(input.cacheMs, defaults.cacheMs, 0, 300000),
 		refreshMs: normalizeInteger(input.refreshMs, defaults.refreshMs, 15000, 1800000),
 		providerOrder: normalizeProviderOrder(input.providerOrder),

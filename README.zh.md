@@ -61,6 +61,20 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   「重置卡」自动换到第二行。悬停或点击可逐张查看授予方式与到期时刻（北京时间，UTC+8）。
   套餐徽章的 tooltip 会带上订阅产品名、计费周期和下次续费日；`TIME_LIMIT` 套餐的
   工具额度 tooltip 会列出各 MCP 工具的分项用量。
+- **重置卡到期前自动使用（0.27.0 起）** — GLM 重置卡快到期时由插件自动用掉，不再白白
+  过期。距到期不超过设定的提前量（默认 5 分钟，可选 5 分钟 / 1 小时 / 6 小时 /
+  24 小时 / 3 天）时，使用到期最早的一张——每次检查最多用一张，同时到期时周卡优先——
+  且仅在 GLM 已启用、开关打开时进行（默认开启；插件设置页的 GLM 卡片和面板设置页的
+  「GLM 重置卡」里都有开关和提前量）。
+  检查每 30 秒一次，只在有卡进入提前量或满一小时时才访问网络；用卡前会重新读取库存，
+  并且始终按 record id 指定要用的卡，所以即使小组件与 macOS 面板同时运行，同一张卡也
+  不会被用两次。此时「重置卡」一段不再显示到期日，而是显示距自动使用的倒计时，并统计
+  最近 24 小时自动用掉的张数；用卡失败会直接显示在这一段上，所以卡在反复失败中过期时，这一段
+  仍会保留一天。悬停/点击会标出等待使用的那张卡，并说明规则、最近一次用卡和最近一次失败。
+  用卡被拒绝时按递增间隔重试，最多 5 次；每次尝试都写入 DSH profile 目录下的
+  `glm-auto-redeem.json`（面板的记录在 `~/.dsh-provider-usage/` 下，权限均为 0600）。
+  提前量内这台 Mac 必须保持唤醒，且 DSH 或面板至少有一个在运行，否则卡仍会过期——
+  可以把提前量调大留出余量。
 - **订阅外充值余额** — OpenCode GO 显示 OpenCode Zen 预付费余额，Command Code 显示
   购买额度 + 免费额度的 “Extra Credits” 余额；两者都显示在账号/套餐旁，并出现在
   `/provider-usage` 文本中。OpenCode 控制台令牌依次从 `OPENCODE_CONSOLE_TOKEN`、
@@ -205,6 +219,7 @@ npx dsh-multi-provider-usage install
 |---|---|
 | `~/Applications/DSH Provider Usage.app` | 应用本体 |
 | `~/.dsh-provider-usage/desktop.json` | 面板设置（0600） |
+| `~/.dsh-provider-usage/glm-auto-redeem.json` | 自动使用重置卡的记录（0600） |
 | `~/.dsh-provider-usage/runtime.json` | 安装器记录的 Node / 服务 / 应用路径（0600） |
 | `~/.dsh-provider-usage/desktop.log` | 应用与服务输出 |
 | `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | 登录项 |
@@ -222,7 +237,9 @@ npx dsh-multi-provider-usage install
 显示在全屏应用的 Space 上。**设置 → 外观 → 面板位置 → 贴在桌面上**会把面板
 放到桌面图标层：位于普通窗口之后、壁纸之上。设置面板还可切换服务商、刷新频率、
 缓存时长、余额显示、语言和登录启动；改动立即生效，并保存在 `desktop.json`
-（0600）里。每个配额窗口显示两条进度条：上方是实际用量，下方是时间轨道——
+（0600）里。**设置 → GLM 重置卡**里有「到期前自动使用」的开关（默认开启）和提前量；
+面板的服务里跑着与小组件相同的调度，针对同一个账号，面板开着时用掉的卡会用 toast
+提示。每个配额窗口显示两条进度条：上方是实际用量，下方是时间轨道——
 灰色为已流逝，蓝色为按该窗口剩余时间计算的预计剩余；悬停可对比两者，
 页脚图例标明了颜色。重置倒计时位于百分比前面，二者共用右侧一行；
 两条进度条占满整行宽度。卡片与侧边栏组件保持一致：点击服务商标题可折叠该卡
@@ -473,7 +490,14 @@ token。**GLM credit 套餐与用量统计(0.8.13 起)**:`CREDIT_LIMIT` 窗口�
 `tokensCached`,由各模型用量序列累加,三者之和等于供应商总量)、缓存命中率、
 非高峰占比与主要模型及占比;账号有可用重置卡时,同一行再显示一段重置卡
 (5 小时卡/周卡的数量与最早到期日,空间不足时自动换行,悬停/点击列出每张卡的授予方式与到期时刻);`meta.resetCards`
-只携带当前可用的卡(授予方式与到期时刻),没有可用卡时不出现;统计窗口跟随当前订阅周期,
+只携带当前可用的卡(授予方式与到期时刻),没有可用卡时不出现;
+**自动使用(0.27.0 起)**:`meta.resetCards.auto` 是调度器自己的视图——
+`{ enabled, before, next, used, error }`。`enabled` 与 `before` 即开关和提前量;`next`
+是下一张要用的卡(`{ kind, recordId, expireTime, expireAt }`,没有到期的卡时为 `null`),
+此时该段显示距用卡的倒计时而不是到期日;`used` 统计最近 24 小时用掉的卡
+(`{ count, last: { at, kind } }`),最后一张卡用完后这一段仍保留一天;`error`
+(`{ at, message, recordId }`)是最近一次失败,同样会显示在这一段上。所有时间都是绝对值,倒计时不会改变文档及其
+ETag。统计窗口跟随当前订阅周期,
 即 `meta.subscription.currentRenewTime` 到 `nextRenewTime`(按供应商的 UTC+8 日历,
 并遵守其 31 天上限),`meta.usage.rangeStart`/`rangeEnd` 即该周期;仅当订阅读取失败时
 才回退到最近 7 天。`meta.subscription`(产品名、计费周期、当前与下次续费)用于丰富套餐
@@ -509,6 +533,8 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `glmApiKeyEnv` | `"ZAI_API_KEY"` | 凭据引用 |
 | `glmBaseUrl` | `""` | 可选接口地址覆盖 |
 | `glmRegion` | `"auto"` | `auto`、`zai`、`bigmodel`、`custom` |
+| `glmResetAutoUse` | `true` | GLM 重置卡到期前自动使用 |
+| `glmResetAutoUseBefore` | `"5m"` | 距到期多久时用卡：`5m`、`1h`、`6h`、`24h`、`72h` |
 | `cacheMs` | `30000` | 单个服务商的宿主缓存 TTL |
 | `updateCheck` | `true` | npm 新版本提示（24 小时） |
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |

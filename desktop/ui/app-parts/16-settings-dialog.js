@@ -11,7 +11,7 @@
 		SETTINGS_EL.setAttribute("aria-hidden", "false");
 		nativePost({ type: "settings", open: true });
 		setSettingsStatus("", null);
-		SETTINGS_CLOSE.focus();
+		SETTINGS_TITLE.focus();
 		nativePostHeight();
 	}
 
@@ -32,6 +32,8 @@
 			opencodeGoEnabled: PROVIDER_OPENCODE.checked,
 			commandCodeEnabled: PROVIDER_COMMAND.checked,
 			glmEnabled: PROVIDER_GLM.checked,
+			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
+			glmResetAutoUseBefore: AUTO_REDEEM_VALUES.indexOf(AUTO_REDEEM_BEFORE.value) >= 0 ? AUTO_REDEEM_BEFORE.value : "5m",
 			refreshMs: Number(REFRESH_SELECT.value),
 			cacheMs: Number(CACHE_SELECT.value),
 			panelMode: normalizePanelMode(modeInput && NATIVE ? modeInput.value : state.config.panelMode),

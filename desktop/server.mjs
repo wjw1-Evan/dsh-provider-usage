@@ -15,6 +15,10 @@
  *   GET  /api/update[?refresh=1]     app-only npm update check / job state
  *   POST /api/update                 { version, confirm: true }
  *
+ * The server also keeps the reset-card schedule running: the panel stops
+ * polling when it is closed, so a GLM reset card that is about to expire is
+ * watched from here, with the same rules as the DSH host (lib/glm-auto-redeem.js).
+ *
  * The API never returns credential values. Every /api request must carry
  * the per-launch bearer token (`Authorization: Bearer …`) that the Swift
  * shell receives on the DSH_DESKTOP_READY line and injects into the panel;
@@ -27,7 +31,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyDesktopSettings, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
@@ -35,9 +39,11 @@ import { createCredentialResolver } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
 import { createUpdateService } from "./lib/update.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
-import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath } from "./lib/paths.mjs";
+import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath, glmAutoRedeemJournalPath } from "./lib/paths.mjs";
 import { readRuntime } from "./lib/runtime.mjs";
-import { isCredentialRefName } from "../lib/util.js";
+import { createGlmAutoRedeem, createGlmAutoRedeemJournal, glmAutoRedeemBeforeMs } from "../lib/glm-auto-redeem.js";
+import { GLM_KNOWN_REFS } from "../lib/providers.js";
+import { isCredentialRefName, uniqueStrings } from "../lib/util.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
 const PACKAGE_JSON = fileURLToPath(new URL("../package.json", import.meta.url));
@@ -185,6 +191,7 @@ async function readJsonBody(request) {
  *   version?: string,
  *   collector?: any,
  *   update?: any,
+ *   autoRedeem?: any,
  *   appPath?: string,
  *   onConfigChange?: (config: any) => void,
  *   token?: string
@@ -245,6 +252,41 @@ export function createDesktopServer(options = {}) {
 		version,
 		appPath,
 		runtime,
+		fetchImpl: options.fetchImpl,
+		now: options.now
+	});
+	// Server output reaches desktop.log through the shell's stderr pipe.
+	const note = (message) => {
+		try {
+			console.error("[desktop] " + message);
+		} catch {
+			// stderr may be closed by launchd
+		}
+	};
+	// The reset-card schedule. It reads GLM through the same collector and
+	// credential resolver as the panel, so a card is only ever spent on the
+	// account whose quota the panel is showing.
+	const autoRedeem = options.autoRedeem ?? createGlmAutoRedeem({
+		getConfig: () => {
+			const config = load().config;
+			const lead = glmAutoRedeemBeforeMs(config.glmResetAutoUseBefore);
+			return {
+				enabled: config.glmResetAutoUse === true,
+				glmEnabled: config.glmEnabled === true,
+				beforeMs: lead.ms,
+				beforeKey: lead.key
+			};
+		},
+		readSnapshot: (force) => (typeof collector.read === "function" ? collector.read("glm", force === true) : Promise.resolve(null)),
+		// What the panel's own polling left in the cache; it costs no request.
+		peek: () => (typeof collector.peek === "function" ? collector.peek("glm") : null),
+		resolveToken: async () => {
+			const config = load().config;
+			const refs = uniqueStrings([config.glmApiKeyEnv, ...GLM_KNOWN_REFS]).filter(isCredentialRefName);
+			return createCredentialResolver({ env, overrides: config.credentials })(refs);
+		},
+		journal: createGlmAutoRedeemJournal(glmAutoRedeemJournalPath({ home, env }), (message) => note("reset-card auto-use: " + message)),
+		logger: { info: note, warn: note },
 		fetchImpl: options.fetchImpl,
 		now: options.now
 	});
@@ -450,6 +492,9 @@ export function createDesktopServer(options = {}) {
 				const next = applyDesktopSettings(load().config, body.value);
 				saveDesktopConfig(next, { home, env });
 				collector.invalidate();
+				// A changed switch or lead must reach the schedule before its next
+				// quiet check, not a minute later.
+				autoRedeem.invalidateConfig?.();
 				if (typeof options.onConfigChange === "function") options.onConfigChange(next);
 				sendJson(response, 200, settingsPayload());
 			} catch (error) {
@@ -550,7 +595,9 @@ export function createDesktopServer(options = {}) {
 			else if (force) lastForcedRefreshAt = now();
 			try {
 				const result = await collector.collect(force);
-				sendJson(response, 200, result);
+				// The reset-card view is attached per response, so it reports a
+				// card spent since the last poll without a fresh quota read.
+				sendJson(response, 200, typeof autoRedeem.decorateUsage === "function" ? autoRedeem.decorateUsage(result) : result);
 			} catch (error) {
 				sendJson(response, 500, {
 					error: "usage-read-failed",
@@ -649,6 +696,9 @@ export function createDesktopServer(options = {}) {
 				server?.off("error", onError);
 				const address = server?.address();
 				listenerPort = address !== null && typeof address === "object" ? address.port : null;
+				// The panel stops polling when it is closed; the reset-card
+				// schedule runs for as long as the server does.
+				autoRedeem.start?.();
 				resolvePromise({ port: listenerPort, host: bindHost });
 			};
 			server.once("error", onError);
@@ -658,6 +708,7 @@ export function createDesktopServer(options = {}) {
 	}
 
 	function stop() {
+		autoRedeem.stop?.();
 		return new Promise((resolvePromise) => {
 			if (server === null || !server.listening) {
 				resolvePromise();
@@ -688,7 +739,7 @@ export function createDesktopServer(options = {}) {
 		return listenerPort === null ? null : "http://127.0.0.1:" + listenerPort;
 	}
 
-	return { server, start, stop, url, token, collector, update, settingsPayload, loginState };
+	return { server, start, stop, url, token, collector, update, autoRedeem, settingsPayload, loginState };
 }
 
 /**
@@ -755,7 +806,19 @@ export async function main(argv = process.argv.slice(2)) {
 	}
 }
 
-const invokedDirectly = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+/** A path as the filesystem spells it, for comparing two names of one file. */
+function realPath(file) {
+	try {
+		return realpathSync.native(file);
+	} catch {
+		return resolve(file);
+	}
+}
+
+// The entry module always has its real path, while `process.argv[1]` keeps the
+// symlinks it was launched with. A launch through a symlinked directory (/tmp,
+// a linked home) used to fail this comparison and exit 0 without a word.
+const invokedDirectly = process.argv[1] !== undefined && realPath(fileURLToPath(import.meta.url)) === realPath(resolve(process.argv[1]));
 if (invokedDirectly) {
 	void main();
 }
