@@ -1,6 +1,6 @@
-// Peak-hours widgets: the GLM and Command Code DeepSeek workday windows in
-// Beijing time, their cards in the widget and the settings live-usage inset,
-// and the GLM reset-card inventory.
+// Peak-hours widgets: the GLM, Command Code DeepSeek and OpenCode GO DeepSeek
+// workday windows in Beijing time, their cards in the widget and the settings
+// live-usage inset, and the GLM reset-card inventory.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -91,7 +91,12 @@ test("the GLM card shows the peak window and flips with the Beijing clock", () =
 			}],
 			defaultProvider: "auto"
 		};
-		assert.equal(findClassName(renderWidgetData(opencodeGo, tt), "dpu-peak"), null, "providers without a peak schedule carry no line");
+		Date.now = () => Date.parse("2026-11-26T15:30:00+08:00");
+		const goPeak = findClassName(renderWidgetData(opencodeGo, tt), "dpu-peak");
+		assert.ok(goPeak !== null, "the OpenCode GO card carries the DeepSeek peak line");
+		assert.equal(goPeak.props.children[0].props.children, "peak.now", "Thursday 15:30 is peak for DeepSeek");
+		assert.equal(goPeak.props.children[1].props.children, "peak.go.window", "the line names the DeepSeek windows");
+		assert.match(goPeak.props.title, /peak\.go\.title/, "the tooltip explains the Go schedule");
 	} finally {
 		Date.now = realNow;
 	}
@@ -280,6 +285,26 @@ test("Command Code DeepSeek peak state follows the UTC+8 workday windows", () =>
 	assert.equal(at("2026-11-26T10:00:00Z").peak, false, "10:00 UTC ends the DeepSeek day");
 });
 
+test("OpenCode GO's DeepSeek peak state follows the same UTC+8 workday windows", () => {
+	const exports = loadExports();
+	const at = (iso) => exports.opencodeGoPeakInfo(Date.parse(iso));
+
+	assert.equal(at("2026-11-26T08:59:00+08:00").peak, false, "08:59 is before the first window");
+	assert.equal(at("2026-11-26T09:00:00+08:00").peak, true, "09:00 opens the morning window");
+	assert.equal(at("2026-11-26T09:00:00+08:00").untilNextChangeMs, 180 * 60_000, "a three-hour morning window");
+	assert.equal(at("2026-11-26T12:00:00+08:00").peak, false, "12:00 closes the morning window");
+	assert.equal(at("2026-11-26T14:00:00+08:00").untilNextChangeMs, 240 * 60_000, "a four-hour afternoon window");
+	assert.equal(at("2026-11-26T18:00:00+08:00").peak, false, "18:00 closes the DeepSeek day");
+	assert.equal(at("2026-11-27T18:00:00+08:00").untilNextChangeMs, 63 * 3600_000, "Friday 18:00 → Monday 09:00");
+	assert.equal(at("2026-11-28T15:00:00+08:00").peak, false, "the weekend is off-peak all day");
+	assert.equal(at("2026-11-28T15:00:00+08:00").untilNextChangeMs, 42 * 3600_000, "Saturday 15:00 → Monday 09:00");
+
+	// The weeks are Beijing time: 01:00 UTC is the 09:00 Beijing start.
+	assert.equal(at("2026-11-26T01:00:00Z").peak, true);
+	assert.equal(at("2026-11-26T04:00:00Z").peak, false, "04:00 UTC pauses until 06:00");
+	assert.equal(at("2026-11-26T10:00:00Z").peak, false, "10:00 UTC ends the DeepSeek day");
+});
+
 test("the Command Code card shows the DeepSeek peak windows", () => {
 	const exports = loadExports();
 	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
@@ -368,7 +393,9 @@ test("the settings live-usage inset carries the peak-hours line", () => {
 
 		react.reset();
 		const goTree = JSON.stringify(exports.UsageSection({ t: tt, enabled: true, phase: "ready", provider: opencodeGo }));
-		assert.doesNotMatch(goTree, /"key":"peak"/, "a provider without a schedule gets no row");
+		assert.match(goTree, /"key":"peak"/, "the OpenCode GO inset gains the DeepSeek row");
+		assert.match(goTree, /peak\.go\.window/, "it names the DeepSeek windows");
+		assert.match(goTree, /peak\.now/, "Thursday 15:30 is peak for DeepSeek");
 	} finally {
 		Date.now = realNow;
 	}

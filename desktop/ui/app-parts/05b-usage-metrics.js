@@ -36,18 +36,22 @@
 		return label === key ? status : label;
 	}
 
-	// ── peak hours (GLM, Command Code/DeepSeek) ───────────────────────
+	// ── peak hours (GLM, Command Code/DeepSeek, OpenCode GO/DeepSeek) ─
 	//
-	// Both vendors schedule their weekdays on the Beijing clock (UTC+8), so the
+	// These vendors schedule their weekdays on the Beijing clock (UTC+8), so the
 	// state is a fixed shift rather than the Mac's local zone. The quota APIs
 	// report single percentages with no peak split; the hint only says which
-	// hours the vendor treats as peak and never changes the numbers.
+	// hours the vendor treats as peak and never changes the numbers. OpenCode GO
+	// prices only its DeepSeek models on the schedule (the catalog's ×2
+	// multiplier); every other Go model is flat.
 	const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 	const GLM_PEAK_WINDOWS = [[14 * 60, 18 * 60]];
 	const COMMAND_CODE_PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]];
+	const OPENCODE_GO_PEAK_WINDOWS = [[9 * 60, 12 * 60], [14 * 60, 18 * 60]];
 	const PEAK_HINTS = {
 		glm: { windows: GLM_PEAK_WINDOWS, windowKey: "peak.glm.window", titleKey: "peak.glm.title" },
-		"command-code": { windows: COMMAND_CODE_PEAK_WINDOWS, windowKey: "peak.cc.window", titleKey: "peak.cc.title" }
+		"command-code": { windows: COMMAND_CODE_PEAK_WINDOWS, windowKey: "peak.cc.window", titleKey: "peak.cc.title" },
+		"opencode-go": { windows: OPENCODE_GO_PEAK_WINDOWS, windowKey: "peak.go.window", titleKey: "peak.go.title" }
 	};
 
 	function isWorkday(index) {

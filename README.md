@@ -44,6 +44,12 @@ the DSH sidebar:
   its tooltip adds the billing period, console workspace, cache hit rate, top
   models and request count. When the current pace would exhaust a weekly or
   monthly window before it resets, the row also shows a linear run-out date.
+  The card also names the DeepSeek peak windows (Mon–Fri 09:00–12:00 and
+  14:00–18:00, UTC+8; since 0.29.0) with a live **Peak** / **Off-peak** chip:
+  only DeepSeek V4.1 Flash and V4 Pro bill at twice the off-peak price inside
+  those hours, so peak usage drains the allowance twice as fast — every other
+  Go model is flat. Hovering shows the Beijing clock and the countdown to the
+  next switch.
 - **Command Code** — monthly credit pool, 5-hour window and weekly window from
   the official billing/usage endpoints (`/alpha/billing/*`,
   `/alpha/usage/summary`). The 5-hour and weekly rows carry their absolute
@@ -357,8 +363,9 @@ summary line at the bottom of the card (like GLM's subscription-period total); h
 or click a metric for an instant, pinnable breakdown (billing period,
 in/out/cache split, cache hit rate, top models, requests, GLM reset cards and
 subscription-period stats). A low balance turns amber at 5 and red at 1, a changed balance
-counts to its new value with a floating delta, and GLM / Command Code cards
-carry a live peak-hours chip computed on the Beijing clock.
+counts to its new value with a floating delta, and GLM, Command Code and
+OpenCode GO cards carry a live peak-hours chip computed on the Beijing clock
+(the Go chip covers its DeepSeek models only).
 
 **Updates** — at launch the app checks the npm registry for a newer
 `dsh-multi-provider-usage` and, when one exists, **installs it automatically**:
