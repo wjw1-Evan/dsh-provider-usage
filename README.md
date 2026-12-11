@@ -126,7 +126,9 @@ the DSH sidebar:
   slots are filled it also drops any subscription whose quota is currently spent
   (unless a top-up balance keeps it usable), so later subscriptions backfill the
   chain and every listed candidate can actually take over. The provider in use
-  carries a **Current** badge that moves with each automatic switch. A status
+  carries a **Current** badge that moves with each automatic switch; when several
+  conversations use different models at once, every provider in use carries an
+  **In use** badge instead of pretending there is one current model. A status
   line beside the header title reports the failover state; hovering or focusing it
   opens the candidate chain, health, current route and last decision, and a click
   pins the detail. Failed providers cool down with a single half-open probe
@@ -146,6 +148,13 @@ the DSH sidebar:
   credentials belong to the subscription either way. The current route,
   automatic candidates and health are read-only. There is no chain to configure;
   turning the switch off keeps every request on the model selected in Models.
+  Several conversations may run at once: routing state and the model write-back
+  stay per session, so a switch in one conversation never moves another
+  conversation's picker or the global default model; quota cooldowns are shared
+  by subscription, and a model picked while a request is still in flight is
+  never overwritten by that request's late switch. When more than one
+  conversation is on a fallback, the header reports the count and lists each
+  route in its detail.
   See [docs/failover.md](docs/failover.md).
 - **Freshness indicator** — when the host answers with its last good document
   while a refresh is still in flight, the widget header shows a small **Cached**
@@ -165,7 +174,12 @@ the DSH sidebar:
   manager refuses it — so the badge shows **restart to apply** when the
   checkout already moved ahead of the running host, or **vX · manual update**
   when npm is ahead of the checkout; the instant, click-pinnable tooltip and
-  `/provider-usage` carry the same instruction.
+  `/provider-usage` carry the same instruction. When the host does not report
+  the install source (older plugin host, or an unreadable profile) the badge
+  reads **vX · update in Plugins** instead of offering a button, and an
+  unanswered `updateBundle` (the host restarted or the module reloaded
+  mid-call) settles as **update failed: the plugin manager did not answer**
+  after three minutes instead of spinning at "Updating…" forever.
 - **Balance-change animation** — the widget polls on its normal interval; when
   a provider's balance differs from the previous poll, the number counts from
   the old value to the refreshed one while a red/green delta chip (for example
@@ -903,7 +917,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 514 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 611 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

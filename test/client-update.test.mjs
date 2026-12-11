@@ -36,7 +36,7 @@ test("the update badge is a button that drives DSH's plugin manager", () => {
 			meta: {}
 		}],
 		defaultProvider: "auto",
-		update: { current: "0.15.0", available: true, latest: "0.16.0" }
+		update: { current: "0.15.0", available: true, latest: "0.16.0", managed: true }
 	};
 	const badge = findClassName(renderWidgetData(data, (key) => key), "dpu-update");
 	assert.ok(badge !== null, "an available update renders the badge");
@@ -66,6 +66,9 @@ test("the update badge names each phase of the DSH update", () => {
 	assert.deepEqual(calls.at(-1), { key: "update.failed.title", params: { reason: "update.failed.linked" } }, "a linked checkout maps to the development-copy hint");
 	assert.deepEqual(exports.updateBadge(t, info, { phase: "failed", message: "boom" }).title, "update.failed.title");
 	assert.equal(calls.at(-1).params.reason, "boom", "other host errors travel verbatim");
+	const timedOut = exports.updateBadge(t, info, { phase: "failed", reason: "timeout", message: "" });
+	assert.equal(timedOut.text, "update.failed");
+	assert.deepEqual(calls.at(-1), { key: "update.failed.title", params: { reason: "update.failed.timeout" } }, "a deadline gets its own explanation instead of a blank reason");
 });
 
 test("a linked install gets a restart or manual chip, never the update button", () => {
@@ -121,6 +124,38 @@ test("a linked checkout renders its chip instead of a plugin-manager button", ()
 		update: { current: "0.24.0", installed: "0.24.0", available: true, latest: "0.25.0", managed: true, restartRequired: false }
 	}, (key) => key), "dpu-update");
 	assert.equal(managed.type, "button", "a registry copy keeps the DSH-managed update button");
+});
+
+test("a copy whose install source the host did not name never gets the update button", () => {
+	const base = {
+		providers: [{
+			id: "command-code",
+			name: "Command Code",
+			status: "ok",
+			account: null,
+			plan: null,
+			fallback: null,
+			balance: null,
+			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 42, status: "ok", resetsAt: null, windowMs: null }],
+			meta: {}
+		}],
+		defaultProvider: "auto"
+	};
+	const chip = (update) => findClassName(renderWidgetData({ ...base, update }, (key) => key), "dpu-update");
+	// `managed: null` is what a host that cannot read the profile install spec
+	// reports; a host that predates the field omits it. Both used to offer a
+	// button whose updateBundle call can only fail (or never answer).
+	const unknownSource = chip({ current: "0.24.0", installed: "0.24.0", available: true, latest: "0.25.0", managed: null, restartRequired: false });
+	assert.ok(unknownSource !== null, "the newer release is still reported");
+	assert.notEqual(unknownSource.type, "button", "an unnamed source must not start an update");
+	assert.equal(unknownSource.props.children, "update.unverified");
+	assert.equal(unknownSource.props.text, "update.unverified.title");
+	const olderHost = chip({ current: "0.24.0", available: true, latest: "0.25.0" });
+	assert.ok(olderHost !== null);
+	assert.notEqual(olderHost.type, "button", "a host that omits managed entirely keeps the hint, not the button");
+	assert.equal(olderHost.props.children, "update.unverified");
+	const noUpdate = chip({ current: "0.24.0", installed: "0.24.0", available: false, latest: null, managed: null, restartRequired: false });
+	assert.equal(noUpdate, null, "nothing newer means no chip at all");
 });
 
 test("the update API is optional and probed without throwing", async () => {
@@ -188,6 +223,20 @@ test("requestDshUpdate distinguishes a restart-needed update from failures", asy
 	assert.deepEqual(threw, { ok: false, reason: "failed", message: "ipc down" });
 });
 
+test("requestDshUpdate gives up when the plugin manager never answers", async () => {
+	const exports = loadExports();
+	let disposed = 0;
+	const remote = {
+		// A host that restarted (or a plugin module reloaded) mid-call leaves the
+		// promise pending forever instead of rejecting it — the 「更新中…」 bug.
+		pluginManager: { updateBundle: () => new Promise(() => {}) },
+		$on: () => () => { disposed += 1; }
+	};
+	const outcome = await exports.requestDshUpdate({ get: () => remote }, "0.16.0", () => {}, { timeoutMs: 20 });
+	assert.deepEqual(outcome, { ok: false, reason: "timeout", message: "" }, "a lost reply becomes a timeout, not a permanent running state");
+	assert.equal(disposed, 1, "the progress subscription is released even on the deadline");
+});
+
 test("an applied update stays hidden until the host reports it as current", () => {
 	const exports = loadExports();
 	const storage = new Map();
@@ -209,7 +258,7 @@ test("an applied update stays hidden until the host reports it as current", () =
 			meta: {}
 		}],
 		defaultProvider: "auto",
-		update: { current: "0.15.0", available: true, latest: "0.16.0" }
+		update: { current: "0.15.0", available: true, latest: "0.16.0", managed: true }
 	};
 	try {
 		assert.equal(exports.readAppliedUpdateVersion(), "");
@@ -218,7 +267,7 @@ test("an applied update stays hidden until the host reports it as current", () =
 		exports.markUpdateApplied("");
 		assert.equal(exports.readAppliedUpdateVersion(), "0.16.0", "an empty version is ignored");
 		assert.equal(findClassName(renderWidgetData(data, (key) => key), "dpu-update"), null, "the applied version stops advertising itself");
-		const newer = { ...data, update: { current: "0.15.0", available: true, latest: "0.16.1" } };
+		const newer = { ...data, update: { current: "0.15.0", available: true, latest: "0.16.1", managed: true } };
 		assert.ok(findClassName(renderWidgetData(newer, (key) => key), "dpu-update") !== null, "a newer release shows the badge again");
 	} finally {
 		delete globalThis.localStorage;
@@ -257,7 +306,7 @@ test("clicking the badge asks DSH to update and shows the restart hint", async (
 	};
 	exports.apply(ctx);
 	const body = usageBody(42);
-	body.update = { current: "0.15.0", available: true, latest: "0.16.0" };
+	body.update = { current: "0.15.0", available: true, latest: "0.16.0", managed: true };
 	const net = installFetch([{ status: 200, body }]);
 	try {
 		await engine.mount(exports.Widget, { wide: true, t: (key) => key });

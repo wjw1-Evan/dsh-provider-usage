@@ -112,6 +112,88 @@ test("the settings page renders failover status with its master switch", () => {
 	assert.doesNotMatch(offTree, /cfg\.failover\.runtimeOff/, "a user-off state is not reported as a missing runtime");
 });
 
+test("the settings page counts every conversation that is on a fallback", () => {
+	const exports = loadExports();
+	const value = {
+		failoverEnabled: true,
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const status = {
+		enabled: true,
+		auto: true,
+		chain: [{ provider: "p2", model: "m2" }],
+		balancePolicy: "never",
+		current: { provider: "p2", model: "m2" },
+		health: [],
+		active: [
+			{ sessionId: "chat-a", primary: { provider: "p1", model: "m1" }, active: { provider: "p2", model: "m2" }, reason: "quota", synced: true },
+			{ sessionId: "chat-b", primary: { provider: "p3", model: "m3" }, active: { provider: "p2", model: "m2" }, reason: "auth", synced: true },
+			{ sessionId: "chat-c", primary: { provider: "p1", model: "m1" }, active: null, reason: "recovered", synced: false }
+		],
+		lastDecision: null,
+		lastError: null
+	};
+	react.reset();
+	react.seed(0, { phase: "ready", revision: 5, value, detection: null, error: null });
+	react.seed(1, value);
+	react.seed(2, { save: false, reload: false, failover: false });
+	react.seed(3, null);
+	react.seed(4, null);
+	react.seed(5, { phase: "idle", data: null, error: null });
+	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
+	const tree = JSON.stringify(exports.SettingsPage({ t: (key, params) => (params ? key + JSON.stringify(params) : key) }));
+	assert.match(tree, /cfg\.failover\.activeManyNow/, "every conversation on a fallback is reported together");
+	assert.match(tree, /p2\/m2, p2\/m2/, "only the two conversations on a fallback are listed");
+	assert.doesNotMatch(tree, /cfg\.failover\.activeNow/, "a single-session line would hide the second conversation");
+});
+
+test("the settings page lists every live model instead of one current route", () => {
+	const exports = loadExports();
+	const value = {
+		failoverEnabled: true,
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const status = {
+		enabled: true,
+		auto: true,
+		chain: [],
+		balancePolicy: "never",
+		current: { provider: "p1", model: "m1" },
+		currentSessions: [
+			{ sessionId: "chat-a", provider: "p1", model: "m1", usage: "p1", running: true, at: "2026-12-11T07:00:00.000Z" },
+			{ sessionId: "chat-b", provider: "p3", model: "m3", usage: "p3", running: false, at: "2026-12-11T06:59:00.000Z" }
+		],
+		health: [],
+		active: [],
+		lastDecision: null,
+		lastError: null
+	};
+	react.reset();
+	react.seed(0, { phase: "ready", revision: 6, value, detection: null, error: null });
+	react.seed(1, value);
+	react.seed(2, { save: false, reload: false, failover: false });
+	react.seed(3, null);
+	react.seed(4, null);
+	react.seed(5, { phase: "idle", data: null, error: null });
+	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
+	const tree = JSON.stringify(exports.SettingsPage({ t: (key, params) => (params ? key + JSON.stringify(params) : key) }));
+	assert.match(tree, /cfg\.failover\.currentManyNow/, "both conversations are reported");
+	assert.match(tree, /p1\/m1, p3\/m3/, "every live route is named");
+	assert.doesNotMatch(tree, /cfg\.failover\.currentNow/, "the single-current line would hide the second conversation");
+});
+
 test("the settings page degrades gracefully when the host status route fails", () => {
 	const exports = loadExports();
 	const value = {

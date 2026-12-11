@@ -73,11 +73,14 @@ failover 引擎监听三个点（插件另有一个与模型选择无关的请�
 | 状态 | 键 | 生命周期 | 内容 |
 | --- | --- | --- | --- |
 | 健康 | 用量服务商（`opencode-go` / `command-code` / `glm`） | 进程内 + profile 持久化（`failover-health.json`），成功即清除 | `blockedUntil`、`probeUntil`、`code`、`strikes`、`message` |
-| 会话路由 | `sessionId` | 会话销毁或 LRU 淘汰（上限 500） | `primary`、`active`、`activeBalance`、`reason`、`attempts` |
+| 会话路由 | `sessionId` | 会话销毁或 LRU 淘汰（上限 500） | `primary`、`active`、`activeBalance`、`reason`、`attempts`、`selectionEpoch` |
 | 单次请求 | 请求闭包 | 一次 `llm.stream` | `tried`、`attempts`、冻结的 `chain` |
 
-健康是全局的：一个会话撞了额度，其他会话也不该继续撞。  
+健康是全局的：一个会话撞了额度，其他会话也不该继续撞。
+
 `tried` / `attempts` 是请求级的：session-title 和主步骤可能并发，共享计数会互相偷预算。
+
+`selectionEpoch` 也是会话级的：它记录用户手动换过多少次模型，用来阻止在途请求的自动写回覆盖更新过的用户选择。
 
 ### 3.3 一次请求的流程
 
@@ -98,6 +101,33 @@ llm/stream(request)
        ├─ 空失败且可切换 → 记健康、tried、选下一个、重放
        └─ 预算用完/无候选 → 透传最后一个失败
 ```
+
+### 3.4 多个对话同时执行
+
+对话之间只共享两样东西，其余全部按会话隔离：
+
+| 共享 | 原因 |
+| --- | --- |
+| 健康冷却（按用量服务商） | 额度是订阅级的；一个对话撞到额度后，其他对话的下一次请求也应跳过同一订阅，而不是各自再撞一次 |
+| 冻结后的候选目录、用量快照与钱包缓存 | 只读缓存，减少重复枚举；候选顺序仍在每个请求闭包里独立冻结 |
+
+按 `sessionId` 隔离的部分：
+
+- **路由状态**：`primary` / `active` / `reason` 各会话独立。一个对话切到备用线路，不会改另一个对话的主线路，也不会改「模型」页的全局默认模型。
+- **模型选择写回**：只对触发切换的那个会话 `append("model/selection")`；其他对话的 composer 模型位不受影响。
+- **失败预算**：`tried` / `attempts` 属于单个请求闭包。两个对话同时沿候选链重试时，各自有 `maxAttempts` 次预算，不会互相偷。
+- **在途请求与手动换模型**：请求开始时记录 `selectionEpoch`；如果用户在请求结束前手动换了模型，epoch 变化，该请求的自动写回被丢弃——晚到的切换结果不能覆盖更新的用户选择。两个对话同时切换时，各自只写自己的会话。
+- **后台请求**：`purpose` 非空的 session-title / 压缩请求照常参与切换和健康记录，但不写任何会话的模型选择，也不移动侧栏的「当前」标记。
+
+因此同时开多个对话时，各自会独立落到可用线路上；若它们原本使用同一订阅，则共享同一次耗尽判定。
+
+**「当前」在多个对话下的含义**：每个会话都有自己的当前路由（`active ?? primary`）；前台流正在消费，或最近 `LIVE_SESSION_MS`（5 分钟）内用过，就算「在用」。状态接口用 `currentSessions` 返回这些路由（最多 8 条，按最近使用排序），后台请求不计入。
+
+- 只有一个在用路由：侧栏照旧在该服务商卡片上显示「当前」；
+- 多个会话使用不同模型：不再假装只有一个「当前」，每个被使用的服务商卡片显示「使用中」，标题行/详情/设置页列出各自的路由与会话；
+- 没有在用的会话：回退到全局 `current`（最近一次前台请求），与旧版一致。
+
+`current` 字段保留最近一次前台请求，供旧界面、日志和「空闲时」提示使用；它不再独自决定多会话的标记。
 
 ## 4. 自动候选链
 
@@ -321,6 +351,7 @@ opencode-go / command-code / glm / <自定义 usage>
 - 主服务商恢复时写回 primary；恢复判定仍走健康冷却（R1/R2），写回只是把结果同步给用户；
 - 只写前台请求（带 `purpose` 的后台请求不写回），且只在 `failoverSyncSelection`（插件 Config，默认 `true`）开启时；
 - 引擎记录自己写回的事件序号；用户在「模型」页手动选择产生的 `model/selection` 事件会清除会话的 `autoRoute` 标记，该选择从此 sticky（R1），不再被自动恢复覆盖；
+- 写回前会比较请求开始时的 `selectionEpoch`：请求在途期间用户手动换过模型时，这次写回直接放弃，晚到的自动切换不会覆盖更新的选择；
 - 写回会触发 DSH 内建的换模型提示：下一个 step 前插入一条说明「此前的回复由 X 生成，会话继续使用 Y」；
 - 写回状态随健康持久化一起落盘并在重启后恢复，重启前的自动切换不会在重启后被误当成用户手选；
 - `syncSelection` 抛错只记日志，不影响请求本身；全局默认模型不受自动切换影响（不走全局保存逻辑）。
@@ -334,7 +365,7 @@ opencode-go / command-code / glm / <自定义 usage>
 - 开关即时保存到插件设置（`failoverEnabled`），不需要再点页面底部的“保存”；
 - 关闭后徽标变为“已关闭”，按钮变为“开启自动切换”，并显示一行说明：请求会留在「模型」页选中的模型上；
 - 开关只改变切换行为，不隐藏用量、历史或健康状态；
-- 当前使用：最近一次前台请求的 `provider/model`；
+- 当前使用：一个会话在用时显示它的 `provider/model`；多个会话使用不同模型时列出每个会话的当前路由；空闲时回退到最近一次前台请求；
 - 本次自动候选：`1. provider/model`、`2. ...`；
 - 每个候选的用量服务商；
 - 健康状态：服务商、错误码、冷却截止时间；
@@ -345,13 +376,14 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 7.2 侧栏组件
 
-当前服务商在标题右侧显示蓝色“当前”徽标，所在卡片的上边框同步高亮；自动切换后徽标跟着移动到新的服务商。
+服务商在标题右侧显示蓝色徽标，所在卡片的上边框同步高亮；自动切换后徽标跟着移动到新的服务商。只有一个会话在用时徽标是「当前」；多个会话使用不同模型时，每个被使用的卡片显示「使用中」，不再只标其中一个。
 
-- 标记来自 `failover.current`（最近一次前台请求的 provider/model/usage）；
-- 带 `purpose` 的后台请求（`session-title`、压缩摘要等）不会让标记跳动；agent loop 自身的请求（含子代理）没有 `purpose`，也会更新这个全局标记；
+- 标记来自 `failover.currentSessions`：每个在用的会话（前台流进行中，或 5 分钟内用过）的最新路由；没有在用的会话时回退到 `failover.current`（最近一次前台请求的 provider/model/usage）；
+- 带 `purpose` 的后台请求（`session-title`、压缩摘要等）不会让标记跳动，也不会让一个会话看起来在用；agent loop 自身的请求（含子代理）没有 `purpose`，会作为独立会话计入；
 - 组件可见时先按 5 秒节奏读取 `/provider-usage/failover` 的轻量状态（切换后约 5 秒跟随），路由稳定后自动退避到 15/30/60 秒；切回标签页时立刻补读一次并恢复 5 秒节奏；
 - 这个轮询只读内存状态，不重新请求服务商的用量接口；
-- 标题行在「服务商用量」右侧显示一行自动切换状态（待命/已切至/已恢复/探测中/被阻断），窄侧栏下截断；鼠标悬停或键盘聚焦时立即弹出候选链、健康状态、当前路由与最近切换/错误的详情，点击可固定，Esc 或点击外部关闭。
+- 标题行在「服务商用量」右侧显示一行自动切换状态（待命/已切至/已恢复/探测中/被阻断），窄侧栏下截断；鼠标悬停或键盘聚焦时立即弹出候选链、健康状态、当前路由与最近切换/错误的详情，点击可固定，Esc 或点击外部关闭；
+- 多个对话同时使用备用线路时，标题行改为显示会话数量，详情与设置页逐条列出每个会话的当前备用线路（会话 id 取前 8 位），不再只报其中一个会话。
 
 数据也随 `/provider-usage/usage` 的 `failover` 字段下发，供其他界面复用。
 
@@ -383,6 +415,16 @@ opencode-go / command-code / glm / <自定义 usage>
       "usage": "command-code",
       "at": "2026-12-03T14:00:00.000Z"
     },
+    "currentSessions": [
+      {
+        "sessionId": "s-1",
+        "provider": "command-code",
+        "model": "deepseek/deepseek-v4.1-flash",
+        "usage": "command-code",
+        "running": true,
+        "at": "2026-12-03T14:00:00.000Z"
+      }
+    ],
     "health": [],
     "active": [],
     "lastDecision": null,
@@ -434,6 +476,7 @@ opencode-go / command-code / glm / <自定义 usage>
 - `chain`：最近一次请求冻结的链；首次请求前为空；
 - `balancePolicy`：当前余额策略，正常为 `never`；
 - `current`：最近一次前台请求使用的 `provider/model/usage/at`，首次请求前为 `null`；
+- `currentSessions`：正在使用（前台流进行中，或 5 分钟内用过）的会话路由数组，每项为 `sessionId` / `provider` / `model` / `usage` / `running` / `at`，按最近使用排序、最多 8 条；后台请求不计入；
 - `health`：每个用量服务商的冷却/探测状态；
 - `persistence`：健康持久化状态（`enabled` / `restored` / `restoredAt` / `savedAt`，时间均为 ISO 字符串或 `null`）；
 - `active`：所有有路由状态的会话（`sessionId` / `primary` / `active` / `reason` / `attempts`）；
@@ -446,7 +489,7 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**490 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个；测试文件按主题拆分后用例数不变，新增的只有各生成文件的「是否最新」校验）。
+`node test/run.mjs`：**611 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个；测试文件按主题拆分后用例数不变，新增的只有各生成文件的「是否最新」校验）。
 
 覆盖：
 
@@ -470,11 +513,12 @@ opencode-go / command-code / glm / <自定义 usage>
 - 侧栏徽标：只标记当前服务商，状态轮询能跟随自动切换；
 - 设置页：总开关 + 只读显示当前使用，没有链编辑器；关闭后不发切换请求；
 - 健康持久化：store 原子读写与无残留临时文件、损坏/缺失/写入失败、恢复校验与 64 条上限、重启后跳过阻断路由、成功与重置清空、空表重置不写文件、HTTP 路由写入/恢复 profile；
-- 选型写回（`test/failover-sync.test.mjs`）：切换/恢复写回 `model/selection`、自家事件回放不清 `autoRoute`、手选同路由 sticky、手选其他模型重置 primary、带 `purpose` 的后台请求不写回、`failoverSyncSelection:false` 关闭、`syncSelection` 抛错不损坏请求、无 `agents` 服务安全跳过、写回落盘与重启恢复、dispose 解绑 session/event 监听。
+- 选型写回（`test/failover-sync.test.mjs`）：切换/恢复写回 `model/selection`、自家事件回放不清 `autoRoute`、手选同路由 sticky、手选其他模型重置 primary、带 `purpose` 的后台请求不写回、`failoverSyncSelection:false` 关闭、`syncSelection` 抛错不损坏请求、无 `agents` 服务安全跳过、写回落盘与重启恢复、dispose 解绑 session/event 监听；
+- 多对话并发（`test/failover-concurrent.test.mjs`）：两个会话并发切换只写各自的选型；不同主线路的会话同时切换互不覆盖 primary；一个会话发现的额度阻断被另一个会话的下一次请求跳过（但 primary 保留，冷却后各自恢复）；一个会话手选模型不清除另一个会话的 `autoRoute`；请求在途时的手选不被晚到的切换覆盖；并发会话各有独立重试预算；后台请求不移动另一个会话的「当前」标记；状态里的 `currentSessions` 同时列出每个在用会话的路由（流进行中标记 `running`）、后台请求不出现、空闲超过 5 分钟自动退出、最多保留最近 8 条。
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
-在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 353 个；当前完整套件为 490 个（后续新增健康持久化、桌面构建与面板用例）：
+在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 353 个；当前完整套件为 611 个（后续新增健康持久化、并发隔离、当前路由与桌面构建/面板用例）：
 
 - `test/failover-edge-{chain,health,stream}.test.mjs`（52 个：chain 21 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
 - `test/failover-health-{backoff,state}.test.mjs`（27 个：backoff 15 / state 12）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
@@ -598,8 +642,8 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 4. **用户手选与自动写回靠事件序号区分。**  
    引擎记录自己写回的事件序号（每会话上限 8 条，FIFO 淘汰）；来源不明的 `model/selection` 事件一律视为用户手选并清除 `autoRoute`，从此 sticky（不提升为 primary），以尊重用户选择。fork 出的会话继承事件历史但 failover 状态独立，`autoRoute` 不跨会话生效。
 
-5. **当前标记是全局最近前台路由。**  
-   多个会话可能同时使用不同服务商；侧栏只有一个徽标，显示最近一次前台请求的服务商，而不是每个会话各一个。需要逐会话状态时用 `failover.active`。
+5. **多会话下没有唯一的「当前」。**
+   多个会话可能同时使用不同模型，因此侧栏在多于一个在用路由时改为给每个被使用的服务商标「使用中」，并在详情/设置页列出各自的模型；只有单个会话在用时才显示「当前」。每个会话的路由看 `currentSessions`（在用的）或 `active`（用过备用线路的）；全局 `current` 只表示最近一次前台请求。
 
 6. **余额兜底默认关闭。**  
    不自动花钱；没有成本排序，也没有价格表。
@@ -634,7 +678,8 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 模型元数据 TTL 缓存、会话状态 LRU、冷却窗口内并发失败合并；
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
 - [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
-- [x] 490 个用例通过（含边界、健康状态、持久化、选型写回、DeepSeek 账户钱包、桌面构建与面板用例）；
+- [x] 多对话并发：路由与选型按会话隔离，健康按订阅共享，在途手选不会被晚到的切换覆盖；多会话使用不同模型时标记改为「使用中」并列出各自路由；
+- [x] 611 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

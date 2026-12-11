@@ -28,6 +28,7 @@ import "./failover-health-state.test.mjs";
 import "./failover-persistence.test.mjs";
 import "./failover-route.test.mjs";
 import "./failover-sync.test.mjs";
+import "./failover-concurrent.test.mjs";
 import "./client-bundle.test.mjs";
 import "./client-render-cards.test.mjs";
 import "./client-render-balance.test.mjs";

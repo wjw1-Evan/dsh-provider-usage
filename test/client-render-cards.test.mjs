@@ -12,6 +12,7 @@ import {
 	react,
 	loadExports,
 	findClassName,
+	findType,
 	usageBody,
 	renderWidgetData,
 	firstProviderRows,
@@ -345,4 +346,64 @@ test("a tiny non-zero window renders a sliver and a <0.1% label", () => {
 	assert.match(json, /52\.8%/, "ordinary percentages keep one decimal");
 	assert.equal((json.match(/"minWidth":"2px"/g) ?? []).length, 2, "each non-zero fill keeps a visible sliver");
 	assert.match(json, /"width":"0%"/, "a 0% window still gets an empty track");
+});
+
+test("the widget header counts several conversations on fallbacks and lists them", () => {
+	const exports = loadExports();
+	const chain = [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }];
+	const failover = {
+		enabled: true,
+		chain,
+		health: [],
+		active: [
+			{ sessionId: "session-alpha", primary: chain[0], active: chain[1], reason: "quota", attempts: 1 },
+			{ sessionId: "session-beta", primary: chain[0], active: chain[0], reason: "auth", attempts: 1 }
+		],
+		lastDecision: null
+	};
+	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
+	assert.equal(exports.failoverNotice(tt, failover), "widget.failover.activeMany{\"n\":2}");
+	const lines = exports.failoverDetail(tt, failover).split("\n");
+	assert.equal(lines[4], "widget.failover.detail.active{\"n\":2}");
+	assert.equal(lines[5], "  p3/m3 · widget.failover.detail.session{\"id\":\"session-\"}");
+	assert.equal(lines[6], "  p2/m2 · widget.failover.detail.session{\"id\":\"session-\"}");
+
+	// A single conversation keeps the specific route wording.
+	const single = exports.failoverNotice(tt, { ...failover, active: failover.active.slice(0, 1) });
+	assert.equal(single, "widget.failover.active{\"to\":\"p3/m3\"}");
+});
+
+test("several live conversations mark every provider in use, not one current", () => {
+	const exports = loadExports();
+	const provider = (id) => ({
+		id,
+		name: id,
+		status: "ok",
+		account: null,
+		plan: null,
+		fallback: null,
+		balance: null,
+		windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
+		meta: {}
+	});
+	const failover = {
+		enabled: true,
+		chain: [],
+		health: [],
+		// The global marker says p1, but another conversation is on p3.
+		current: { provider: "p1", model: "m1", usage: "p1" },
+		currentSessions: [
+			{ sessionId: "chat-a", provider: "p1", model: "m1", usage: "p1", running: true, at: "2026-12-11T07:00:00.000Z" },
+			{ sessionId: "chat-b", provider: "p3", model: "m3", usage: "p3", running: false, at: "2026-12-11T06:59:00.000Z" }
+		],
+		lastDecision: null
+	};
+	const tree = renderWidgetData({ providers: [provider("p1"), provider("p2"), provider("p3")], defaultProvider: "auto", failover }, (key, params) => (params ? key + JSON.stringify(params) : key));
+	const badges = findType(tree, "span").filter((node) => node.props && typeof node.props.className === "string" && node.props.className.includes("dpu-current"));
+	assert.equal(badges.length, 2, "both providers used by a live conversation carry a marker");
+	assert.equal(badges[0].props.children, "widget.inuse");
+	assert.equal(badges[1].props.children, "widget.inuse");
+	assert.match(badges[0].props.title, /widget\.inuse\.title/, "the marker explains how many conversations use it");
+	const highlighted = findType(tree, "div").filter((node) => node.props && typeof node.props.className === "string" && node.props.className.includes("dpu-current-provider"));
+	assert.equal(highlighted.length, 2);
 });

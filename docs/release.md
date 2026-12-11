@@ -43,6 +43,7 @@ curl -s https://registry.npmmirror.com/dsh-multi-provider-usage/latest | head -c
 - npm 出现更高版本后，组件标题栏显示「新版本 vX」徽标；第一次点击进入确认态，第二次经客户端 `remote.pluginManager.updateBundle` 让 DSH 执行更新（进度事件 `plugin-manager/update-state`），成功提示刷新页面、需要重启时提示「重启后生效」，`/provider-usage` 命令打印一行提示；
 - DSH 没有该接口时，徽标打开官方插件详情页，再退回 npm 包页面；
 - 本地 `link:` 检出（开发模式）不会被插件管理器更新：宿主读取 profile 的 `dependencies` 判定安装来源，检出目录已领先运行中的宿主时显示「重启生效」，npm 领先于检出目录时显示「vX 手动更新」，两者都用即时 tooltip 给出「更新检出目录并重启 DSH」的说明，不再触发必然失败的 `updateBundle`；
+- 宿主没有报告安装来源（`managed` 为 null 或缺失：旧版插件宿主，或 profile 不可读）时显示「vX · 插件面板更新」，不再渲染必然失败的更新按钮；`updateBundle` 超过 180 秒没有回包（宿主重启、模块重载会丢掉回包）按超时处理，显示「更新失败：插件管理器没有回应」，不会永远停在「更新中」；
 - 用户实际升级仍走 DSH 插件管理器或插件市场（它们拥有 profile 的 `package.json` 与 `pnpm-lock.yaml`，单一写者不会与插件冲突）；
 - npmmirror 自动同步（分钟级）只影响国内用户手动安装的速度，不影响提示；
 - macOS app：启动时读 `/latest`，发现新版本自动安装并重启；`~/Applications/DSH Provider Usage.app` 的 Info.plist 版本应在重启后等于新版本。
