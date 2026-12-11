@@ -111,10 +111,10 @@
 	}
 
 	/**
-	 * Bottom token summary, shared by all three providers. GLM's seven-day total
-	 * wins when present; otherwise OpenCode GO / Command Code use the monthly
-	 * window's `tokensUsed`. The line matches GLM's existing bottom summary and
-	 * carries the same detailed tooltip as the old in-row metric.
+	 * Bottom token summary, shared by every provider that reports a total. GLM's
+	 * seven-day total wins when present; otherwise OpenCode GO / Command Code use
+	 * the monthly window's `tokensUsed`. The line matches GLM's existing bottom
+	 * summary and carries the same detailed tooltip as the old in-row metric.
 	 */
 	function renderTokenStats(provider) {
 		const glmText = glmStatsTokenText(provider.meta);

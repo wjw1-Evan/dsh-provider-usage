@@ -35,7 +35,7 @@ adapter 目录 → 排除同订阅 → 名字/档位相似度排序 → 每个�
 硬过滤：
 
 - 同 provider：换模型不换订阅，没意义；
-- 同用量服务商：`zai` / `zai-coding-cn` / `bigmodel` 都归 `glm`，共享额度；
+- 同用量服务商：`zai` / `zai-coding-cn` / `bigmodel` 都归 `glm`，`minimax` / `minimax-cn` 都归 `minimax`，共享额度；
 - 空 provider / 空 model；
 - 额度已花光：新鲜快照里任一窗口超限（或余额耗尽）时，整个订阅不占名额，由后面的订阅补位；`when-all-blocked` 且余额可用时例外。
 - DeepSeek 账户钱包为空：`deepseek-account` 是充值制账户，没有订阅窗口；宿主账户服务返回的钱包全部为 0 时同样不占名额（未知/读取失败不剔除）。

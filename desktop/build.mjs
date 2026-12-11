@@ -334,7 +334,7 @@ export function buildDesktopApp(options = {}) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });
-	for (const name of ["catalog.js", "common.js", "registry.js", "opencode-go.js", "command-code.js", "glm.js"]) {
+	for (const name of ["catalog.js", "common.js", "dual-host.js", "registry.js", "opencode-go.js", "command-code.js", "glm.js", "kimi.js", "minimax.js"]) {
 		copyFile(join(root, "lib", "providers", name), join(resourceDir, "lib", "providers", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers", "glm"), { recursive: true });

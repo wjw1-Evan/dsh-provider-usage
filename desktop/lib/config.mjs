@@ -10,13 +10,14 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { GLM_AUTO_REDEEM_BEFORE_OPTIONS, GLM_AUTO_REDEEM_DEFAULT_BEFORE } from "../../lib/glm-auto-redeem.js";
+import { KIMI_REGIONS, MINIMAX_REGIONS } from "../../lib/providers.js";
 import { isCredentialRefName } from "../../lib/util.js";
 import { desktopConfigPath } from "./paths.mjs";
 
 export const DESKTOP_CONFIG_VERSION = 1;
 
 /** Stable provider ids, kept in sync with lib/providers.js. */
-export const DESKTOP_PROVIDER_IDS = ["opencode-go", "command-code", "glm"];
+export const DESKTOP_PROVIDER_IDS = ["opencode-go", "command-code", "glm", "kimi", "minimax"];
 
 export const DESKTOP_DEFAULTS = Object.freeze({
 	version: DESKTOP_CONFIG_VERSION,
@@ -45,6 +46,16 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	// is simply lost, and using one cannot be undone.
 	glmResetAutoUse: true,
 	glmResetAutoUseBefore: GLM_AUTO_REDEEM_DEFAULT_BEFORE,
+	// Kimi Code
+	kimiEnabled: true,
+	kimiApiKeyEnv: "KIMI_API_KEY",
+	kimiBaseUrl: "",
+	kimiRegion: "auto",
+	// MiniMax
+	minimaxEnabled: true,
+	minimaxApiKeyEnv: "MINIMAX_API_KEY",
+	minimaxBaseUrl: "",
+	minimaxRegion: "auto",
 	// Widget behaviour
 	cacheMs: 30000,
 	refreshMs: 60000,
@@ -62,6 +73,8 @@ const BOOLEAN_KEYS = new Set([
 	"commandCodeEnabled",
 	"glmEnabled",
 	"glmResetAutoUse",
+	"kimiEnabled",
+	"minimaxEnabled",
 	"showBalances"
 ]);
 
@@ -81,6 +94,12 @@ const STRING_KEYS = new Set([
 	"glmBaseUrl",
 	"glmRegion",
 	"glmResetAutoUseBefore",
+	"kimiApiKeyEnv",
+	"kimiBaseUrl",
+	"kimiRegion",
+	"minimaxApiKeyEnv",
+	"minimaxBaseUrl",
+	"minimaxRegion",
 	"locale",
 	"panelMode"
 ]);
@@ -209,6 +228,8 @@ export function normalizeDesktopConfig(raw) {
 	const opencodeSource = normalizeString(input.opencodeGoSource, defaults.opencodeGoSource);
 	const glmRegion = normalizeString(input.glmRegion, defaults.glmRegion);
 	const glmResetAutoUseBefore = normalizeString(input.glmResetAutoUseBefore, defaults.glmResetAutoUseBefore);
+	const kimiRegion = normalizeString(input.kimiRegion, defaults.kimiRegion);
+	const minimaxRegion = normalizeString(input.minimaxRegion, defaults.minimaxRegion);
 	const locale = normalizeString(input.locale, defaults.locale);
 	const panelMode = normalizeString(input.panelMode, defaults.panelMode);
 
@@ -236,6 +257,14 @@ export function normalizeDesktopConfig(raw) {
 		glmResetAutoUseBefore: Object.prototype.hasOwnProperty.call(GLM_AUTO_REDEEM_BEFORE_OPTIONS, glmResetAutoUseBefore)
 			? glmResetAutoUseBefore
 			: defaults.glmResetAutoUseBefore,
+		kimiEnabled: typeof input.kimiEnabled === "boolean" ? input.kimiEnabled : defaults.kimiEnabled,
+		kimiApiKeyEnv: normalizeApiKeyEnvName(input.kimiApiKeyEnv, defaults.kimiApiKeyEnv),
+		kimiBaseUrl: normalizeBaseUrl(input.kimiBaseUrl, defaults.kimiBaseUrl),
+		kimiRegion: KIMI_REGIONS.includes(kimiRegion) ? kimiRegion : defaults.kimiRegion,
+		minimaxEnabled: typeof input.minimaxEnabled === "boolean" ? input.minimaxEnabled : defaults.minimaxEnabled,
+		minimaxApiKeyEnv: normalizeApiKeyEnvName(input.minimaxApiKeyEnv, defaults.minimaxApiKeyEnv),
+		minimaxBaseUrl: normalizeBaseUrl(input.minimaxBaseUrl, defaults.minimaxBaseUrl),
+		minimaxRegion: MINIMAX_REGIONS.includes(minimaxRegion) ? minimaxRegion : defaults.minimaxRegion,
 		cacheMs: normalizeInteger(input.cacheMs, defaults.cacheMs, 0, 300000),
 		refreshMs: normalizeInteger(input.refreshMs, defaults.refreshMs, 15000, 1800000),
 		providerOrder: normalizeProviderOrder(input.providerOrder),

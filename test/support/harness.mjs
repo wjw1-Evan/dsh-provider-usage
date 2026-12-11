@@ -251,6 +251,72 @@ export function glmSubscriptionFixture() {
 	};
 }
 
+/**
+ * A realistic Kimi Code quota payload: the ratio pools beside the legacy
+ * counters (numbers as strings), a 300-minute session window, and the
+ * membership level the plan badge is built from. The counters agree with the
+ * pools (87.5% of 1000 left), so either reading yields the same share.
+ */
+export function kimiFixture(overrides = {}) {
+	return {
+		usage: { limit: "1000", remaining: "740", resetTime: "2099-02-11T17:32:50.757941Z" },
+		usages: {
+			limit_5h: { used_ratio: 0.125, reset_time: "2099-02-07T12:32:50Z" },
+			limit_7d: { used_ratio: 0.26, reset_time: "2099-02-11T17:32:50Z" },
+			limit_month_total: { used_ratio: 0.5, reset_time: "2099-03-01T00:00:00Z" },
+			limit_month_code: { used_ratio: 0.2, reset_time: "2099-03-01T00:00:00Z" }
+		},
+		limits: [
+			{ window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" }, detail: { limit: "1000", remaining: "875", resetTime: "2099-02-07T12:32:50Z" } }
+		],
+		user: { membership: { level: "LEVEL_INTERMEDIATE" } },
+		version: "GOODS_VERSION_V1",
+		...overrides
+	};
+}
+
+/** 2099-01-01T00:00:00Z in epoch milliseconds: far enough ahead that a fixture window never lapses. */
+const MINIMAX_EPOCH = 4070908800000;
+
+/**
+ * A realistic MiniMax token-plan payload: the text lane (`general`) reports
+ * each window as a remaining percentage — sent as strings — while the video
+ * lane still carries prompt counts. `current_*_usage_count` is what is left.
+ */
+export function minimaxFixture(overrides = {}) {
+	return {
+		base_resp: { status_code: "0" },
+		current_subscribe_title: "Token Plan · TokenPlanPlus-年度会员",
+		current_subscribe_end_time_ts: 4102444800000,
+		model_remains: [
+			{
+				model_name: "video",
+				current_interval_total_count: 100,
+				current_interval_usage_count: 70,
+				current_interval_remaining_percent: 30,
+				start_time: MINIMAX_EPOCH,
+				end_time: MINIMAX_EPOCH + 18_000_000
+			},
+			{
+				model_name: "general",
+				current_interval_total_count: 0,
+				current_interval_usage_count: 0,
+				current_interval_remaining_percent: "96",
+				start_time: MINIMAX_EPOCH,
+				end_time: MINIMAX_EPOCH + 18_000_000,
+				current_interval_status: 1,
+				current_weekly_total_count: 0,
+				current_weekly_usage_count: 0,
+				current_weekly_remaining_percent: "99",
+				weekly_start_time: MINIMAX_EPOCH,
+				weekly_end_time: MINIMAX_EPOCH + 604_800_000,
+				current_weekly_status: 1
+			}
+		],
+		...overrides
+	};
+}
+
 /** A realistic OpenCode console usage/models payload (one GO row, one Zen row). */
 export function consoleUsageFixture() {
 	return {
@@ -305,6 +371,11 @@ export function consoleUsageFixture() {
  *   glmMonitor?: { usageDetail?: object | null, modelUsage?: object | null, subscription?: object | null } | null,
  *   glmReset?: object | null,
  *   glmResetUse?: object | null | Error,
+ *   kimi?: { cn?: object | null, intl?: object | null },
+ *   kimiError?: Error | null,
+ *   minimax?: { intl?: object | null, cn?: object | null },
+ *   minimaxError?: Error | null,
+ *   minimaxTokenPlanAbsent?: boolean,
  * }} [options]
  */
 export function installWire(options = {}) {
@@ -349,7 +420,21 @@ export function installWire(options = {}) {
 		// Using a reset card is the one POST to a vendor. An object is the
 		// envelope the endpoint answers (HTTP 200 either way); null answers the
 		// vendor's business failure; an Error makes the request fail on the wire.
-		glmResetUse: options.glmResetUse ?? null
+		glmResetUse: options.glmResetUse ?? null,
+		// Kimi Code per host: `null` is the host refusing the key (401), the
+		// only answer that sends the key on to the other host.
+		kimi: options.kimi ?? { cn: kimiFixture(), intl: null },
+		// MiniMax per host, the same answer on both quota paths; `null` refuses
+		// the key.
+		minimax: options.minimax ?? { intl: minimaxFixture(), cn: null },
+		// `kimiError` / `minimaxError` make the vendor's request fail on the wire
+		// instead (the undici "fetch failed" a network blip produces). Tests can
+		// flip both on `wire.state`.
+		kimiError: options.kimiError ?? null,
+		minimaxError: options.minimaxError ?? null,
+		// Makes every host answer the newer token-plan path with 404: the shape
+		// of an account only the older coding-plan path knows.
+		minimaxTokenPlanAbsent: options.minimaxTokenPlanAbsent ?? false
 	};
 	/** @type {Array<{ url: string, method: string, headers: Headers, body: string | null }>} */
 	const requests = [];
@@ -368,7 +453,9 @@ export function installWire(options = {}) {
 			if (state.consoleUsage === null) return jsonResponse({ _tag: "Forbidden" }, 403);
 			return jsonResponse(state.consoleUsage);
 		}
-		if (url.includes("/v1/usage")) {
+		// Anchored at the end of the path: Kimi Code's `/coding/v1/usages` also
+		// contains `/v1/usage` and must fall through to its own branch.
+		if (/\/v1\/usage(?:[?#]|$)/.test(url)) {
 			if (state.opencodeError !== null) throw state.opencodeError;
 			return jsonResponse(state.opencode, state.opencodeStatus);
 		}
@@ -415,6 +502,18 @@ export function installWire(options = {}) {
 			return state.glmResetUse === null
 				? jsonResponse({ code: 500, success: false, msg: "reset record not found" })
 				: jsonResponse(state.glmResetUse);
+		}
+		if (/api\.kimi\.(com|ai)\/.*coding\/v1\/usages/.test(url)) {
+			if (state.kimiError !== null) throw state.kimiError;
+			const fixture = state.kimi[url.includes("api.kimi.com/") ? "cn" : "intl"];
+			return fixture === null ? jsonResponse({ error: "unauthorized" }, 401) : jsonResponse(fixture);
+		}
+		if (/api\.minimax(i)?\.(io|com)\/v1\//.test(url)) {
+			if (state.minimaxError !== null) throw state.minimaxError;
+			const fixture = state.minimax[url.includes("api.minimaxi.com/") ? "cn" : "intl"];
+			if (fixture === null) return jsonResponse({ base_resp: { status_code: 1004, status_msg: "invalid api key" } }, 401);
+			if (state.minimaxTokenPlanAbsent && url.includes("/v1/token_plan/remains")) return jsonResponse({ base_resp: { status_code: 0 } }, 404);
+			if (/\/v1\/(token_plan|api\/openplatform\/coding_plan)\/remains/.test(url)) return jsonResponse(fixture);
 		}
 		throw new Error(`unexpected fetch in hermetic test: ${url}`);
 	};
@@ -686,6 +785,10 @@ export async function boot(options = {}) {
 		cacheMs: 0,
 		updateCheck: false,
 		commandCodeAuthFile: "/nonexistent/commandcode-auth.json",
+		// Kimi Code and MiniMax stay off unless a test opts in: the three older
+		// providers' fixtures and counts are what most tests assert.
+		kimiEnabled: false,
+		minimaxEnabled: false,
 		...options.config
 	};
 	host.apply(ctx, config);

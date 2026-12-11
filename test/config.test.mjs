@@ -32,6 +32,14 @@ test("the exported Config schema carries every provider knob", () => {
 		"glmRegion",
 		"glmResetAutoUse",
 		"glmResetAutoUseBefore",
+		"kimiEnabled",
+		"kimiApiKeyEnv",
+		"kimiBaseUrl",
+		"kimiRegion",
+		"minimaxEnabled",
+		"minimaxApiKeyEnv",
+		"minimaxBaseUrl",
+		"minimaxRegion",
 		"cacheMs",
 		"updateCheck",
 		"injectSessionHeader",
@@ -67,11 +75,18 @@ test("normalizers are closed sets with documented defaults", () => {
 	assert.equal(host.normalizeOpencodeGoSource("bogus"), "opencode-go");
 	assert.deepEqual(
 		host.normalizeProviderOrder(["glm", "bogus", "opencode-go", "glm"]),
-		["glm", "opencode-go", "command-code"]
+		["glm", "opencode-go", "command-code", "kimi", "minimax"]
 	);
-	assert.deepEqual(host.normalizeProviderOrder("bogus"), ["opencode-go", "command-code", "glm"]);
+	assert.deepEqual(host.normalizeProviderOrder("bogus"), ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
 	assert.equal(host.normalizeGlmRegion("bigmodel"), "bigmodel");
 	assert.equal(host.normalizeGlmRegion("bogus"), "auto");
+	assert.equal(host.normalizeKimiRegion("intl"), "intl");
+	assert.equal(host.normalizeKimiRegion("cn"), "cn");
+	assert.equal(host.normalizeKimiRegion("zai"), "auto", "another vendor's version is not a Kimi region");
+	assert.equal(host.normalizeMinimaxRegion("cn"), "cn");
+	assert.equal(host.normalizeMinimaxRegion(undefined), "auto");
+	assert.deepEqual([...host.KIMI_REGIONS], ["auto", "intl", "cn", "custom"]);
+	assert.deepEqual([...host.MINIMAX_REGIONS], ["auto", "intl", "cn", "custom"]);
 	assert.equal(host.normalizeGlmResetAutoUseBefore("24h"), "24h");
 	assert.equal(host.normalizeGlmResetAutoUseBefore("5m"), "5m");
 	assert.equal(host.normalizeGlmResetAutoUseBefore("30m"), "5m", "an unknown lead is the five-minute default");
@@ -92,5 +107,15 @@ test("the exported runtime info names the routes and command", () => {
 	assert.equal(host.PROVIDER_USAGE_INFO.settingsRoute, "/provider-usage/settings");
 	assert.equal(host.PROVIDER_USAGE_INFO.failoverRoute, "/provider-usage/failover");
 	assert.equal(host.PROVIDER_USAGE_INFO.commandName, "provider-usage");
-	assert.deepEqual(host.PROVIDER_USAGE_INFO.providerIds, ["opencode-go", "command-code", "glm"]);
+	assert.deepEqual(host.PROVIDER_USAGE_INFO.providerIds, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+});
+
+test("the two new providers are on by default with their documented regions", () => {
+	// A fresh profile shows every provider; each one that has no key yet says so
+	// on its own card until it is configured or switched off.
+	const resolved = host.Config({});
+	for (const key of ["kimiEnabled", "minimaxEnabled", "kimiRegion", "minimaxRegion", "kimiApiKeyEnv", "minimaxApiKeyEnv"]) {
+		assert.equal(unwrap(resolved[key]), { kimiEnabled: true, minimaxEnabled: true, kimiRegion: "auto", minimaxRegion: "auto", kimiApiKeyEnv: "KIMI_API_KEY", minimaxApiKeyEnv: "MINIMAX_API_KEY" }[key], key);
+	}
+	assert.throws(() => host.Config({ kimiRegion: "zai" }), /expected "auto" \| "intl" \| "cn" \| "custom"/);
 });

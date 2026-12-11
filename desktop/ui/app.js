@@ -26,12 +26,6 @@
 	const SETTINGS_STATUS = document.getElementById("settings-status");
 	const SETTINGS_PATH = document.getElementById("config-path");
 	const CREDENTIAL_LIST = document.getElementById("credential-list");
-	const PROVIDER_NOTE_OPENCODE = document.getElementById("provider-note-opencode-go");
-	const PROVIDER_NOTE_COMMAND = document.getElementById("provider-note-command-code");
-	const PROVIDER_NOTE_GLM = document.getElementById("provider-note-glm");
-	const PROVIDER_OPENCODE = document.getElementById("provider-opencode-go");
-	const PROVIDER_COMMAND = document.getElementById("provider-command-code");
-	const PROVIDER_GLM = document.getElementById("provider-glm");
 	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
 	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
 	const REFRESH_SELECT = document.getElementById("refresh-select");
@@ -46,10 +40,31 @@
 	const UPDATE_CHECK = document.getElementById("update-check");
 	const TOAST = document.getElementById("toast");
 
+	/**
+	 * The provider switches of the Settings sheet. `id` names the switch
+	 * (`provider-<id>`) and its note (`provider-note-<id>`); the other two name
+	 * the settings fields the switch and the note read.
+	 */
+	const PROVIDER_SWITCHES = [
+		{ id: "opencode-go", enabledKey: "opencodeGoEnabled", refKey: "opencodeGoApiKeyEnv" },
+		{ id: "command-code", enabledKey: "commandCodeEnabled", refKey: "commandCodeApiKeyEnv" },
+		{ id: "glm", enabledKey: "glmEnabled", refKey: "glmApiKeyEnv" },
+		{ id: "kimi", enabledKey: "kimiEnabled", refKey: "kimiApiKeyEnv" },
+		{ id: "minimax", enabledKey: "minimaxEnabled", refKey: "minimaxApiKeyEnv" }
+	].map((row) => ({
+		...row,
+		toggle: document.getElementById("provider-" + row.id),
+		note: document.getElementById("provider-note-" + row.id)
+	}));
+	// The reset-card controls follow the GLM switch alone.
+	const PROVIDER_GLM = PROVIDER_SWITCHES.find((row) => row.id === "glm").toggle;
+
 	const PROVIDER_META = [
 		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 0 },
 		{ id: "command-code", name: "Command Code", short: "CC", order: 1 },
-		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 }
+		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 },
+		{ id: "kimi", name: "Kimi Code", short: "K", order: 3 },
+		{ id: "minimax", name: "MiniMax Coding Plan", short: "MM", order: 4 }
 	];
 	const PROVIDER_INDEX = {};
 	for (const item of PROVIDER_META) PROVIDER_INDEX[item.id] = item;
@@ -127,8 +142,10 @@
 			"region.auto": "自动识别",
 			"region.zai": "国际版",
 			"region.bigmodel": "国内版",
+			"region.cn": "国内版",
+			"region.intl": "国际版",
 			"region.custom": "自定义",
-			"widget.region.title": "GLM 版本：{region}（{base}）",
+			"widget.region.title": "{provider} 版本：{region}（{base}）",
 			"widget.account.title": "当前账号：{name}",
 			"widget.tokens.metric": "Token：{v}",
 			"peak.now": "高峰中",
@@ -220,6 +237,8 @@
 			"credentials.opencodeConsole": "OpenCode 控制台令牌",
 			"credentials.commandCode": "Command Code API 密钥",
 			"credentials.glm": "GLM API 密钥",
+			"credentials.kimi": "Kimi Code API 密钥",
+			"credentials.minimax": "MiniMax API 密钥",
 			"credentials.placeholder": "输入密钥",
 			"credentials.save": "保存",
 			"credentials.clear": "清除",
@@ -338,8 +357,10 @@
 			"region.auto": "auto-detect",
 			"region.zai": "International",
 			"region.bigmodel": "China",
+			"region.cn": "China",
+			"region.intl": "International",
 			"region.custom": "Custom",
-			"widget.region.title": "GLM version: {region} ({base})",
+			"widget.region.title": "{provider} version: {region} ({base})",
 			"widget.account.title": "Active account: {name}",
 			"widget.tokens.metric": "Token: {v}",
 			"peak.now": "Peak",
@@ -431,6 +452,8 @@
 			"credentials.opencodeConsole": "OpenCode console token",
 			"credentials.commandCode": "Command Code API key",
 			"credentials.glm": "GLM API key",
+			"credentials.kimi": "Kimi Code API key",
+			"credentials.minimax": "MiniMax API key",
 			"credentials.placeholder": "Enter a key",
 			"credentials.save": "Save",
 			"credentials.clear": "Clear",
@@ -1317,28 +1340,43 @@
 		return parts.length === 0 ? planName : planName + " · " + parts.join(" · ");
 	}
 
-	/** GLM Code Plan version the card answered from ("zai" | "bigmodel" | "custom" | ""). */
-	function glmRegionKind(provider) {
-		if (!provider || provider.id !== "glm") return "";
+	/**
+	 * The vendors that sell one plan on two hosts and the short name their
+	 * version tooltip starts with.
+	 */
+	const REGION_PROVIDER_LABELS = { glm: "GLM", kimi: "Kimi", minimax: "MiniMax" };
+	/** The version kinds each vendor's adapter may report in `meta.regionKind`. */
+	const REGION_PROVIDER_KINDS = {
+		glm: ["zai", "bigmodel", "custom"],
+		kimi: ["intl", "cn", "custom"],
+		minimax: ["intl", "cn", "custom"]
+	};
+
+	/** Plan version the card answered from ("zai" | "bigmodel" | "cn" | "intl" | "custom" | ""), "" for a single-host provider. */
+	function providerRegionKind(provider) {
+		if (!provider || !Object.prototype.hasOwnProperty.call(REGION_PROVIDER_LABELS, provider.id)) return "";
 		const meta = provider.meta && typeof provider.meta === "object" ? provider.meta : {};
-		if (meta.regionKind === "zai" || meta.regionKind === "bigmodel" || meta.regionKind === "custom") return meta.regionKind;
+		// Only this vendor's own kinds: another vendor's version never reaches the card.
+		if (REGION_PROVIDER_KINDS[provider.id].indexOf(meta.regionKind) >= 0) return meta.regionKind;
+		if (provider.id !== "glm") return "";
 		const base = typeof meta.region === "string" ? meta.region.replace(/\/+$/, "") : "";
 		if (base === "https://api.z.ai") return "zai";
 		if (base === "https://open.bigmodel.cn") return "bigmodel";
 		return base === "" ? "" : "custom";
 	}
 
-	function glmRegionBase(provider) {
+	function providerRegionBase(provider) {
 		const meta = provider && provider.meta && typeof provider.meta === "object" ? provider.meta : {};
 		return typeof meta.region === "string" ? meta.region : "";
 	}
 
-	function glmRegionLabel(provider) {
-		const kind = glmRegionKind(provider);
+	function providerRegionLabel(provider) {
+		const kind = providerRegionKind(provider);
 		if (kind === "") return "";
 		const region = t("region." + kind);
-		const base = glmRegionBase(provider);
-		return base === "" ? region : t("widget.region.title", { region, base });
+		const base = providerRegionBase(provider);
+		if (base === "") return region;
+		return t("widget.region.title", { provider: REGION_PROVIDER_LABELS[provider.id], region, base });
 	}
 
 	function balanceTextOf(balance) {
@@ -1622,9 +1660,14 @@
 	}
 
 	/**
-	 * The second header line: plan name, account and the GLM version that
+	 * The second header line: plan name, account and, for a vendor that sells
+	 * one plan on two hosts (GLM, Kimi Code, MiniMax), the version that
 	 * answered. Each part carries its own instant tooltip (subscription
 	 * product/cycle/renewal, active account, host URL).
+	 *
+	 * The first part stands alone and the rest sit in one group: the stylesheet
+	 * lets a line too long for the card give way at the plan first and only
+	 * then at the account, so the version at the end is never cut off.
 	 */
 	function providerMetaLine(provider) {
 		const parts = [];
@@ -1632,14 +1675,18 @@
 		if (plan !== "") parts.push({ text: plan, tip: planTooltip(provider, plan) });
 		const account = accountNameOf(provider);
 		if (account !== "") parts.push({ text: account, tip: t("widget.account.title", { name: account }) });
-		const region = glmRegionKind(provider);
-		if (region !== "") parts.push({ text: t("region." + region), tip: glmRegionLabel(provider) });
+		const region = providerRegionKind(provider);
+		if (region !== "") parts.push({ text: t("region." + region), tip: providerRegionLabel(provider) });
 		if (parts.length === 0) return null;
 		const line = el("p", "provider-meta");
-		for (let index = 0; index < parts.length; index += 1) {
-			if (index > 0) line.appendChild(el("span", "provider-meta-sep", " · "));
-			line.appendChild(attachTip(el("span", "provider-meta-part", parts[index].text), parts[index].tip));
+		line.appendChild(attachTip(el("span", "provider-meta-part", parts[0].text), parts[0].tip));
+		if (parts.length === 1) return line;
+		const rest = el("span", "provider-meta-rest");
+		for (let index = 1; index < parts.length; index += 1) {
+			rest.appendChild(el("span", "provider-meta-sep", " · "));
+			rest.appendChild(attachTip(el("span", "provider-meta-part", parts[index].text), parts[index].tip));
 		}
+		line.appendChild(rest);
 		return line;
 	}
 
@@ -1861,10 +1908,10 @@
 	}
 
 	/**
-	 * Bottom token summary, shared by all three providers. GLM's seven-day total
-	 * wins when present; otherwise OpenCode GO / Command Code use the monthly
-	 * window's `tokensUsed`. The line matches GLM's existing bottom summary and
-	 * carries the same detailed tooltip as the old in-row metric.
+	 * Bottom token summary, shared by every provider that reports a total. GLM's
+	 * seven-day total wins when present; otherwise OpenCode GO / Command Code use
+	 * the monthly window's `tokensUsed`. The line matches GLM's existing bottom
+	 * summary and carries the same detailed tooltip as the old in-row metric.
 	 */
 	function renderTokenStats(provider) {
 		const glmText = glmStatsTokenText(provider.meta);
@@ -2383,7 +2430,9 @@
 		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
 		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
 		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
-		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" }
+		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" },
+		{ provider: "kimi", labelKey: "credentials.kimi", refKey: "kimiApiKeyEnv" },
+		{ provider: "minimax", labelKey: "credentials.minimax", refKey: "minimaxApiKeyEnv" }
 	];
 
 	function selectValue(select, value) {
@@ -2450,12 +2499,10 @@
 		if (!state.config) return;
 		const config = state.config;
 
-		PROVIDER_OPENCODE.checked = config.opencodeGoEnabled !== false;
-		PROVIDER_COMMAND.checked = config.commandCodeEnabled !== false;
-		PROVIDER_GLM.checked = config.glmEnabled !== false;
-		PROVIDER_NOTE_OPENCODE.textContent = noteFor(PROVIDER_OPENCODE.checked, config.opencodeGoApiKeyEnv);
-		PROVIDER_NOTE_COMMAND.textContent = noteFor(PROVIDER_COMMAND.checked, config.commandCodeApiKeyEnv);
-		PROVIDER_NOTE_GLM.textContent = noteFor(PROVIDER_GLM.checked, config.glmApiKeyEnv);
+		for (const row of PROVIDER_SWITCHES) {
+			row.toggle.checked = config[row.enabledKey] !== false;
+			row.note.textContent = noteFor(row.toggle.checked, config[row.refKey]);
+		}
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
@@ -2585,9 +2632,9 @@
 
 	function updateProviderNotes() {
 		if (!state.config) return;
-		PROVIDER_NOTE_OPENCODE.textContent = noteFor(PROVIDER_OPENCODE.checked, state.config.opencodeGoApiKeyEnv);
-		PROVIDER_NOTE_COMMAND.textContent = noteFor(PROVIDER_COMMAND.checked, state.config.commandCodeApiKeyEnv);
-		PROVIDER_NOTE_GLM.textContent = noteFor(PROVIDER_GLM.checked, state.config.glmApiKeyEnv);
+		for (const row of PROVIDER_SWITCHES) {
+			row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
+		}
 		syncAutoRedeemControls();
 	}
 
@@ -2650,9 +2697,6 @@
 		if (state.saving || !state.config) return;
 		const modeInput = document.querySelector('input[name="panelMode"]:checked');
 		const patch = {
-			opencodeGoEnabled: PROVIDER_OPENCODE.checked,
-			commandCodeEnabled: PROVIDER_COMMAND.checked,
-			glmEnabled: PROVIDER_GLM.checked,
 			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
 			glmResetAutoUseBefore: AUTO_REDEEM_VALUES.indexOf(AUTO_REDEEM_BEFORE.value) >= 0 ? AUTO_REDEEM_BEFORE.value : "5m",
 			refreshMs: Number(REFRESH_SELECT.value),
@@ -2661,6 +2705,7 @@
 			showBalances: SHOW_BALANCES.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
+		for (const row of PROVIDER_SWITCHES) patch[row.enabledKey] = row.toggle.checked;
 
 		state.saving = true;
 		setSettingsBusy(true);
@@ -2737,9 +2782,7 @@
 		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {
 			void checkForAppUpdate(true, { manual: true });
 		});
-		PROVIDER_OPENCODE.addEventListener("change", updateProviderNotes);
-		PROVIDER_COMMAND.addEventListener("change", updateProviderNotes);
-		PROVIDER_GLM.addEventListener("change", updateProviderNotes);
+		for (const row of PROVIDER_SWITCHES) row.toggle.addEventListener("change", updateProviderNotes);
 		AUTO_REDEEM_TOGGLE.addEventListener("change", syncAutoRedeemControls);
 
 		PROVIDERS_EL.addEventListener("click", (event) => {

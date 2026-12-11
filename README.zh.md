@@ -1,15 +1,16 @@
 # dsh-multi-provider-usage
 
-**一屏查看 OpenCode GO、Command Code 与 GLM Code Plan 的套餐用量——既是
+**一屏查看 OpenCode GO、Command Code、GLM Code Plan、Kimi Code 与 MiniMax 的套餐
+用量——既是
 [DSH](https://github.com/deepseek-ai/deepseek-harness) 侧边栏组件，也是独立的
 macOS 面板，可悬浮在窗口上方或贴在桌面。**
 
-![macOS 桌面面板：三家套餐一屏掌握](docs/desktop.png)
+![macOS 桌面面板：五家套餐一屏掌握](docs/desktop.png)
 
-这个 DSH 插件把三个服务商堆叠在同一个侧边栏组件里。它以
+这个 DSH 插件把所有服务商堆叠在同一个侧边栏组件里。它以
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
 为蓝本——同样的双端包结构、同源代理、侧边栏插槽和 Plugins 面板设置页——从单一
-服务商扩展到三个。
+服务商扩展到五个。
 
 > npm 上 `dsh-provider-usage` 已被另一个插件占用，所以包名使用
 > `dsh-multi-provider-usage`。HTTP 路由（`/provider-usage/*`）和聊天命令
@@ -20,12 +21,12 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
 `~/.dsh-provider-usage/desktop.json` 或自身环境变量读取密钥，不依赖 DSH 进程
 或凭据库（见 [macOS 桌面版](#macos-桌面版)）。同样的数字也留在 DSH 侧边栏：
 
-![侧边栏组件：三个服务商堆叠显示](docs/widget.png)
+![侧边栏组件：五个服务商堆叠显示](docs/widget.png)
 
 ## 功能
 
 
-- **一个组件，一列显示三个服务商。** 所有启用的服务商纵向排列；每家标题带最满窗口的
+- **一个组件，一列显示所有服务商。** 所有启用的服务商纵向排列；每家标题带最满窗口的
   百分比和充值余额，服务商图标在不可用（报错、禁用或状态未知）时变灰。点击某一家标题
   即可折叠/展开该家的套餐窗口、
   额度条和时间条；折叠状态本地保存，可长期只展开需要看的几家。
@@ -64,6 +65,21 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   「重置卡」自动换到第二行。悬停或点击可逐张查看授予方式与到期时刻（北京时间，UTC+8）。
   套餐徽章的 tooltip 会带上订阅产品名、计费周期和下次续费日；`TIME_LIMIT` 套餐的
   工具额度 tooltip 会列出各 MCP 工具的分项用量。
+- **Kimi Code（国内版 / 国际版）** — 5 小时、周、月三个窗口，数据来自国内站
+  （`api.kimi.com`）或国际站（`api.kimi.ai`）的 `GET /coding/v1/usages`。以接口的
+  比例池（`limit_5h`、`limit_7d`、`limit_month_total`）为准；同一窗口的旧版计数器与
+  比例池不一致时，取用量更大的那个读数。Kimi Code 在月度池里的份额
+  （`limit_month_code`）只是该池的一部分，不单独成窗。会员改版后出售的套餐没有周额度，
+  这些账号的卡片就不显示周窗口。卡片标出套餐名（`Allegretto`、`Plus` 等）和实际
+  回答的版本（「国内版 / 国际版」）；先问哪个站点与 GLM 遵循同一套双站点规则（见
+  [凭据](#凭据)），且只有被前一个站点**拒绝**的 Key 才会发给另一个站点。
+- **MiniMax Coding Plan / Token Plan（国际版 / 国内版）** — 5 小时与周两个窗口，数据
+  来自 `GET /v1/token_plan/remains`（Token Plan，各窗口以剩余百分比上报），站点不
+  认识该路径时改读旧版 Coding Plan 的
+  `GET /v1/api/openplatform/coding_plan/remains`（按提示词次数计数）。只看文本通道
+  （`general` 或套餐的文本模型），也就是编码请求实际消耗的那一路；厂商标为不包含或
+  不限量的窗口不显示。卡片标出订阅名称和实际回答的版本（「国际版 / 国内版」），站点为
+  国际版 `api.minimax.io` 或国内版 `api.minimaxi.com`。
 - **重置卡到期前自动使用（0.27.0 起）** — GLM 重置卡快到期时由插件自动用掉，不再白白
   过期。距到期不超过设定的提前量（默认 5 分钟，可选 5 分钟 / 1 小时 / 6 小时 /
   24 小时 / 3 天）时，使用到期最早的一张——每次检查最多用一张，同时到期时周卡优先——
@@ -104,8 +120,9 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   未知处理，绝不会当成 0 余额误删。
   设置页提供一枚默认开启的总开关，并只读展示当前路由、自动候选和健康状态；可选的
   `failoverAllowedProviders` 配置字段限定哪些服务商可以接管（留空 = 全部），
-  条目可以写用量服务商（`glm`、`opencode-go`、`command-code`），也可以写它旗下的
-  模型线路（`zai`、`zai-coding-cn`、`bigmodel`）：额度与凭据都按订阅算，两种写法
+  条目可以写用量服务商（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`），
+  也可以写它旗下的模型线路（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、
+  `minimax`、`minimax-cn`）：额度与凭据都按订阅算，两种写法
   等价。没有候选链需要配置；关闭后所有请求留在「模型」页选中的模型上。
   可以同时开多个对话：路由状态和模型选择写回都按会话隔离，一个对话切换不会改另一个
   对话的模型选择，也不改全局默认模型；额度冷却按订阅共享，请求在途时手动选的模型
@@ -140,13 +157,14 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   `{ success: false }`——仍会显示错误卡片，并让记住的旧数据失效。
 - **同源代理** — 浏览器只访问 `/provider-usage/usage` 和
   `/provider-usage/settings`，API Key 始终留在宿主进程。
-- **故障隔离** — 一个服务商失败不会影响另外两个；只要还有服务商成功，路由就返回
+- **故障隔离** — 一个服务商失败不会影响其他服务商；只要还有服务商成功，路由就返回
   `200`，全部失败才返回 `502`。部分接口失败时数字照常显示，但健康点变黄，悬停
   列出失败的那几个接口（瞬时失败不再列出，见上）。
 - **设置快捷入口** — 组件标题栏的「设置」按钮直接打开侧边栏「插件」中的本插件
   页面，并定位到下面的配置页。
 - **插件设置页** — 侧边栏「插件」→ 本插件卡片：启用/禁用服务商、编辑凭据引用和
-  接口地址、选择 GLM 区域（自动识别时显示推断出的版本，例如「自动识别 · 国内版」），
+  接口地址、选择 GLM、Kimi Code 与 MiniMax 的版本（自动识别时显示推断出的版本，
+  例如「自动识别 · 国内版」），
   并查看无网络请求的检测状态。保存后立即生效。每个服务商
   卡片内嵌「实时用量」：显示各额度窗口的百分比、剩余重置时间与订阅外充值余额（与
   侧边栏组件同一份数据）；每个窗口与侧边栏一样：实际用量条，以及（供应商提供
@@ -274,9 +292,11 @@ tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
 <img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
 
 **凭据** — 面板完全独立，不启动也不读取 DSH。在**设置 → 密钥**里为 OpenCode GO、
-其控制台令牌、Command Code 或 GLM 输入密钥。保存的密钥写入
+其控制台令牌、Command Code、GLM、Kimi Code 或 MiniMax 输入密钥。保存的密钥写入
 `~/.dsh-provider-usage/desktop.json`（0600；面板读取时会收紧权限），并优先于
-面板自身进程的环境变量；清除后回退到环境变量。可用
+面板自身进程的环境变量；清除后回退到环境变量。**设置 → 服务商**里的开关只隐藏
+卡片、不删除密钥；设置页保存的密钥写在该服务商配置的引用名下，而有多个约定变量名
+的服务商会标出实际生效的那一个（例如「当前来自环境变量 MINIMAX_CN_API_KEY」）。可用
 `DSH_PROVIDER_USAGE_HOME` 迁移面板的设置与日志。登录项由 launchd 启动，读取
 同一个文件，因此保存的密钥在登录后可用。
 
@@ -324,11 +344,24 @@ node desktop/cli.mjs run       # 构建并用独立的设置目录启动
 | OpenCode GO | `OPENCODE_GO_API_KEY` | `opencodeGoApiKeyEnv` → `dsh-opencode-go` 当前账号引用（仅当该条目启用）→ `OPENCODE_GO_API_KEY` → `OPENCODE_API_KEY` | `GET {baseUrl}/v1/usage` |
 | Command Code | `COMMANDCODE_API_KEY` | `commandCodeApiKeyEnv` → `COMMANDCODE_API_KEY` → CLI 登录文件 | `~/.commandcode/auth.json` 中的 `apiKey` |
 | GLM Code Plan | `ZAI_API_KEY` | `glmApiKeyEnv` → `ZAI_CODING_CN_API_KEY` → `ZAI_API_KEY` → `ZHIPU_API_KEY` → `GLM_API_KEY` → `BIGMODEL_API_KEY` | — |
+| Kimi Code | `KIMI_API_KEY` | `kimiApiKeyEnv` → `KIMI_API_KEY` | — |
+| MiniMax Coding Plan | `MINIMAX_API_KEY` | `minimaxApiKeyEnv` → `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY` → `MINIMAX_API_TOKEN` | — |
 
 **国内 / 国际 Key 同时存在时**：默认的 `glmApiKeyEnv` 只是占位，插件优先使用
 Models 里 GLM 模型线路所用的凭据（`zai-coding-cn` → 国内版，`zai` → 国际版），
 再按上表的国内优先顺序解析；只有在设置里显式指定的引用名才优先于模型线路。设置页
 会在凭据名后标出「跟随模型线路」，便于确认这次读到的是哪一把 Key。
+
+**Kimi Code 与 MiniMax** 对各自的线路遵循同一规则（`kimi-coding` → 国内站
+`api.kimi.com`；`minimax` → 国际站 `api.minimax.io`，`minimax-cn` → 国内站
+`api.minimaxi.com`）：模型线路所用的凭据优先，设置里显式指定的引用名更优先，上表
+里的约定变量名是最后兜底。两家的套餐都分国内站与国际站，一边签发的 Key 会被另一边
+拒绝，所以 `auto` 先问模型线路（没有线路时按凭据名）指向的那个站点，并且**只有被该
+站点拒绝**（`401`/`403`）的 Key 才会发给另一个站点；站点在网络上失败或返回里没有
+额度时读取直接结束，因为 Key 并没有被正常询问。`kimiRegion` / `minimaxRegion` 可以
+固定只问一个站点（`intl`、`cn`），另一个站点永远不会被联系。Kimi Code 只用 API Key
+读取：Kimi CLI 的登录文件里是一个短时效的 OAuth token，使用它需要刷新并写回，插件
+不会读取也不会改动它。
 
 在「插件 → dsh-multi-provider-usage → 设置」或自动生成的「设置 → 插件 →
 插件配置」里填写引用名（例如 `OPENCODE_GO_API_KEY`），真正的密钥保存在 DSH
@@ -391,6 +424,13 @@ OpenCode 那样分叉：缺少 `COMMANDCODE_API_KEY` 且没有 `~/.commandcode/a
   `null` 并带 `meta.balanceMissing: true`，标题栏显示灰色「无充值额度」（接口
   真的返回 0 时仍显示 `$0.00`）。
 
+**Kimi Code 与 MiniMax 卡片**的 `meta` 带 `region`（实际回答的站点）、
+`regionKind`（`cn`、`intl` 或 `custom`）；`auto` 模式下如果由线路或凭据名决定了先问
+哪个套餐，还会有 `meta.regionHint` 与 `meta.regionHintFrom`（`route:kimi-coding`、
+`credential` 等）；MiniMax 另带 `meta.quotaEndpoint`（`token-plan` 或
+`coding-plan`）。两个站点都拒绝 Key 时，错误信息分别列出两个站点的返回，`meta.attempts`
+逐个记录；先问的站点在网络上失败时错误标记为 `transient`，且不会联系第二个站点。
+
 **接口级失败与周期（0.8.7 起）**：Command Code 用 HTTP 200 + `{ success: false }`
 信封表达限流/权限等失败，现在会被识别成错误并把信封里的原因带进消息（以前会被当成
 有效数据，最后只剩一句 `no usable quota windows`）。`/alpha/billing/subscriptions`
@@ -445,6 +485,8 @@ GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成
 | OpenCode GO | `rolling`、`weekly`、`monthly` | 5 小时、7 天、约 30 天 |
 | Command Code | `five-hour`、`weekly`、`monthly` | 5 小时、7 天、真实账单周期 |
 | GLM Code Plan | `five-hour`、`weekly`、`mcp` | 5 小时、7 天、月度 |
+| Kimi Code | `five-hour`、`weekly`、`monthly` | 5 小时、7 天、约 30 天 |
+| MiniMax Coding Plan | `five-hour`、`weekly` | 5 小时、7 天 |
 
 百分比表示**已使用**比例，显示时限制在 `[0, 100]`。Command Code 的月套餐条只用
 **套餐额度池**：`summary.totalMonthlyCredits / 套餐总额`（套餐总额未知时退回
@@ -546,17 +588,32 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `glmRegion` | `"auto"` | `auto`、`zai`、`bigmodel`、`custom` |
 | `glmResetAutoUse` | `true` | GLM 重置卡到期前自动使用 |
 | `glmResetAutoUseBefore` | `"5m"` | 距到期多久时用卡：`5m`、`1h`、`6h`、`24h`、`72h` |
+| `kimiEnabled` | `true` | 显示 Kimi Code |
+| `kimiApiKeyEnv` | `"KIMI_API_KEY"` | 凭据引用 |
+| `kimiBaseUrl` | `""` | 可选接口地址覆盖：站点、`/coding` 或 `/coding/v1` |
+| `kimiRegion` | `"auto"` | `auto`、`intl`、`cn`、`custom` |
+| `minimaxEnabled` | `true` | 显示 MiniMax Coding Plan |
+| `minimaxApiKeyEnv` | `"MINIMAX_API_KEY"` | 凭据引用 |
+| `minimaxBaseUrl` | `""` | 可选接口地址覆盖：站点，可带 `/v1` 结尾 |
+| `minimaxRegion` | `"auto"` | `auto`、`intl`、`cn`、`custom` |
 | `cacheMs` | `30000` | 单个服务商的宿主缓存 TTL |
 | `updateCheck` | `true` | npm 新版本提示（24 小时） |
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |
-| `providerOrder` | 三个 id 全集 | 组件中的显示顺序；在插件设置里拖动卡片调整 |
+| `providerOrder` | 全部服务商 id | 组件中的显示顺序；在插件设置里拖动卡片调整 |
 | `failoverEnabled` | `true` | 额度或凭据失败时切换到其他服务商/模型 |
-| `failoverAllowedProviders` | `[]` | 允许接管的服务商：用量 id（`glm`、`opencode-go`、`command-code`）或该订阅的模型线路（`zai`、`zai-coding-cn`、`bigmodel`）；空 = 所有发现的服务商 |
+| `failoverAllowedProviders` | `[]` | 允许接管的服务商：用量 id（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`）或该订阅的模型线路（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、`minimax`、`minimax-cn`）；空 = 所有发现的服务商 |
 | `failoverSyncSelection` | `true` | 自动切换后，会话的模型选择跟随切换到备用线路（主线路恢复时切回）；手动选择的模型始终优先。关闭后保持模型选择器不变 |
 
 `glmRegion: "custom"` 必须提供 `glmBaseUrl`；`auto` 先探测 Models 中 GLM
 模型线路对应的版本（`zai-coding-cn` → `https://open.bigmodel.cn`，`zai` →
 `https://api.z.ai`），再用另一个版本兜底，组件会标出实际回答的版本。
+
+`kimiRegion` 与 `minimaxRegion` 的规则相同，只是版本是 `intl` / `cn` 而不是
+`zai` / `bigmodel`：`auto` 先问该服务商模型线路指向的站点（`kimi-coding` →
+`api.kimi.com`，`minimax` → `api.minimax.io`，`minimax-cn` → `api.minimaxi.com`），
+固定版本时只问该站点，`custom` 需要提供 `kimiBaseUrl` / `minimaxBaseUrl`。两个
+服务商默认启用，在配置密钥或关闭之前，卡片会提示缺少哪个变量（例如
+「Kimi Code: no API key (set KIMI_API_KEY)」）。
 
 ## HTTP API
 
@@ -564,15 +621,15 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 
 `?refresh=1`（或 `?force=1`）绕过宿主缓存。
 
-**200** 且 `providers: []`、`enabled: []` 表示三个服务商都被禁用（这是配置状态，
+**200** 且 `providers: []`、`enabled: []` 表示所有服务商都被禁用（这是配置状态，
 组件显示本地化的空态提示）；**502** 表示服务商存在但全部读取失败，响应体仍带每个
 服务商的错误信息。
 
 ```json
 {
   "ok": true,
-  "enabled": ["opencode-go", "command-code", "glm"],
-  "providerOrder": ["opencode-go", "command-code", "glm"],
+  "enabled": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
+  "providerOrder": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
   "providers": [
     {
       "id": "opencode-go",
@@ -647,12 +704,14 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
   "revision": 0,
   "value": { "opencodeGoEnabled": true },
   "detection": {
-    "providerOrder": ["opencode-go", "command-code", "glm"],
-    "enabled": ["opencode-go", "command-code", "glm"],
+    "providerOrder": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
+    "enabled": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
     "providers": {
       "opencode-go": { "configured": true, "entryFound": false, "fallback": { "...": "..." } },
       "command-code": { "configured": true, "source": "auth-file" },
-      "glm": { "configured": true, "region": "auto", "regionHint": "bigmodel", "regionHintFrom": "route:zai-coding-cn" }
+      "glm": { "configured": true, "region": "auto", "regionHint": "bigmodel", "regionHintFrom": "route:zai-coding-cn" },
+      "kimi": { "configured": false, "credentialRef": "KIMI_API_KEY", "region": "auto" },
+      "minimax": { "configured": true, "credentialRef": "MINIMAX_CN_API_KEY", "credentialSource": "route", "region": "auto", "regionHint": "cn", "regionHintFrom": "route:minimax-cn" }
     }
   }
 }
@@ -663,6 +722,8 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 ### `POST /provider-usage/settings`
 
 只接受上表中的字段，其他字段会被忽略。并发修改时 `expectedRevision` 会触发 `409`。
+`providerOrder` 只列出部分服务商时，它们排在前面、其余追加在后，所以 Kimi Code 与
+MiniMax 出现之前保存的顺序仍然包含全部服务商。
 
 ```json
 {
@@ -678,7 +739,7 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 | 端 | 文件 | 职责 |
 |---|---|---|
 | 宿主（Node） | `lib/index.js` | 公开入口；再导出配置 schema 与服务商注册表，其余实现拆分到 `lib/host/*`（common、normalize、probe、registry、usage、render、routes、apply） |
-| 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 三个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、registry、opencode-go、command-code、glm）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants） |
+| 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 五个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、dual-host、registry、opencode-go、command-code、kimi、minimax）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants）。GLM、Kimi Code 与 MiniMax 共用的「双站点读取」在 `dual-host.js`：先问哪个站点，以及只有被拒绝的 Key 才会转到另一个站点 |
 | 切换引擎 | `lib/failover.js` | 零配置额度用尽切换；barrel，实体在 `lib/failover/*`（constants、routes、health、selection、model-info、stream、util，以及 `install/` 下的 state、session、health-writes、discovery、stream、listeners、status） |
 | 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status；barrel，实体在 `lib/opencode-console/*`（constants、http、url、numeric、store、credentials、status、balance、usage） |
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
@@ -721,11 +782,11 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 ```
 
 测试是封闭的：伪造 `globalThis.fetch` + stub Cordis 上下文，不访问网络、不使用真实
-密钥。覆盖 schema、三个适配器、OpenCode GO 服务集成/回退、聚合与故障隔离、缓存、
+密钥。覆盖 schema、每个适配器、OpenCode GO 服务集成/回退、聚合与故障隔离、缓存、
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 611 个测试（其中 161 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
+调用 macOS API。共 693 个测试（其中 158 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

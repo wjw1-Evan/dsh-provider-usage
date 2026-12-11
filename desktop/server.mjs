@@ -42,7 +42,7 @@ import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/
 import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath, glmAutoRedeemJournalPath } from "./lib/paths.mjs";
 import { readRuntime } from "./lib/runtime.mjs";
 import { createGlmAutoRedeem, createGlmAutoRedeemJournal, glmAutoRedeemBeforeMs } from "../lib/glm-auto-redeem.js";
-import { GLM_KNOWN_REFS } from "../lib/providers.js";
+import { GLM_KNOWN_REFS, KIMI_KNOWN_REFS, MINIMAX_KNOWN_REFS } from "../lib/providers.js";
 import { isCredentialRefName, uniqueStrings } from "../lib/util.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
@@ -61,7 +61,20 @@ const CREDENTIAL_PROVIDERS = {
 	"opencode-go": (config) => config.opencodeGoApiKeyEnv,
 	"opencode-console": (config) => config.opencodeConsoleApiKeyEnv,
 	"command-code": (config) => config.commandCodeApiKeyEnv,
-	"glm": (config) => config.glmApiKeyEnv
+	glm: (config) => config.glmApiKeyEnv,
+	kimi: (config) => config.kimiApiKeyEnv,
+	minimax: (config) => config.minimaxApiKeyEnv
+};
+
+/**
+ * The other credential names a vendor's reader falls back to, in its order.
+ * A row reports the key the card really reads, so a machine that only carries
+ * e.g. the China plan's `MINIMAX_CN_API_KEY` reads as configured, not missing.
+ */
+const CREDENTIAL_FALLBACK_REFS = {
+	glm: GLM_KNOWN_REFS,
+	kimi: KIMI_KNOWN_REFS,
+	minimax: MINIMAX_KNOWN_REFS
 };
 
 const MIME_TYPES = {
@@ -218,7 +231,8 @@ export function createDesktopServer(options = {}) {
 	/**
 	 * Presence and source of each editable key, never its value. "override"
 	 * means the key is stored in desktop.json; "env" means it comes from the
-	 * process environment.
+	 * process environment. A vendor with several documented names reports the
+	 * one that answers, in the same order its reader tries them.
 	 * @param {ReturnType<typeof load>["config"]} config
 	 */
 	function credentialStatuses(config) {
@@ -226,11 +240,15 @@ export function createDesktopServer(options = {}) {
 		/** @type {Record<string, { ref: string, configured: boolean, source: string | null }>} */
 		const credentials = {};
 		for (const [provider, refFor] of Object.entries(CREDENTIAL_PROVIDERS)) {
-			const ref = refFor(config);
-			const valid = isCredentialRefName(ref);
-			const described = valid ? resolver.describe([ref]) : { configured: false, source: null };
+			const configured = refFor(config);
+			const valid = isCredentialRefName(configured);
+			const refs = valid
+				? uniqueStrings([configured, ...(CREDENTIAL_FALLBACK_REFS[provider] ?? [])]).filter(isCredentialRefName)
+				: [];
+			const described = refs.length > 0 ? resolver.describe(refs) : { configured: false, ref: null, source: null };
 			credentials[provider] = {
-				ref: valid ? ref : "",
+				// The name that answers, or the configured one when none does.
+				ref: described.configured === true ? described.ref : (valid ? configured : ""),
 				configured: described.configured === true,
 				source: described.configured === true ? described.source ?? null : null
 			};

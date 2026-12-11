@@ -1,8 +1,8 @@
 	function updateProviderNotes() {
 		if (!state.config) return;
-		PROVIDER_NOTE_OPENCODE.textContent = noteFor(PROVIDER_OPENCODE.checked, state.config.opencodeGoApiKeyEnv);
-		PROVIDER_NOTE_COMMAND.textContent = noteFor(PROVIDER_COMMAND.checked, state.config.commandCodeApiKeyEnv);
-		PROVIDER_NOTE_GLM.textContent = noteFor(PROVIDER_GLM.checked, state.config.glmApiKeyEnv);
+		for (const row of PROVIDER_SWITCHES) {
+			row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
+		}
 		syncAutoRedeemControls();
 	}
 

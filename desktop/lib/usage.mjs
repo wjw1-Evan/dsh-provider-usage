@@ -25,6 +25,8 @@ import { createCredentialResolver } from "./credentials.mjs";
 import { normalizeDesktopConfig } from "./config.mjs";
 import {
 	GLM_KNOWN_REFS,
+	KIMI_KNOWN_REFS,
+	MINIMAX_KNOWN_REFS,
 	PROVIDER_IDS,
 	PROVIDERS,
 	ProviderError,
@@ -32,6 +34,8 @@ import {
 	providerInfo,
 	readCommandCode,
 	readGlm,
+	readKimi,
+	readMinimax,
 	readOpencodeGo
 } from "../../lib/providers.js";
 import { isCredentialRefName, uniqueStrings } from "../../lib/util.js";
@@ -95,6 +99,12 @@ function providerCacheKey(id, config) {
 			credentials
 		].join("|");
 	}
+	if (id === "kimi" || id === "minimax") {
+		// No DSH model routes in this process: the ref, the base URL and the
+		// region setting are the whole identity.
+		return [id, config[id + "ApiKeyEnv"], config[id + "BaseUrl"], config[id + "Region"], credentials].join("|");
+	}
+	if (id !== "glm") return [id, credentials].join("|");
 	return [
 		"glm",
 		config.glmApiKeyEnv,
@@ -213,11 +223,38 @@ function readGlmForDesktop({ config, resolveCredential, fetchImpl }) {
 	});
 }
 
+/**
+ * Kimi Code and MiniMax share one desktop reader shape: without DSH model
+ * routes the configured ref comes first and the vendor's other documented
+ * names answer after it.
+ * @param {"kimi" | "minimax"} vendor
+ * @param {(input: object) => Promise<any>} read
+ * @param {string[]} knownRefs
+ * @returns {(input: { config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }) => Promise<any>}
+ */
+function twoHostReaderForDesktop(vendor, read, knownRefs) {
+	return ({ config, resolveCredential, fetchImpl }) => {
+		const refs = uniqueStrings([config[vendor + "ApiKeyEnv"], ...knownRefs]).filter(isCredentialRefName);
+		return read({
+			config: {
+				apiKeyEnv: config[vendor + "ApiKeyEnv"],
+				baseUrl: config[vendor + "BaseUrl"],
+				region: config[vendor + "Region"]
+			},
+			refs,
+			resolveCredential,
+			fetchImpl
+		});
+	};
+}
+
 /** Adapters keyed by provider id; injectable for offline tests. */
 export const DEFAULT_DESKTOP_READERS = {
 	"opencode-go": readOpencodeGoForDesktop,
 	"command-code": readCommandCodeForDesktop,
-	glm: readGlmForDesktop
+	glm: readGlmForDesktop,
+	kimi: twoHostReaderForDesktop("kimi", readKimi, KIMI_KNOWN_REFS),
+	minimax: twoHostReaderForDesktop("minimax", readMinimax, MINIMAX_KNOWN_REFS)
 };
 
 /**
@@ -228,7 +265,8 @@ function isEnabled(id, config) {
 	if (id === "opencode-go") return config.opencodeGoEnabled === true;
 	if (id === "command-code") return config.commandCodeEnabled === true;
 	if (id === "glm") return config.glmEnabled === true;
-	return false;
+	if (id === "kimi") return config.kimiEnabled === true;
+	return id === "minimax" && config.minimaxEnabled === true;
 }
 
 /**

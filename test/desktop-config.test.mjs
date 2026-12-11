@@ -64,7 +64,7 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	assert.equal(defaults.refreshMs, DESKTOP_DEFAULTS.refreshMs);
 	assert.equal(defaults.cacheMs, DESKTOP_DEFAULTS.cacheMs);
 	assert.equal(defaults.panelMode, "floating");
-	assert.deepEqual(defaults.providerOrder, ["opencode-go", "command-code", "glm"]);
+	assert.deepEqual(defaults.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
 	assert.deepEqual(defaults.credentials, {});
 
 	const normalized = normalizeDesktopConfig({
@@ -86,11 +86,58 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	assert.equal(normalized.locale, "auto");
 	assert.equal(normalized.glmRegion, "auto");
 	assert.equal(normalized.opencodeGoSource, "builtin");
-	assert.deepEqual(normalized.providerOrder, ["glm", "opencode-go", "command-code"]);
+	assert.deepEqual(normalized.providerOrder, ["glm", "opencode-go", "command-code", "kimi", "minimax"]);
 	assert.equal(normalized.opencodeGoBaseUrl, "https://example.com");
 	assert.equal(normalized.glmBaseUrl, "https://glm.example");
 	assert.equal(normalized.showBalances, false);
 	assert.deepEqual(normalized.credentials, { OPENCODE_GO_API_KEY: "secret" });
+});
+
+test("the Kimi Code and MiniMax settings are on by default and closed sets", () => {
+	const defaults = normalizeDesktopConfig({});
+	assert.equal(defaults.kimiEnabled, true, "a fresh profile shows every provider");
+	assert.equal(defaults.kimiApiKeyEnv, "KIMI_API_KEY");
+	assert.equal(defaults.kimiBaseUrl, "");
+	assert.equal(defaults.kimiRegion, "auto");
+	assert.equal(defaults.minimaxEnabled, true);
+	assert.equal(defaults.minimaxApiKeyEnv, "MINIMAX_API_KEY");
+	assert.equal(defaults.minimaxBaseUrl, "");
+	assert.equal(defaults.minimaxRegion, "auto");
+
+	const normalized = normalizeDesktopConfig({
+		kimiEnabled: "false",
+		kimiApiKeyEnv: "not a ref",
+		kimiBaseUrl: "http://api.kimi.example",
+		kimiRegion: "bigmodel",
+		minimaxEnabled: false,
+		minimaxApiKeyEnv: "MINIMAX_CN_API_KEY",
+		minimaxBaseUrl: "https://api.minimax.example/v1/",
+		minimaxRegion: "cn"
+	});
+	assert.equal(normalized.kimiEnabled, true, "only a real boolean turns the switch");
+	assert.equal(normalized.kimiApiKeyEnv, "KIMI_API_KEY", "a pasted secret is dropped");
+	assert.equal(normalized.kimiBaseUrl, "", "a plain-http remote host is dropped");
+	assert.equal(normalized.kimiRegion, "auto", "another vendor's version is not a Kimi region");
+	assert.equal(normalized.minimaxEnabled, false);
+	assert.equal(normalized.minimaxApiKeyEnv, "MINIMAX_CN_API_KEY");
+	assert.equal(normalized.minimaxBaseUrl, "https://api.minimax.example/v1");
+	assert.equal(normalized.minimaxRegion, "cn");
+
+	// The settings API can turn either provider off and pin its version.
+	const next = applyDesktopSettings(defaults, {
+		kimiEnabled: false,
+		kimiRegion: "intl",
+		kimiBaseUrl: "https://proxy.example/kimi",
+		minimaxEnabled: false,
+		minimaxRegion: "custom",
+		minimaxBaseUrl: "https://proxy.example/minimax"
+	});
+	assert.equal(next.kimiEnabled, false);
+	assert.equal(next.kimiRegion, "intl");
+	assert.equal(next.kimiBaseUrl, "https://proxy.example/kimi");
+	assert.equal(next.minimaxEnabled, false);
+	assert.equal(next.minimaxRegion, "custom");
+	assert.equal(next.minimaxBaseUrl, "https://proxy.example/minimax");
 });
 
 test("settings patches are whitelisted and credentials are never writable through the API", () => {

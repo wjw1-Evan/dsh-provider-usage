@@ -14,7 +14,8 @@ import {
 	installFailover,
 	normalizeFailoverConfig,
 	providerAllowed,
-	routeKey
+	routeKey,
+	usageProviderFor
 } from "../lib/failover.js";
 
 const T0 = 1_000_000;
@@ -465,6 +466,44 @@ test("edge: discovery never fills the chain with one subscription twice", async 
 	assert.equal(status.auto, true);
 	assert.deepEqual(status.chain.map((route) => route.usage), ["glm", "p4", "p5", "p6"]);
 	assert.deepEqual(routes(h), ["zai/glm-5.3-flash"]);
+});
+
+test("edge: Kimi Code and MiniMax routes gate on their own plan and never repeat a subscription", async () => {
+	// DSH's catalog names kimi-coding, minimax and minimax-cn. The two MiniMax
+	// routes drain one plan, so automatic discovery keeps one of them (the one
+	// the catalog lists first, as with zai / zai-coding-cn / bigmodel), and
+	// Kimi Code ranks ahead of MiniMax.
+	const h = harness({
+		config: { failoverEnabled: true },
+		providers: ["minimax-cn", "kimi-coding", "minimax", "p4"],
+		models: {
+			"minimax-cn": ["MiniMax-M2"],
+			"kimi-coding": ["kimi-k2.7-code"],
+			minimax: ["MiniMax-M2.5"],
+			p4: ["other-x"]
+		}
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	const status = h.failover.getStatus();
+	assert.deepEqual(status.chain.map((route) => route.provider + "/" + route.model), [
+		"kimi-coding/kimi-k2.7-code",
+		"minimax-cn/MiniMax-M2",
+		"p4/other-x"
+	]);
+	assert.deepEqual(status.chain.map((route) => route.usage), ["kimi", "minimax", "p4"]);
+	// The first candidate answered, so the request never went further.
+	assert.deepEqual(routes(h), ["kimi-coding/kimi-k2.7-code"]);
+});
+
+test("edge: the two new vendors' routes map to their own usage card", () => {
+	assert.equal(usageProviderFor("kimi-coding"), "kimi");
+	assert.equal(usageProviderFor("kimi"), "kimi");
+	assert.equal(usageProviderFor("minimax"), "minimax");
+	assert.equal(usageProviderFor("minimax-cn"), "minimax", "both MiniMax hosts drain one plan");
+	assert.equal(usageProviderFor("some-other-provider"), "some-other-provider", "an unknown provider is its own usage id");
+	assert.equal(usageProviderFor("constructor"), "constructor", "an inherited member is not an alias");
+	assert.equal(usageProviderFor(""), "");
+	assert.equal(usageProviderFor(42), "");
 });
 
 test("edge: an exhausted subscription is not a candidate and leaves the published chain", async () => {

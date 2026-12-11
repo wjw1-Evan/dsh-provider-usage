@@ -510,7 +510,11 @@ test("the settings page renders live usage in every provider card", () => {
 		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
 		glmEnabled: true,
 		glmApiKeyEnv: "ZAI_API_KEY",
-		providerOrder: ["opencode-go", "command-code", "glm"]
+		kimiEnabled: true,
+		kimiApiKeyEnv: "KIMI_API_KEY",
+		minimaxEnabled: true,
+		minimaxApiKeyEnv: "MINIMAX_API_KEY",
+		providerOrder: ["opencode-go", "command-code", "glm", "kimi", "minimax"]
 	};
 	const usage = {
 		phase: "ready",
@@ -526,7 +530,17 @@ test("the settings page renders live usage in every provider card", () => {
 					meta: {}
 				},
 				{ id: "command-code", name: "Command Code", status: "error", error: "Command Code 500: boom", windows: [], meta: null },
-				{ id: "glm", name: "GLM Code Plan", status: "ok", balance: null, windows: [], meta: { balanceMissing: true } }
+				{ id: "glm", name: "GLM Code Plan", status: "ok", balance: null, windows: [], meta: { balanceMissing: true } },
+				{
+					id: "kimi",
+					name: "Kimi Code",
+					status: "ok",
+					plan: { name: "Allegretto" },
+					balance: null,
+					windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12.5, status: "ok", resetsAt: null, windowMs: null }],
+					meta: { region: "https://api.kimi.com", regionKind: "cn" }
+				},
+				{ id: "minimax", name: "MiniMax Coding Plan", status: "error", code: "no-credential", error: "MiniMax Coding Plan: no API key (set MINIMAX_API_KEY, or MINIMAX_CN_API_KEY / MINIMAX_API_TOKEN)", windows: [], meta: null }
 			]
 		},
 		error: null
@@ -540,10 +554,12 @@ test("the settings page renders live usage in every provider card", () => {
 	react.seed(5, usage);
 
 	const tree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
-	assert.equal((tree.match(/"key":"usage"/g) ?? []).length, 3, "each provider card embeds a usage section");
+	assert.equal((tree.match(/"key":"usage"/g) ?? []).length, 5, "each provider card embeds a usage section");
 	assert.match(tree, /"provider":\{"id":"opencode-go"/, "the OpenCode GO card gets its usage slice");
 	assert.match(tree, /"provider":\{"id":"command-code"/, "the Command Code card gets its usage slice");
 	assert.match(tree, /"provider":\{"id":"glm"/, "the GLM card gets its usage slice");
+	assert.match(tree, /"provider":\{"id":"kimi"/, "the Kimi Code card gets its usage slice");
+	assert.match(tree, /"provider":\{"id":"minimax"/, "the MiniMax card gets its usage slice");
 	assert.match(tree, /"balance":\{"amount":0\.5/, "the balance reaches the section");
 	assert.match(tree, /Command Code 500: boom/, "the failed provider reaches the section");
 	assert.match(tree, /cfg\.usage\.refresh/, "a refresh control is present");
@@ -814,6 +830,163 @@ test("both locales name the two GLM Code Plan versions", () => {
 	assert.equal(tables.zh["region.bigmodel"], "国内版");
 	assert.equal(tables.en["region.zai"], "International");
 	assert.equal(tables.en["region.bigmodel"], "China");
+});
+
+test("both locales name the Kimi Code and MiniMax plans and their two versions", () => {
+	const locales = [];
+	loadExports().apply({
+		effect: (fn) => fn(),
+		locale: { register: (_ns, tables) => { locales.push(tables); return () => {}; } },
+		slots: { inject: (_name, callback) => { callback(); }, register: () => () => {} }
+	});
+	const tables = locales[0];
+	for (const key of [
+		"provider.kimi",
+		"provider.minimax",
+		"region.cn",
+		"region.intl",
+		"cfg.kimi.region",
+		"cfg.kimi.region.auto",
+		"cfg.kimi.region.intl",
+		"cfg.kimi.region.cn",
+		"cfg.kimi.region.custom",
+		"cfg.minimax.region",
+		"cfg.minimax.region.auto",
+		"cfg.minimax.region.intl",
+		"cfg.minimax.region.cn",
+		"cfg.minimax.region.custom"
+	]) {
+		assert.ok(tables.zh[key], `zh ${key} exists`);
+		assert.ok(tables.en[key], `en ${key} exists`);
+	}
+	assert.equal(tables.zh["region.cn"], "国内版");
+	assert.equal(tables.zh["region.intl"], "国际版");
+	assert.equal(tables.en["region.cn"], "China");
+	assert.equal(tables.en["region.intl"], "International");
+	// Each auto option says which host it asks first: the two vendors start on
+	// opposite sides.
+	assert.match(tables.zh["cfg.kimi.region.auto"], /国内版.*国际版/);
+	assert.match(tables.zh["cfg.minimax.region.auto"], /国际版.*国内版/);
+	assert.match(tables.en["cfg.kimi.region.auto"], /^Auto \(China → international\)$/);
+	assert.match(tables.en["cfg.minimax.region.auto"], /^Auto \(international → China\)$/);
+	assert.match(tables.zh["cfg.kimi.region.cn"], /api\.kimi\.com$/);
+	assert.match(tables.en["cfg.kimi.region.intl"], /api\.kimi\.ai$/);
+	assert.match(tables.zh["cfg.minimax.region.cn"], /api\.minimaxi\.com$/);
+	assert.match(tables.en["cfg.minimax.region.intl"], /api\.minimax\.io$/);
+	// The version tooltip names the vendor it belongs to, never GLM's.
+	assert.equal(tables.zh["widget.region.title"], "{provider} 版本：{region}（{base}）");
+	assert.equal(tables.en["widget.region.title"], "{provider} version: {region} ({base})");
+	assert.match(tables.zh["cfg.summary"], /Kimi Code/);
+	assert.match(tables.zh["cfg.summary"], /MiniMax/);
+});
+
+test("the Kimi Code and MiniMax cards name the plan version that answered and carry their own mark", () => {
+	const exports = loadExports();
+	const tt = (key, params) => (params ? key + ":" + JSON.stringify(params) : key);
+	const render = (id, name, meta) => {
+		react.reset();
+		react.seed(0, {
+			providers: [{
+				id,
+				name,
+				status: "ok",
+				account: null,
+				plan: null,
+				fallback: null,
+				balance: null,
+				windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12, status: "ok", resetsAt: null, windowMs: null }],
+				meta
+			}],
+			defaultProvider: "auto"
+		});
+		react.seed(1, null);
+		react.seed(2, 0);
+		react.seed(3, new Set());
+		react.seed(4, {});
+		const widget = exports.Widget({ wide: true, t: tt });
+		const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
+		return JSON.stringify(providers.props.children[0]);
+	};
+
+	const kimi = render("kimi", "Kimi Code", { region: "https://api.kimi.com", regionKind: "cn" });
+	assert.match(kimi, /"className":"dpu-provider-logo dpu-logo-kimi","aria-hidden":"true","children":"K"/, "the Kimi mark is its own initial");
+	assert.match(kimi, /"children":"region\.cn"/, "the China version is badged");
+	// The tooltip is a string inside the serialised tree, so its quotes are escaped.
+	assert.match(kimi, /widget\.region\.title:\{\\"provider\\":\\"Kimi\\",\\"region\\":\\"region\.cn\\",\\"base\\":\\"https:\/\/api\.kimi\.com\\"\}/, "the tooltip names the vendor, the version and the host");
+	assert.doesNotMatch(kimi, /region\.(zai|bigmodel)/, "a GLM version never reaches a Kimi card");
+
+	const minimax = render("minimax", "MiniMax Coding Plan", { region: "https://api.minimax.io", regionKind: "intl" });
+	assert.match(minimax, /"className":"dpu-provider-logo dpu-logo-minimax","aria-hidden":"true","children":"MM"/);
+	assert.match(minimax, /"children":"region\.intl"/, "the international version is badged");
+	assert.match(minimax, /\\"provider\\":\\"MiniMax\\",\\"region\\":\\"region\.intl\\",\\"base\\":\\"https:\/\/api\.minimax\.io\\"\}/);
+
+	// No version in the payload means no badge: neither a guess from the host
+	// alone nor another vendor's kind.
+	for (const meta of [{}, { region: "https://api.kimi.com" }, { regionKind: "zai" }]) {
+		assert.doesNotMatch(render("kimi", "Kimi Code", meta), /region\.(cn|intl|zai|bigmodel|custom)/);
+	}
+});
+
+test("the Kimi Code and MiniMax settings cards offer the version choice and report the detected one", () => {
+	const exports = loadExports();
+	const value = {
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "",
+		glmRegion: "auto",
+		kimiEnabled: true,
+		kimiApiKeyEnv: "",
+		kimiRegion: "auto",
+		minimaxEnabled: true,
+		minimaxApiKeyEnv: "",
+		minimaxRegion: "auto",
+		providerOrder: ["opencode-go", "command-code", "glm", "kimi", "minimax"]
+	};
+	react.reset();
+	react.seed(0, {
+		phase: "ready",
+		revision: 3,
+		value,
+		detection: {
+			providers: {
+				kimi: { configured: true, credentialRef: "KIMI_API_KEY", credentialSource: "route", region: "auto", regionHint: "cn", regionHintFrom: "route:kimi-coding" },
+				minimax: { configured: false, credentialRef: "MINIMAX_API_KEY", region: "intl", baseUrl: "https://api.minimax.io" }
+			}
+		},
+		error: null
+	});
+	react.seed(1, value);
+	react.seed(2, { save: false, reload: false });
+	react.seed(3, null);
+	react.seed(4, null);
+	react.seed(5, { phase: "idle", data: null, error: null });
+
+	const page = exports.SettingsPage({ t: (key) => key });
+	const tree = JSON.stringify(page);
+	assert.match(tree, /"key":"kimi-region"/, "the Kimi card carries the version selector");
+	assert.match(tree, /"key":"minimax-region"/, "the MiniMax card carries the version selector");
+	assert.match(tree, /"key":"glm-region"/, "the GLM card keeps its own");
+	assert.match(tree, /cfg\.kimi\.region: region\.auto · region\.cn/, "auto mode reports the version the model route names");
+	assert.match(tree, /cfg\.minimax\.region: region\.intl/, "a pinned region is reported as it is");
+	assert.match(tree, /KIMI_API_KEY · cfg\.credential\.route/, "the status line says the model route chose the key");
+	assert.match(tree, /cfg\.status\.notConfigured · cfg\.status\.enabled · MINIMAX_API_KEY · cfg\.minimax\.region/, "an unconfigured provider reports that first");
+	assert.doesNotMatch(tree, /cfg\.kimi\.region: region\.auto"/, "auto mode is never a bare guess once the route is known");
+
+	// Each selector lists exactly its vendor's versions and writes its own field.
+	const selectors = findType(page, "select").filter((entry) => Array.isArray(entry.props.children));
+	const options = (entry) => entry.props.children.map((option) => option.props.value).join(",");
+	assert.equal(selectors.filter((entry) => options(entry) === "auto,zai,bigmodel,custom").length, 1, "GLM's versions stay GLM's");
+	const twoHost = selectors.filter((entry) => options(entry) === "auto,intl,cn,custom");
+	assert.equal(twoHost.length, 2, "Kimi Code and MiniMax each list the international and the China version");
+	// Cards render in the saved order: Kimi first, then MiniMax.
+	twoHost[1].props.onChange({ target: { value: "cn" } });
+	assert.equal(react.peek(1).minimaxRegion, "cn", "the second two-host selector is MiniMax's");
+	twoHost[0].props.onChange({ target: { value: "intl" } });
+	assert.equal(react.peek(1).kimiRegion, "intl");
+	assert.equal(react.peek(1).glmRegion, "auto", "another vendor's version field is untouched");
 });
 
 /** The reset-card switch's label and the lead select of a rendered settings page. */

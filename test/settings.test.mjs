@@ -52,8 +52,8 @@ test("GET settings returns the descriptor value, revision and detection", async 
 	assert.equal(res.body.namespace, "dsh-multi-provider-usage");
 	assert.equal(res.body.revision, 7);
 	assert.equal(res.body.value.opencodeGoEnabled, true);
-	assert.deepEqual(res.body.detection.providerOrder, ["opencode-go", "command-code", "glm"]);
-	assert.deepEqual(res.body.detection.enabled, ["opencode-go", "command-code", "glm"]);
+	assert.deepEqual(res.body.detection.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(res.body.detection.enabled, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
 
 	const detection = res.body.detection.providers;
 	assert.equal(detection["opencode-go"].configured, true);
@@ -65,6 +65,86 @@ test("GET settings returns the descriptor value, revision and detection", async 
 	assert.equal(detection.glm.configured, true);
 	assert.equal(detection.glm.credentialRef, "ZAI_API_KEY");
 	assert.equal(detection.glm.region, "auto", "the GLM version mode is reported");
+	// The two new providers are on by default and report their own state: no
+	// key on this machine, so the settings page can say exactly that.
+	assert.deepEqual(detection.kimi, {
+		id: "kimi",
+		name: "Kimi Code",
+		enabled: true,
+		configured: false,
+		credentialRef: "KIMI_API_KEY",
+		source: null,
+		region: "auto",
+		baseUrl: null
+	});
+	assert.deepEqual(detection.minimax, {
+		id: "minimax",
+		name: "MiniMax Coding Plan",
+		enabled: true,
+		configured: false,
+		credentialRef: "MINIMAX_API_KEY",
+		source: null,
+		region: "auto",
+		baseUrl: null
+	});
+});
+
+test("GET settings reports the Kimi Code and MiniMax plan their model routes name", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	// Both MiniMax keys are on the machine and the llm-pi-ai entry routes chat
+	// traffic through the China route; the Kimi route is the catalog's own.
+	const entry = {
+		id: "llm-pi-ai",
+		options: { id: "llm-pi-ai", name: "@deepseek-ai/dsh-llm-pi-ai" },
+		disabled: false,
+		fiber: {
+			uid: 7,
+			config: {
+				providers: {
+					"kimi-coding": { apiKeyEnv: "KIMI_API_KEY" },
+					"minimax-cn": { apiKeyEnv: "MINIMAX_CN_API_KEY" }
+				}
+			}
+		}
+	};
+	const { routes } = boot({
+		settings,
+		entries: [entry],
+		credentialMap: { ...CREDS, KIMI_API_KEY: "sk-kimi", MINIMAX_API_KEY: "sk-intl", MINIMAX_CN_API_KEY: "sk-cn" }
+	});
+	const res = await callRoute(routes, "/provider-usage/settings");
+	const kimi = res.body.detection.providers.kimi;
+	const minimax = res.body.detection.providers.minimax;
+
+	assert.equal(kimi.configured, true);
+	assert.equal(kimi.credentialRef, "KIMI_API_KEY");
+	assert.equal(kimi.credentialSource, "route");
+	assert.equal(kimi.regionHint, "cn", "DSH's kimi-coding route defaults to the China host");
+	assert.equal(kimi.regionHintFrom, "route:kimi-coding");
+	assert.equal(kimi.region, "auto");
+	assert.equal(kimi.baseUrl, null, "auto mode names no host before the first read");
+
+	assert.equal(minimax.configured, true);
+	assert.equal(minimax.credentialRef, "MINIMAX_CN_API_KEY", "the route's China key wins over the schema default MINIMAX_API_KEY");
+	assert.equal(minimax.credentialSource, "route");
+	assert.equal(minimax.regionHint, "cn");
+	assert.equal(minimax.regionHintFrom, "route:minimax-cn");
+});
+
+test("GET settings reports a pinned region and base URL for the two new providers", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({
+		settings,
+		config: { kimiRegion: "intl", minimaxRegion: "cn", minimaxBaseUrl: "https://proxy.example/minimax" }
+	});
+	const res = await callRoute(routes, "/provider-usage/settings");
+	const providers = res.body.detection.providers;
+
+	assert.equal(providers.kimi.region, "intl");
+	assert.equal(providers.kimi.baseUrl, "https://api.kimi.ai", "a pinned region reports the host it asks");
+	assert.equal(providers.kimi.regionHint, undefined, "a pinned region needs no hint");
+	assert.equal(providers.minimax.region, "cn");
+	assert.equal(providers.minimax.baseUrl, "https://proxy.example/minimax", "an explicit base URL outranks the region's host");
 });
 
 test("GET settings reports the GLM version implied by the model route", async () => {
@@ -225,10 +305,66 @@ test("POST settings writes only whitelisted fields and answers with the new revi
 	assert.equal(settings.updates.length, 1);
 	assert.deepEqual(settings.updates[0].patch, {
 		commandCodeEnabled: false,
-		providerOrder: ["glm", "opencode-go", "command-code"]
+		// An order that names three providers still lists the other two at the end.
+		providerOrder: ["glm", "opencode-go", "command-code", "kimi", "minimax"]
 	});
-	assert.deepEqual(res.body.detection.enabled, ["opencode-go", "glm"]);
-	assert.deepEqual(res.body.detection.providerOrder, ["glm", "opencode-go", "command-code"]);
+	assert.deepEqual(res.body.detection.enabled, ["opencode-go", "glm", "kimi", "minimax"]);
+	assert.deepEqual(res.body.detection.providerOrder, ["glm", "opencode-go", "command-code", "kimi", "minimax"]);
+});
+
+test("POST settings accepts the Kimi Code and MiniMax fields and drops what is not theirs", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 3 });
+	const { routes } = boot({ settings });
+	const post = (patch) => callRoute(routes, "/provider-usage/settings", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch, expectedRevision: 3 })
+	});
+
+	const res = await post({
+		kimiEnabled: false,
+		kimiApiKeyEnv: "MY_KIMI_KEY",
+		kimiBaseUrl: "https://proxy.example/kimi",
+		kimiRegion: "intl",
+		minimaxEnabled: true,
+		minimaxApiKeyEnv: "MINIMAX_CN_API_KEY",
+		// The empty string is a real value: it unsets the override.
+		minimaxBaseUrl: "",
+		minimaxRegion: "cn"
+	});
+	assert.equal(res.status, 200);
+	assert.deepEqual(settings.updates[0].patch, {
+		kimiEnabled: false,
+		kimiApiKeyEnv: "MY_KIMI_KEY",
+		kimiBaseUrl: "https://proxy.example/kimi",
+		kimiRegion: "intl",
+		minimaxEnabled: true,
+		minimaxApiKeyEnv: "MINIMAX_CN_API_KEY",
+		minimaxBaseUrl: "",
+		minimaxRegion: "cn"
+	});
+
+	// Another vendor's version, a wrong-typed switch and a pasted secret used as
+	// a ref are not values these fields can hold; none of them is written.
+	const dropped = await post({ kimiRegion: "bigmodel", minimaxRegion: "zai", kimiEnabled: "false", minimaxApiKeyEnv: "sk-not-a-ref", notAField: true });
+	assert.equal(dropped.status, 400, "a patch without one valid field writes nothing");
+	assert.equal(settings.updates.length, 1);
+});
+
+test("POST settings refuses a Kimi Code or MiniMax base URL that would leak the key", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings });
+	for (const key of ["kimiBaseUrl", "minimaxBaseUrl"]) {
+		for (const value of ["http://api.evil.example", "https://user:pass@api.evil.example", "https://api.evil.example?key=x"]) {
+			const res = await callRoute(routes, "/provider-usage/settings", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ patch: { [key]: value }, expectedRevision: 1 })
+			});
+			assert.equal(res.status, 400, `${key}=${value} must be refused`);
+			assert.equal(settings.updates.length, 0, "nothing was written");
+		}
+	}
 });
 
 test("POST settings accepts the console balance fields", async () => {

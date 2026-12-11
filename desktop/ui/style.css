@@ -73,6 +73,8 @@
 	--provider-opencode-go: #2b8a66;
 	--provider-command-code: #2f6fed;
 	--provider-glm: #8e5bd8;
+	--provider-kimi: #1a7bd9;
+	--provider-minimax: #e0433a;
 
 	/* Brand mark gradient and its glow; the top highlight on coloured marks. */
 	--brand-a: rgba(10, 132, 255, 0.95);
@@ -117,6 +119,8 @@
 		--provider-opencode-go: #35c08a;
 		--provider-command-code: #5b8cff;
 		--provider-glm: #b48cff;
+		--provider-kimi: #55adff;
+		--provider-minimax: #ff6a61;
 		--card-highlight: rgba(255, 255, 255, 0.06);
 		--shimmer: rgba(255, 255, 255, 0.07);
 		--bar-ring: rgba(255, 255, 255, 0.16);
@@ -462,6 +466,8 @@ html.browser .panel {
 
 .provider-command-code .provider-badge { background: var(--provider-command-code); }
 .provider-glm .provider-badge { background: var(--provider-glm); }
+.provider-kimi .provider-badge { background: var(--provider-kimi); }
+.provider-minimax .provider-badge { background: var(--provider-minimax); }
 
 .provider-title {
 	min-width: 0;
@@ -500,9 +506,46 @@ html.browser .panel {
 }
 
 .provider-sub .provider-meta {
+	--meta-min: 1.5em;
+	display: flex;
+	align-items: center;
 	flex: 1 1 auto;
 	min-width: 0;
 	margin: 0;
+}
+
+/* A line too long for the card gives way one part at a time, from the left:
+   the plan first, then the account, and the plan version last of all, since a
+   version that is cut off cannot be told from the vendor's other one. The
+   first part stands alone and the rest sit in a group whose width is capped
+   short of one ellipsis: each row then has a single part that shrinks, and the
+   part behind it is never shaved by a fraction of a pixel (which draws a
+   stray ellipsis). A part never shrinks below its ellipsis, so the dot
+   separator after it never dangles. */
+.provider-sub .provider-meta > .provider-meta-part {
+	flex: 0 1 auto;
+	min-width: var(--meta-min);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.provider-sub .provider-meta-rest {
+	display: flex;
+	align-items: center;
+	flex: 0 0 auto;
+	min-width: 0;
+	max-width: calc(100% - var(--meta-min));
+}
+
+.provider-sub .provider-meta-rest > * {
+	flex: 0 0 auto;
+}
+
+.provider-sub .provider-meta-rest > .provider-meta-part {
+	flex: 0 1 auto;
+	min-width: var(--meta-min);
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .provider-meta-part {
@@ -511,6 +554,9 @@ html.browser .panel {
 
 .provider-meta-sep {
 	color: var(--faint);
+	/* A flex item's own line drops its leading and trailing spaces: keep the
+	   spaces around the dot that the plain text line used to render. */
+	white-space: pre;
 }
 
 .provider-pct {

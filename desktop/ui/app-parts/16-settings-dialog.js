@@ -29,9 +29,6 @@
 		if (state.saving || !state.config) return;
 		const modeInput = document.querySelector('input[name="panelMode"]:checked');
 		const patch = {
-			opencodeGoEnabled: PROVIDER_OPENCODE.checked,
-			commandCodeEnabled: PROVIDER_COMMAND.checked,
-			glmEnabled: PROVIDER_GLM.checked,
 			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
 			glmResetAutoUseBefore: AUTO_REDEEM_VALUES.indexOf(AUTO_REDEEM_BEFORE.value) >= 0 ? AUTO_REDEEM_BEFORE.value : "5m",
 			refreshMs: Number(REFRESH_SELECT.value),
@@ -40,6 +37,7 @@
 			showBalances: SHOW_BALANCES.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
+		for (const row of PROVIDER_SWITCHES) patch[row.enabledKey] = row.toggle.checked;
 
 		state.saving = true;
 		setSettingsBusy(true);

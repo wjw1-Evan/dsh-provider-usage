@@ -24,12 +24,6 @@
 	const SETTINGS_STATUS = document.getElementById("settings-status");
 	const SETTINGS_PATH = document.getElementById("config-path");
 	const CREDENTIAL_LIST = document.getElementById("credential-list");
-	const PROVIDER_NOTE_OPENCODE = document.getElementById("provider-note-opencode-go");
-	const PROVIDER_NOTE_COMMAND = document.getElementById("provider-note-command-code");
-	const PROVIDER_NOTE_GLM = document.getElementById("provider-note-glm");
-	const PROVIDER_OPENCODE = document.getElementById("provider-opencode-go");
-	const PROVIDER_COMMAND = document.getElementById("provider-command-code");
-	const PROVIDER_GLM = document.getElementById("provider-glm");
 	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
 	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
 	const REFRESH_SELECT = document.getElementById("refresh-select");
@@ -44,10 +38,31 @@
 	const UPDATE_CHECK = document.getElementById("update-check");
 	const TOAST = document.getElementById("toast");
 
+	/**
+	 * The provider switches of the Settings sheet. `id` names the switch
+	 * (`provider-<id>`) and its note (`provider-note-<id>`); the other two name
+	 * the settings fields the switch and the note read.
+	 */
+	const PROVIDER_SWITCHES = [
+		{ id: "opencode-go", enabledKey: "opencodeGoEnabled", refKey: "opencodeGoApiKeyEnv" },
+		{ id: "command-code", enabledKey: "commandCodeEnabled", refKey: "commandCodeApiKeyEnv" },
+		{ id: "glm", enabledKey: "glmEnabled", refKey: "glmApiKeyEnv" },
+		{ id: "kimi", enabledKey: "kimiEnabled", refKey: "kimiApiKeyEnv" },
+		{ id: "minimax", enabledKey: "minimaxEnabled", refKey: "minimaxApiKeyEnv" }
+	].map((row) => ({
+		...row,
+		toggle: document.getElementById("provider-" + row.id),
+		note: document.getElementById("provider-note-" + row.id)
+	}));
+	// The reset-card controls follow the GLM switch alone.
+	const PROVIDER_GLM = PROVIDER_SWITCHES.find((row) => row.id === "glm").toggle;
+
 	const PROVIDER_META = [
 		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 0 },
 		{ id: "command-code", name: "Command Code", short: "CC", order: 1 },
-		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 }
+		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 },
+		{ id: "kimi", name: "Kimi Code", short: "K", order: 3 },
+		{ id: "minimax", name: "MiniMax Coding Plan", short: "MM", order: 4 }
 	];
 	const PROVIDER_INDEX = {};
 	for (const item of PROVIDER_META) PROVIDER_INDEX[item.id] = item;

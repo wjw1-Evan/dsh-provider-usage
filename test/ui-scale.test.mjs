@@ -133,7 +133,13 @@ test("the widget stylesheet only uses scale sizes, radii and timings", () => {
 test("brand colours and the expected-remaining blue match on both sides", () => {
 	const css = widgetCss();
 	const panel = customProperties(PANEL_TOKENS);
-	for (const [id, selector] of [["opencode-go", ".dpu-provider-logo.dpu-logo-opencode-go"], ["command-code", ".dpu-provider-logo.dpu-logo-command-code"], ["glm", ".dpu-provider-logo.dpu-logo-glm"]]) {
+	for (const [id, selector] of [
+		["opencode-go", ".dpu-provider-logo.dpu-logo-opencode-go"],
+		["command-code", ".dpu-provider-logo.dpu-logo-command-code"],
+		["glm", ".dpu-provider-logo.dpu-logo-glm"],
+		["kimi", ".dpu-provider-logo.dpu-logo-kimi"],
+		["minimax", ".dpu-provider-logo.dpu-logo-minimax"]
+	]) {
 		const background = ruleFor(css, selector).body.match(/background:(#[0-9a-f]{6})/);
 		assert.ok(background, selector + " sets a brand colour");
 		assert.equal(background[1].toLowerCase(), panel.get("--provider-" + id).toLowerCase(), "the " + id + " mark is the same colour as the panel's");

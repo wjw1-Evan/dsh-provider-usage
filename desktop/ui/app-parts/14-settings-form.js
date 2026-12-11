@@ -3,7 +3,9 @@
 		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
 		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
 		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
-		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" }
+		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" },
+		{ provider: "kimi", labelKey: "credentials.kimi", refKey: "kimiApiKeyEnv" },
+		{ provider: "minimax", labelKey: "credentials.minimax", refKey: "minimaxApiKeyEnv" }
 	];
 
 	function selectValue(select, value) {
@@ -70,12 +72,10 @@
 		if (!state.config) return;
 		const config = state.config;
 
-		PROVIDER_OPENCODE.checked = config.opencodeGoEnabled !== false;
-		PROVIDER_COMMAND.checked = config.commandCodeEnabled !== false;
-		PROVIDER_GLM.checked = config.glmEnabled !== false;
-		PROVIDER_NOTE_OPENCODE.textContent = noteFor(PROVIDER_OPENCODE.checked, config.opencodeGoApiKeyEnv);
-		PROVIDER_NOTE_COMMAND.textContent = noteFor(PROVIDER_COMMAND.checked, config.commandCodeApiKeyEnv);
-		PROVIDER_NOTE_GLM.textContent = noteFor(PROVIDER_GLM.checked, config.glmApiKeyEnv);
+		for (const row of PROVIDER_SWITCHES) {
+			row.toggle.checked = config[row.enabledKey] !== false;
+			row.note.textContent = noteFor(row.toggle.checked, config[row.refKey]);
+		}
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);

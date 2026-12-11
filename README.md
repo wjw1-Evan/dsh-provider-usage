@@ -1,16 +1,17 @@
 # dsh-multi-provider-usage
 
-**OpenCode GO, Command Code and GLM Code Plan quotas in one view — as a
+**OpenCode GO, Command Code, GLM Code Plan, Kimi Code and MiniMax quotas in
+one view — as a
 [DSH](https://github.com/deepseek-ai/deepseek-harness) sidebar widget and as a
 standalone macOS panel that floats above other windows or sits on the desktop.**
 
-![DSH Quota panel showing all three providers](docs/desktop.png)
+![DSH Quota panel showing all five providers](docs/desktop.png)
 
-The DSH plugin stacks all three providers in one sidebar widget. It is modelled
+The DSH plugin stacks every provider in one sidebar widget. It is modelled
 on
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
 — same dual-half package, same-origin proxy, same sidebar slot, same Plugins
-panel settings page — extended from one provider to three.
+panel settings page — extended from one provider to five.
 
 > The package name is `dsh-multi-provider-usage` because the unscoped
 > `dsh-provider-usage` name is already taken on npm by a different plugin. The
@@ -24,12 +25,12 @@ reads keys from `~/.dsh-provider-usage/desktop.json` or its own environment
 [macOS desktop companion](#macos-desktop-companion)). The same numbers stay in
 the DSH sidebar:
 
-![Sidebar widget with the three stacked providers](docs/widget.png)
+![Sidebar widget with the five stacked providers](docs/widget.png)
 
 ## Features
 
 
-- **Three providers, one column.** All enabled providers are stacked vertically;
+- **Every provider, one column.** All enabled providers are stacked vertically;
   each header carries the busiest window's percentage and the provider's top-up
   balance, and the provider's mark greys out when that provider is unavailable
   (error, disabled or unknown). Click a provider header to collapse/expand that
@@ -92,6 +93,29 @@ the DSH sidebar:
   tooltip adds the subscription product, billing cycle and next renewal, and
   `TIME_LIMIT` plans list the per-tool MCP breakdown in the tool quota's
   tooltip.
+- **Kimi Code, China and international** — 5-hour, weekly and monthly windows
+  read from `GET /coding/v1/usages` on the China host (`api.kimi.com`) or the
+  international one (`api.kimi.ai`). The payload's ratio pools
+  (`limit_5h`, `limit_7d`, `limit_month_total`) are authoritative; where the
+  legacy counters of the same window disagree, the reading that shows more
+  usage wins. Kimi Code's share of the monthly pool (`limit_month_code`) is a
+  part of that pool, not a fourth window. Plans sold since the membership was
+  renamed have no weekly quota, so the card simply shows no weekly window for
+  them. The card badges the plan (`Allegretto`, `Plus`, …) and the version that
+  answered (**China** / **International**); the same two-host rules as GLM
+  decide which host is asked first (see
+  [Credentials](#credentials)), and only a key the first host *refused* is sent
+  to the other one.
+- **MiniMax Coding Plan / Token Plan, international and China** — 5-hour and
+  weekly windows read from `GET /v1/token_plan/remains` (the token plan, which
+  reports each window as a remaining percentage) or, when a host does not know
+  that path, from the older coding plan's
+  `GET /v1/api/openplatform/coding_plan/remains` (which counts prompts). The
+  text lane (`general`, or the plan's text model) is the one coding requests
+  drain; a window the vendor marks as excluded or unlimited is not shown. The
+  card badges the subscription title and the version that answered
+  (**International** / **China**) on the international host (`api.minimax.io`)
+  or the China one (`api.minimaxi.com`).
 - **Automatic reset-card use (since 0.27.0)** — a GLM reset card that is about
   to expire is used instead of being lost. Once no more than the configured
   lead remains (5 minutes by default; 5 minutes, 1 hour, 6 hours, 24 hours or
@@ -149,8 +173,9 @@ the DSH sidebar:
   rather than treated as zero. The settings page offers a
   default-on master switch, and the optional `failoverAllowedProviders` config
   field restricts which providers may take over (empty = all). An entry may name
-  either a usage provider (`glm`, `opencode-go`, `command-code`) or one of its
-  model-route gateways (`zai`, `zai-coding-cn`, `bigmodel`), because quota and
+  either a usage provider (`glm`, `opencode-go`, `command-code`, `kimi`,
+  `minimax`) or one of its model-route gateways (`zai`, `zai-coding-cn`,
+  `bigmodel`, `kimi-coding`, `minimax`, `minimax-cn`), because quota and
   credentials belong to the subscription either way. The current route,
   automatic candidates and health are read-only. There is no chain to configure;
   turning the switch off keeps every request on the model selected in Models.
@@ -204,7 +229,7 @@ the DSH sidebar:
   error card and invalidate the remembered read.
 - **Same-origin proxy** — the browser only talks to `/provider-usage/usage` and
   `/provider-usage/settings`; API keys stay in the host process.
-- **Failure isolation** — one broken provider never hides the other two. The
+- **Failure isolation** — one broken provider never hides the others. The
   route answers `200` while any provider succeeds and `502` only when all
   enabled providers fail. Partial endpoint failures that need attention keep
   the provider's numbers but name the failed calls in the tooltip; transient ones
@@ -214,7 +239,8 @@ the DSH sidebar:
   page below.
 - **Bundle settings page** — sidebar **Plugins** panel → this bundle's card:
   enable/disable each provider, edit credential refs and endpoints, choose the
-  GLM region (auto-detect names the inferred version, e.g. "auto-detect · China"),
+  GLM, Kimi Code and MiniMax version (auto-detect names the inferred version,
+  e.g. "auto-detect · China"),
   and see non-network detection status. Save applies immediately.
   Each provider card embeds a **live usage** section — quota windows with
   percentages, time-to-reset and the top-up balance, from the same canonical
@@ -385,10 +411,15 @@ locally.
 
 **Credentials** — the panel is standalone and never starts or reads DSH. Open
 **Settings → Credentials** to enter a key for OpenCode GO, its console token,
-Command Code, or GLM. Saved keys are written to
+Command Code, GLM, Kimi Code, or MiniMax. Saved keys are written to
 `~/.dsh-provider-usage/desktop.json` (mode 0600; the panel tightens the file on
 read) and take precedence over the panel's own environment variables; clear a
-key to fall back to the environment. `DSH_PROVIDER_USAGE_HOME` relocates the
+key to fall back to the environment. A provider switch (Settings → Providers)
+turns each provider off without deleting its key, so a provider you do not use
+shows no card; a key saved in Settings goes under that provider's configured
+ref, and a vendor with several documented names reports the one that answers
+(e.g. `Currently from environment variable MINIMAX_CN_API_KEY`).
+`DSH_PROVIDER_USAGE_HOME` relocates the
 app's settings and log. A login item started by launchd reads the same file, so
 saved keys are available at login.
 
@@ -448,6 +479,8 @@ returned by the settings route and never reach the browser.
 | OpenCode GO | `OPENCODE_GO_API_KEY` | `opencodeGoApiKeyEnv`, the `dsh-opencode-go` active-account ref (only when that entry is enabled), `OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY` | `GET {baseUrl}/v1/usage` |
 | Command Code | `COMMANDCODE_API_KEY` | `commandCodeApiKeyEnv`, `COMMANDCODE_API_KEY`, then the CLI auth file | `~/.commandcode/auth.json` (`apiKey`) |
 | GLM Code Plan | `ZAI_API_KEY` | `glmApiKeyEnv`, `ZAI_CODING_CN_API_KEY`, `ZAI_API_KEY`, `ZHIPU_API_KEY`, `GLM_API_KEY`, `BIGMODEL_API_KEY` | — |
+| Kimi Code | `KIMI_API_KEY` | `kimiApiKeyEnv`, `KIMI_API_KEY` | — |
+| MiniMax Coding Plan | `MINIMAX_API_KEY` | `minimaxApiKeyEnv`, `MINIMAX_API_KEY`, `MINIMAX_CN_API_KEY`, `MINIMAX_API_TOKEN` | — |
 
 **Both Code Plan keys on one machine**: the default `glmApiKeyEnv` is only a
 placeholder. The plugin first uses the credential of the configured GLM model
@@ -455,6 +488,20 @@ route (`zai-coding-cn` → China, `zai` → international), then the China-first
 order above; only a ref explicitly pinned in settings outranks the model route.
 The settings page appends "from model route" to the credential ref so you can
 tell which key answered.
+
+**Kimi Code and MiniMax** follow the same rule for their own routes
+(`kimi-coding` → the China host `api.kimi.com`; `minimax` → the international
+host `api.minimax.io`, `minimax-cn` → `api.minimaxi.com`): the credential of the
+configured model route goes first, a ref pinned in settings outranks it, and the
+documented names above are the last resort. Both plans are sold on a China and
+an international host whose keys the other host refuses, so `auto` asks the host
+the model route (or, without one, the credential's name) implies first, and
+**only a key that host refused** (`401`/`403`) is sent to the other one — a
+host that failed on the wire or answered without quota ends the read, because
+the key was never properly asked. `kimiRegion` / `minimaxRegion` pin one host
+(`intl`, `cn`) so the other is never contacted. Kimi Code is read with an API
+key only: the Kimi CLI's login file holds a short-lived OAuth token that would
+have to be refreshed and written back, so the plugin never reads or touches it.
 
 Set a ref in **Plugins → dsh-multi-provider-usage → settings** (or in the
 auto-generated **Settings → Plugins → Plugin configuration** form). A ref is a
@@ -598,6 +645,8 @@ transient, so stale numbers never hide it.
 | OpenCode GO | `rolling`, `weekly`, `monthly` | 5 h, 7 d, ~30 d |
 | Command Code | `five-hour`, `weekly`, `monthly` | 5 h, 7 d, real billing period |
 | GLM Code Plan | `five-hour`, `weekly`, `mcp` | 5 h, 7 d, monthly |
+| Kimi Code | `five-hour`, `weekly`, `monthly` | 5 h, 7 d, ~30 d |
+| MiniMax Coding Plan | `five-hour`, `weekly` | 5 h, 7 d |
 
 Percentages are **used** percentages and are clamped to `[0, 100]` for display.
 Command Code's monthly bar tracks the **plan credit pool only**:
@@ -726,18 +775,34 @@ the settings page and the auto-generated form hot-apply.
 | `glmRegion` | `"auto"` | `auto`, `zai`, `bigmodel`, `custom` |
 | `glmResetAutoUse` | `true` | Use a GLM reset card before it expires |
 | `glmResetAutoUseBefore` | `"5m"` | How long before its expiry a card is used: `5m`, `1h`, `6h`, `24h`, `72h` |
+| `kimiEnabled` | `true` | Show Kimi Code |
+| `kimiApiKeyEnv` | `"KIMI_API_KEY"` | Credential ref |
+| `kimiBaseUrl` | `""` | Optional base override: the host, `/coding` or `/coding/v1` |
+| `kimiRegion` | `"auto"` | `auto`, `intl`, `cn`, `custom` |
+| `minimaxEnabled` | `true` | Show MiniMax Coding Plan |
+| `minimaxApiKeyEnv` | `"MINIMAX_API_KEY"` | Credential ref |
+| `minimaxBaseUrl` | `""` | Optional base override: the host, optionally ending in `/v1` |
+| `minimaxRegion` | `"auto"` | `auto`, `intl`, `cn`, `custom` |
 | `cacheMs` | `30000` | Per-provider host cache TTL |
 | `updateCheck` | `true` | npm newer-version hint (24 h) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
-| `providerOrder` | all three ids | Provider display order in the widget; drag the cards in the plugin settings to reorder |
+| `providerOrder` | every provider id | Provider display order in the widget; drag the cards in the plugin settings to reorder |
 | `failoverEnabled` | `true` | Switch to another provider/model on quota or credential failure |
-| `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`); empty = every discovered provider |
+| `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`, `kimi`, `minimax`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`, `kimi-coding`, `minimax`, `minimax-cn`); empty = every discovered provider |
 | `failoverSyncSelection` | `true` | After an automatic switch the session's model picker follows the fallback (and recovers with the primary); a model picked by hand always wins. Turn off to leave the picker untouched |
 
 `glmRegion: "custom"` requires `glmBaseUrl`; `auto` probes the version the
 GLM model route configured under Models targets (`zai-coding-cn` →
 `https://open.bigmodel.cn`, `zai` → `https://api.z.ai`) first, falls back to
 the other host, and the widget badges the version that answered.
+
+`kimiRegion` and `minimaxRegion` work the same way with `intl` / `cn` instead
+of `zai` / `bigmodel`: `auto` asks the host the vendor's model route implies
+(`kimi-coding` → `api.kimi.com`, `minimax` → `api.minimax.io`, `minimax-cn` →
+`api.minimaxi.com`), a pinned region asks that host alone, and `custom` needs
+`kimiBaseUrl` / `minimaxBaseUrl`. Both providers are on by default and show a
+card that names the missing key (`Kimi Code: no API key (set KIMI_API_KEY)`)
+until a key is configured or the provider is switched off.
 
 ## HTTP API
 
@@ -753,8 +818,8 @@ carries each provider's error.
 ```json
 {
   "ok": true,
-  "enabled": ["opencode-go", "command-code", "glm"],
-  "providerOrder": ["opencode-go", "command-code", "glm"],
+  "enabled": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
+  "providerOrder": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
   "providers": [
     {
       "id": "opencode-go",
@@ -807,6 +872,15 @@ failures worth showing: the numbers stay and the tooltip names the failed calls 
 not listed; see the stale fallback above). Error cards keep the plan they
 already resolved.
 
+Kimi Code and MiniMax cards carry `meta.region` (the host that answered),
+`meta.regionKind` (`cn`, `intl` or `custom`) and — when `auto` mode was told
+which plan to ask first — `meta.regionHint` with `meta.regionHintFrom`
+(`route:kimi-coding`, `credential`, …); MiniMax also names
+`meta.quotaEndpoint` (`token-plan` or `coding-plan`). When both hosts refuse
+the key, the card's error names each host's answer and `meta.attempts` lists
+them; when the first host asked failed on the wire, the error is `transient`
+and no second host was contacted.
+
 **Caching and refresh semantics (since 0.8.1)**: the host keeps a TTL cache per
 provider (`cacheMs`, default 30 s). Once a provider's entry has expired, the
 next request **answers instantly with the last-known value** (top-level and
@@ -836,12 +910,14 @@ Returns the settings descriptor (`namespace`, `revision`, `value`, `base`,
   "revision": 0,
   "value": { "opencodeGoEnabled": true },
   "detection": {
-    "providerOrder": ["opencode-go", "command-code", "glm"],
-    "enabled": ["opencode-go", "command-code", "glm"],
+    "providerOrder": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
+    "enabled": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
     "providers": {
       "opencode-go": { "configured": true, "entryFound": false, "fallback": { "...": "..." } },
       "command-code": { "configured": true, "source": "auth-file" },
-      "glm": { "configured": true, "region": "auto", "regionHint": "bigmodel", "regionHintFrom": "route:zai-coding-cn" }
+      "glm": { "configured": true, "region": "auto", "regionHint": "bigmodel", "regionHintFrom": "route:zai-coding-cn" },
+      "kimi": { "configured": false, "credentialRef": "KIMI_API_KEY", "region": "auto" },
+      "minimax": { "configured": true, "credentialRef": "MINIMAX_CN_API_KEY", "credentialSource": "route", "region": "auto", "regionHint": "cn", "regionHintFrom": "route:minimax-cn" }
     }
   }
 }
@@ -853,7 +929,9 @@ fields; the settings page explains how to fix it.
 ### `POST /provider-usage/settings`
 
 Only the fields in the table above are accepted; anything else is ignored.
-`expectedRevision` gets `409` on a concurrent change.
+`expectedRevision` gets `409` on a concurrent change. A `providerOrder` that
+names some providers keeps them first and appends the others, so a patch saved
+before Kimi Code and MiniMax existed still lists every provider.
 
 ```json
 {
@@ -869,7 +947,7 @@ Cross-origin writes are refused with `403`. The usage route is read-only.
 | Half | File | Role |
 |---|---|---|
 | host (Node) | `lib/index.js` | Public entry; re-exports the config schema and registry, delegates to the modules in `lib/host/*` (common, normalize, probe, registry, usage, render, routes, apply) |
-| host adapters | `lib/providers.js` | Canonical window shape and the three vendor adapters; barrel over `lib/providers/*` (catalog, common, registry, opencode-go, command-code, glm) and `lib/providers/glm/*` (bases, regions, messages, limits, monitor, account, read, constants) |
+| host adapters | `lib/providers.js` | Canonical window shape and the five vendor adapters; barrel over `lib/providers/*` (catalog, common, dual-host, registry, opencode-go, command-code, kimi, minimax) and `lib/providers/glm/*` (bases, regions, messages, limits, monitor, account, read, constants). `dual-host.js` owns the two-host read GLM, Kimi Code and MiniMax share: which host is asked first, and that only a refused key moves on to the other one |
 | failover engine | `lib/failover.js` | Zero-setting provider failover; barrel over `lib/failover/*` (constants, routes, health, selection, model-info, stream, util, and `install/` with state, session, health-writes, discovery, stream, listeners, status) |
 | console balance | `lib/opencode-console.js` | OpenCode console token discovery + billing status; barrel over `lib/opencode-console/*` (constants, http, url, numeric, store, credentials, status, balance, usage) |
 | session fix | `lib/opencode-session.js` | `globalThis.fetch` wrapper + `llm/stream` ALS context |
@@ -917,14 +995,14 @@ node desktop/cli.mjs run       # development launch with an isolated home
 ```
 
 The tests are hermetic: a fake `globalThis.fetch` and a stub Cordis context, no
-network and no real keys. They cover the schema, all three adapters, OpenCode
+network and no real keys. They cover the schema, every adapter, OpenCode
 GO service integration/fallback, aggregation and error isolation, caching,
 forced refresh, the transient-failure stale fallback and balance carry-over,
 settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 611 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 693 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

@@ -72,7 +72,7 @@ failover 引擎监听三个点（插件另有一个与模型选择无关的请�
 
 | 状态 | 键 | 生命周期 | 内容 |
 | --- | --- | --- | --- |
-| 健康 | 用量服务商（`opencode-go` / `command-code` / `glm`） | 进程内 + profile 持久化（`failover-health.json`），成功即清除 | `blockedUntil`、`probeUntil`、`code`、`strikes`、`message` |
+| 健康 | 用量服务商（`opencode-go` / `command-code` / `glm` / `kimi` / `minimax`） | 进程内 + profile 持久化（`failover-health.json`），成功即清除 | `blockedUntil`、`probeUntil`、`code`、`strikes`、`message` |
 | 会话路由 | `sessionId` | 会话销毁或 LRU 淘汰（上限 500） | `primary`、`active`、`activeBalance`、`reason`、`attempts`、`selectionEpoch` |
 | 单次请求 | 请求闭包 | 一次 `llm.stream` | `tried`、`attempts`、冻结的 `chain` |
 
@@ -152,7 +152,7 @@ llm/stream(request)
 自动候选先排除：
 
 - **同 provider**：没必要在同一适配器内换模型；
-- **同用量服务商**：例如 `zai` 与 `zai-coding-cn` 共享 GLM 配额，必须视为同一订阅；
+- **同用量服务商**：例如 `zai` 与 `zai-coding-cn` 共享 GLM 配额、`minimax` 与 `minimax-cn` 共享 MiniMax 配额，必须视为同一订阅；
 - 非字符串 / 空 provider / 空 model 的脏目录项。
 
 因此“换服务商”是真的换订阅，而不是换一个同样会 429 的模型名。
@@ -164,7 +164,7 @@ llm/stream(request)
 插件 Config 里的 `failoverAllowedProviders` 在硬过滤之后再限定“谁能接管”：
 
 - 空数组 = 不限制，与历史行为一致；
-- 条目写**用量服务商**（`glm`、`opencode-go`、`command-code`）或该订阅下的**模型线路**（`zai`、`zai-coding-cn`、`bigmodel`）都算命中：额度与凭据按订阅计算，所以 `glm` 与 `zai-coding-cn` 是同一个订阅的两种写法，任写其一即放行同一订阅的所有线路；
+- 条目写**用量服务商**（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`）或该订阅下的**模型线路**（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、`minimax`、`minimax-cn`）都算命中：额度与凭据按订阅计算，所以 `glm` 与 `zai-coding-cn` 是同一个订阅的两种写法，任写其一即放行同一订阅的所有线路；
 - 用户自己在「模型」页选中的路由不受白名单限制（否则关掉白名单反而连主路由都用不了）；
 - 两个命名空间都不认识的 id 会被丢弃；全被丢弃时列表为空，退回“不限制”，避免一个拼写错误让整个功能失效；
 - 归一化在 `readConfig` 和 `installFailover` 内部各做一次，两次都必须保留模型线路 id，否则白名单会在生产链路上被清空而失效（见 `test/failover-route.test.mjs` 的回归用例）。
@@ -203,7 +203,7 @@ llm/stream(request)
 | 30 | 同家族 | 同系列但档位不同 |
 | 40 | 其他 | 最后的合法候选 |
 
-同分时按服务商优先级：`opencode-go` → `command-code` → `glm` → `zai-coding-cn` → `zai` → `bigmodel`，再按路由键稳定排序。排序后先剔除额度或钱包不足的订阅（§4.2.2、§4.2.3），再保留最多 4 条；空出的名额由后面的订阅补位。
+同分时按服务商优先级：`opencode-go` → `command-code` → `glm` → `zai-coding-cn` → `zai` → `bigmodel` → `kimi-coding` → `minimax` → `minimax-cn`，再按路由键稳定排序。排序后先剔除额度或钱包不足的订阅（§4.2.2、§4.2.3），再保留最多 4 条；空出的名额由后面的订阅补位。
 
 这意味着：主模型是 `deepseek-v4.1-flash` 时，会优先找另一家的 `deepseek-v4.1-flash`；找不到就找同为 flash 档的模型；再找不到才退到同家族或其他模型。
 
@@ -231,10 +231,11 @@ llm/stream(request)
 健康键是**用量服务商**，不是模型：
 
 ```
-opencode-go / command-code / glm / <自定义 usage>
+opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 ```
 
-别名表把 `zai`、`zai-coding-cn`、`bigmodel` 归到 `glm`。
+别名表把 `zai`、`zai-coding-cn`、`bigmodel` 归到 `glm`，`kimi-coding` 归到 `kimi`，
+`minimax`、`minimax-cn` 归到 `minimax`。
 
 失败时 `noteFailure`：
 
@@ -489,7 +490,7 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**611 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个；测试文件按主题拆分后用例数不变，新增的只有各生成文件的「是否最新」校验）。
+`node test/run.mjs`：**693 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 新增 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例；测试文件按主题拆分后用例数不变，新增的只有各生成文件的「是否最新」校验）。
 
 覆盖：
 
@@ -518,9 +519,9 @@ opencode-go / command-code / glm / <自定义 usage>
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
-在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 353 个；当前完整套件为 611 个（后续新增健康持久化、并发隔离、当前路由与桌面构建/面板用例）：
+在原有 272 个用例之上新增两个独立套件（共 63 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 353 个；当前完整套件为 693 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例与 Kimi Code / MiniMax）：
 
-- `test/failover-edge-{chain,health,stream}.test.mjs`（52 个：chain 21 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
+- `test/failover-edge-{chain,health,stream}.test.mjs`（54 个：chain 23 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
 - `test/failover-health-{backoff,state}.test.mjs`（27 个：backoff 15 / state 12）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
 
 这次补充测试顺带修掉五个引擎缺陷（`lib/failover.js`）：
@@ -679,7 +680,7 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
 - [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
 - [x] 多对话并发：路由与选型按会话隔离，健康按订阅共享，在途手选不会被晚到的切换覆盖；多会话使用不同模型时标记改为「使用中」并列出各自路由；
-- [x] 611 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例）；
+- [x] 693 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

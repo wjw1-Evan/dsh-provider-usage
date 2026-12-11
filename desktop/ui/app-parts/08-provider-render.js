@@ -61,9 +61,14 @@
 	}
 
 	/**
-	 * The second header line: plan name, account and the GLM version that
+	 * The second header line: plan name, account and, for a vendor that sells
+	 * one plan on two hosts (GLM, Kimi Code, MiniMax), the version that
 	 * answered. Each part carries its own instant tooltip (subscription
 	 * product/cycle/renewal, active account, host URL).
+	 *
+	 * The first part stands alone and the rest sit in one group: the stylesheet
+	 * lets a line too long for the card give way at the plan first and only
+	 * then at the account, so the version at the end is never cut off.
 	 */
 	function providerMetaLine(provider) {
 		const parts = [];
@@ -71,14 +76,18 @@
 		if (plan !== "") parts.push({ text: plan, tip: planTooltip(provider, plan) });
 		const account = accountNameOf(provider);
 		if (account !== "") parts.push({ text: account, tip: t("widget.account.title", { name: account }) });
-		const region = glmRegionKind(provider);
-		if (region !== "") parts.push({ text: t("region." + region), tip: glmRegionLabel(provider) });
+		const region = providerRegionKind(provider);
+		if (region !== "") parts.push({ text: t("region." + region), tip: providerRegionLabel(provider) });
 		if (parts.length === 0) return null;
 		const line = el("p", "provider-meta");
-		for (let index = 0; index < parts.length; index += 1) {
-			if (index > 0) line.appendChild(el("span", "provider-meta-sep", " · "));
-			line.appendChild(attachTip(el("span", "provider-meta-part", parts[index].text), parts[index].tip));
+		line.appendChild(attachTip(el("span", "provider-meta-part", parts[0].text), parts[0].tip));
+		if (parts.length === 1) return line;
+		const rest = el("span", "provider-meta-rest");
+		for (let index = 1; index < parts.length; index += 1) {
+			rest.appendChild(el("span", "provider-meta-sep", " · "));
+			rest.appendChild(attachTip(el("span", "provider-meta-part", parts[index].text), parts[index].tip));
 		}
+		line.appendChild(rest);
 		return line;
 	}
 

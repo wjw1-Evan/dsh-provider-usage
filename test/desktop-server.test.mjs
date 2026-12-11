@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createDesktopServer } from "../desktop/server.mjs";
 import { desktopConfigPath } from "../desktop/lib/paths.mjs";
 
-const IDS = ["opencode-go", "command-code", "glm"];
+const IDS = ["opencode-go", "command-code", "glm", "kimi", "minimax"];
 const TOKEN = "test-token-0123456789abcdef";
 
 function provider(id, percent) {
@@ -171,14 +171,14 @@ test("a forced refresh inside the throttle window serves the cache", async (t) =
 
 	const first = await request(port, "/api/usage?refresh=1");
 	assert.equal(first.status, 200);
-	assert.equal(calls, 3);
+	assert.equal(calls, IDS.length);
 	const throttled = await request(port, "/api/usage?refresh=1");
 	assert.equal(throttled.status, 200);
-	assert.equal(calls, 3, "a second forced refresh inside the window reuses the cache");
+	assert.equal(calls, IDS.length, "a second forced refresh inside the window reuses the cache");
 	clock += 5000;
 	const later = await request(port, "/api/usage?refresh=1");
 	assert.equal(later.status, 200);
-	assert.equal(calls, 6, "after the window a forced refresh reads every provider again");
+	assert.equal(calls, IDS.length * 2, "after the window a forced refresh reads every provider again");
 });
 
 test("request bodies are decoded after the chunks are joined", async (t) => {
@@ -249,15 +249,15 @@ test("usage is cached and refresh=1 forces a new read", async (t) => {
 	assert.deepEqual(first.json.providers.map((entry) => entry.id), IDS);
 	assert.equal(first.json.providers[0].windows[0].percent, 10);
 	assert.equal(first.json.servedStale, false);
-	assert.equal(calls, 3);
+	assert.equal(calls, IDS.length);
 
 	const cached = await request(port, "/api/usage");
 	assert.equal(cached.status, 200);
-	assert.equal(calls, 3, "a second poll inside the TTL reuses the cache");
+	assert.equal(calls, IDS.length, "a second poll inside the TTL reuses the cache");
 
 	const forced = await request(port, "/api/usage?refresh=1");
 	assert.equal(forced.status, 200);
-	assert.equal(calls, 6, "refresh=1 reads every provider again");
+	assert.equal(calls, IDS.length * 2, "refresh=1 reads every provider again");
 	assert.equal(forced.json.fetchedAt.length > 0, true);
 });
 
@@ -450,6 +450,46 @@ test("the credential route saves a key to desktop.json and never returns it", as
 	assert.equal(cleared.status, 200);
 	assert.equal(cleared.json.credentials["opencode-go"].configured, false);
 	assert.equal(Object.hasOwn(JSON.parse(readFileSync(file, "utf8")).credentials, "OPENCODE_GO_API_KEY"), false);
+});
+
+test("the credential route knows Kimi Code and MiniMax, and a row reports the key the card reads", async (t) => {
+	// Only the China plan's MiniMax name is in the environment: the row must
+	// not say "missing" while the card reads through that name.
+	const { home, port } = await startServer(t, { env: { MINIMAX_CN_API_KEY: "env-cn-secret" } });
+	const headers = { "x-dsh-desktop": "1", origin: "http://127.0.0.1:" + port };
+
+	const before = await request(port, "/api/settings");
+	assert.deepEqual(before.json.credentials.kimi, { ref: "KIMI_API_KEY", configured: false, source: null });
+	assert.deepEqual(before.json.credentials.minimax, { ref: "MINIMAX_CN_API_KEY", configured: true, source: "env" });
+	assert.equal(JSON.stringify(before.json).includes("env-cn-secret"), false);
+
+	const saved = await request(port, "/api/credentials", {
+		method: "POST",
+		headers,
+		body: { provider: "kimi", value: " sk-kimi-secret " }
+	});
+	assert.equal(saved.status, 200);
+	assert.deepEqual(saved.json.credentials.kimi, { ref: "KIMI_API_KEY", configured: true, source: "override" });
+	assert.equal(JSON.stringify(saved.json).includes("sk-kimi-secret"), false, "the value never travels back");
+	assert.equal(JSON.parse(readFileSync(desktopConfigPath({ home, env: {} }), "utf8")).credentials.KIMI_API_KEY, "sk-kimi-secret");
+
+	// A key saved for MiniMax lands under the configured name, and outranks the
+	// one the environment carries under the other name.
+	const minimax = await request(port, "/api/credentials", {
+		method: "POST",
+		headers,
+		body: { provider: "minimax", value: "sk-minimax-secret" }
+	});
+	assert.equal(minimax.status, 200);
+	assert.deepEqual(minimax.json.credentials.minimax, { ref: "MINIMAX_API_KEY", configured: true, source: "override" });
+
+	const cleared = await request(port, "/api/credentials", {
+		method: "POST",
+		headers,
+		body: { provider: "minimax", value: "" }
+	});
+	assert.deepEqual(cleared.json.credentials.minimax, { ref: "MINIMAX_CN_API_KEY", configured: true, source: "env" }, "clearing the saved key falls back to the environment's other name");
+	assert.equal(Object.hasOwn(JSON.parse(readFileSync(desktopConfigPath({ home, env: {} }), "utf8")).credentials, "MINIMAX_API_KEY"), false);
 });
 
 test("credential status reports the environment fallback without the value", async (t) => {

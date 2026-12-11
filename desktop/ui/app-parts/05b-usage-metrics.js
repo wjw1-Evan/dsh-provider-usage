@@ -322,28 +322,43 @@
 		return parts.length === 0 ? planName : planName + " · " + parts.join(" · ");
 	}
 
-	/** GLM Code Plan version the card answered from ("zai" | "bigmodel" | "custom" | ""). */
-	function glmRegionKind(provider) {
-		if (!provider || provider.id !== "glm") return "";
+	/**
+	 * The vendors that sell one plan on two hosts and the short name their
+	 * version tooltip starts with.
+	 */
+	const REGION_PROVIDER_LABELS = { glm: "GLM", kimi: "Kimi", minimax: "MiniMax" };
+	/** The version kinds each vendor's adapter may report in `meta.regionKind`. */
+	const REGION_PROVIDER_KINDS = {
+		glm: ["zai", "bigmodel", "custom"],
+		kimi: ["intl", "cn", "custom"],
+		minimax: ["intl", "cn", "custom"]
+	};
+
+	/** Plan version the card answered from ("zai" | "bigmodel" | "cn" | "intl" | "custom" | ""), "" for a single-host provider. */
+	function providerRegionKind(provider) {
+		if (!provider || !Object.prototype.hasOwnProperty.call(REGION_PROVIDER_LABELS, provider.id)) return "";
 		const meta = provider.meta && typeof provider.meta === "object" ? provider.meta : {};
-		if (meta.regionKind === "zai" || meta.regionKind === "bigmodel" || meta.regionKind === "custom") return meta.regionKind;
+		// Only this vendor's own kinds: another vendor's version never reaches the card.
+		if (REGION_PROVIDER_KINDS[provider.id].indexOf(meta.regionKind) >= 0) return meta.regionKind;
+		if (provider.id !== "glm") return "";
 		const base = typeof meta.region === "string" ? meta.region.replace(/\/+$/, "") : "";
 		if (base === "https://api.z.ai") return "zai";
 		if (base === "https://open.bigmodel.cn") return "bigmodel";
 		return base === "" ? "" : "custom";
 	}
 
-	function glmRegionBase(provider) {
+	function providerRegionBase(provider) {
 		const meta = provider && provider.meta && typeof provider.meta === "object" ? provider.meta : {};
 		return typeof meta.region === "string" ? meta.region : "";
 	}
 
-	function glmRegionLabel(provider) {
-		const kind = glmRegionKind(provider);
+	function providerRegionLabel(provider) {
+		const kind = providerRegionKind(provider);
 		if (kind === "") return "";
 		const region = t("region." + kind);
-		const base = glmRegionBase(provider);
-		return base === "" ? region : t("widget.region.title", { region, base });
+		const base = providerRegionBase(provider);
+		if (base === "") return region;
+		return t("widget.region.title", { provider: REGION_PROVIDER_LABELS[provider.id], region, base });
 	}
 
 	function balanceTextOf(balance) {

@@ -7,8 +7,14 @@ import assert from "node:assert/strict";
 import { normalizeDesktopConfig } from "../desktop/lib/config.mjs";
 import { DEFAULT_DESKTOP_READERS, DESKTOP_PROVIDERS, createUsageCollector } from "../desktop/lib/usage.mjs";
 import { ProviderError } from "../lib/providers.js";
+import { installWire, kimiFixture } from "./support/harness.mjs";
 
-const IDS = ["opencode-go", "command-code", "glm"];
+const IDS = ["opencode-go", "command-code", "glm", "kimi", "minimax"];
+
+/** Per-provider read counts, with the given providers changed from zero. */
+function callsOf(counts = {}) {
+	return Object.fromEntries(IDS.map((id) => [id, counts[id] ?? 0]));
+}
 
 function config(overrides = {}) {
 	return normalizeDesktopConfig(overrides);
@@ -90,11 +96,11 @@ test("all enabled providers are collected once and reused inside the cache TTL",
 	assert.deepEqual(first.errors, []);
 	assert.equal(first.servedStale, false);
 	assert.equal(first.fetchedAt, new Date(1000).toISOString());
-	assert.deepEqual(harness.calls, { "opencode-go": 1, "command-code": 1, glm: 1 });
+	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }));
 
 	harness.advance(10);
 	const cached = await harness.collector.collect(false);
-	assert.deepEqual(harness.calls, { "opencode-go": 1, "command-code": 1, glm: 1 });
+	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }));
 	assert.equal(cached.providers[0].windows[0].percent, 11);
 	assert.equal(cached.servedStale, false);
 });
@@ -103,7 +109,7 @@ test("a forced refresh bypasses a fresh cache entry", async () => {
 	const harness = makeHarness({ clock: 0 });
 	await harness.collector.collect(false);
 	const forced = await harness.collector.collect(true);
-	assert.deepEqual(harness.calls, { "opencode-go": 2, "command-code": 2, glm: 2 });
+	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 2, "command-code": 2, glm: 2, kimi: 2, minimax: 2 }));
 	assert.equal(forced.providers[0].windows[0].percent, 12);
 });
 
@@ -239,8 +245,8 @@ test("invalidating a provider refreshes only that provider next time", async () 
 	await harness.collector.collect(false);
 	harness.collector.invalidate("glm");
 	const result = await harness.collector.collect(false);
-	assert.deepEqual(harness.calls, { "opencode-go": 1, "command-code": 1, glm: 2 });
-	assert.equal(result.providers.length, 3);
+	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 1, "command-code": 1, glm: 2, kimi: 1, minimax: 1 }));
+	assert.equal(result.providers.length, 5);
 	assert.equal(harness.collector.stats().find((entry) => entry.id === "glm").hasValue, true);
 });
 
@@ -248,7 +254,7 @@ test("read() answers one provider from the same cache, never stale when forced, 
 	const harness = makeHarness({ clock: 1000 });
 	const first = await harness.collector.read("glm", true);
 	assert.equal(first.id, "glm");
-	assert.deepEqual(harness.calls, { "opencode-go": 0, "command-code": 0, glm: 1 }, "only the provider asked for is read");
+	assert.deepEqual(harness.calls, callsOf({ glm: 1 }), "only the provider asked for is read");
 	assert.equal(await harness.collector.read("glm", false), first, "inside the cache window the same value is handed back");
 	assert.equal(harness.calls.glm, 1);
 
@@ -279,6 +285,8 @@ test("disabling every provider yields an empty, non-error snapshot", async () =>
 			opencodeGoEnabled: false,
 			commandCodeEnabled: false,
 			glmEnabled: false,
+			kimiEnabled: false,
+			minimaxEnabled: false,
 			providerOrder: ["glm", "command-code", "opencode-go"]
 		}
 	});
@@ -287,8 +295,9 @@ test("disabling every provider yields an empty, non-error snapshot", async () =>
 	assert.deepEqual(result.providers, []);
 	assert.deepEqual(result.enabled, []);
 	assert.deepEqual(result.errors, []);
-	assert.deepEqual(result.providerOrder, ["glm", "command-code", "opencode-go"]);
-	assert.deepEqual(harness.calls, { "opencode-go": 0, "command-code": 0, glm: 0 });
+	// A partial order keeps what it names first and appends the other providers.
+	assert.deepEqual(result.providerOrder, ["glm", "command-code", "opencode-go", "kimi", "minimax"]);
+	assert.deepEqual(harness.calls, callsOf());
 });
 
 test("provider metadata and the default reader map stay in sync", () => {
@@ -296,3 +305,139 @@ test("provider metadata and the default reader map stay in sync", () => {
 	assert.deepEqual(Object.keys(DEFAULT_DESKTOP_READERS), IDS);
 	assert.equal(typeof DEFAULT_DESKTOP_READERS["opencode-go"], "function");
 });
+
+/** A collector over the real adapters, the hermetic wire and an environment. */
+function wireHarness(options = {}) {
+	const wire = installWire(options.wire ?? {});
+	const collector = createUsageCollector({
+		getConfig: () => config({
+			opencodeGoEnabled: false,
+			commandCodeEnabled: false,
+			glmEnabled: false,
+			kimiEnabled: true,
+			minimaxEnabled: true,
+			...(options.config ?? {})
+		}),
+		env: { KIMI_API_KEY: "sk-kimi", MINIMAX_API_KEY: "sk-minimax", ...(options.env ?? {}) },
+		fetchImpl: (input, init) => globalThis.fetch(input, init)
+	});
+	return { collector, wire };
+}
+
+test("the panel reads Kimi Code and MiniMax through the shared two-host adapters", async () => {
+	const { collector, wire } = wireHarness();
+	const result = await collector.collect(true);
+	assert.deepEqual(result.errors, []);
+	const byId = Object.fromEntries(result.providers.map((provider) => [provider.id, provider]));
+
+	assert.equal(byId.kimi.status, "ok");
+	assert.deepEqual(byId.kimi.windows.map((window) => [window.key, window.percent]), [["five-hour", 12.5], ["weekly", 26], ["monthly", 50]]);
+	assert.equal(byId.kimi.plan.name, "Allegretto", "the badge is the plan's own name for the level the vendor reports");
+	assert.equal(byId.kimi.meta.regionKind, "cn", "the plain KIMI_API_KEY asks the China host first");
+
+	assert.equal(byId.minimax.status, "ok");
+	assert.deepEqual(byId.minimax.windows.map((window) => [window.key, window.percent]), [["five-hour", 4], ["weekly", 1]]);
+	assert.equal(byId.minimax.plan.name, "Token Plan · TokenPlanPlus-年度会员");
+	assert.equal(byId.minimax.meta.regionKind, "intl");
+	assert.equal(byId.minimax.meta.quotaEndpoint, "token-plan");
+
+	assert.deepEqual(wire.requests.map((request) => request.url).sort(), [
+		"https://api.kimi.com/coding/v1/usages",
+		"https://api.minimax.io/v1/token_plan/remains"
+	]);
+	const kimiRequest = wire.requests.find((request) => request.url.includes("api.kimi.com"));
+	assert.match(kimiRequest.headers.get("authorization"), /^Bearer sk-/, "the key rides in the Authorization header");
+});
+
+test("a host-specific MiniMax credential asks the China host first", async () => {
+	// No DSH model routes exist in the panel, so the credential's name is the
+	// only signal that says which plan to ask before the other one.
+	const { collector, wire } = wireHarness({
+		env: { MINIMAX_API_KEY: "", MINIMAX_CN_API_KEY: "sk-cn" },
+		wire: { minimax: { intl: null, cn: minimaxFixtureAnswer() } }
+	});
+	const result = await collector.collect(true);
+	assert.deepEqual(result.errors, []);
+	const minimax = result.providers.find((provider) => provider.id === "minimax");
+	assert.equal(minimax.account.ref, "MINIMAX_CN_API_KEY");
+	assert.equal(minimax.meta.regionKind, "cn");
+	assert.equal(minimax.meta.regionHintFrom, "credential");
+	const minimaxRequests = wire.requests.filter((request) => /api\.minimax/i.test(request.url));
+	assert.deepEqual(minimaxRequests.map((request) => request.url), [
+		"https://api.minimaxi.com/v1/token_plan/remains"
+	], "the China-named key is sent to its own host, which answered");
+});
+
+test("a wire blip keeps the last good numbers, a key both hosts refuse does not", async () => {
+	const { collector, wire } = wireHarness();
+	const first = await collector.collect(true);
+	assert.equal(first.providers.length, 2);
+
+	// Kimi fails on the wire: the panel keeps its numbers, marked stale,
+	// instead of replacing the card with "fetch failed". MiniMax is refused by
+	// both hosts: that is a setup the user has to see, never stale numbers.
+	wire.state.kimiError = new TypeError("fetch failed");
+	wire.state.minimax = { intl: null, cn: null };
+	const second = await collector.collect(true);
+	assert.equal(second.servedStale, true);
+	const kimi = second.providers.find((provider) => provider.id === "kimi");
+	assert.equal(kimi.status, "ok");
+	assert.equal(kimi.servedStale, true);
+	assert.deepEqual(kimi.windows.map((window) => window.percent), [12.5, 26, 50]);
+	const minimax = second.providers.find((provider) => provider.id === "minimax");
+	assert.equal(minimax.status, "error");
+	assert.equal(minimax.code, "http-error");
+	assert.equal(minimax.transient, undefined);
+	assert.equal(minimax.servedStale, undefined);
+	assert.deepEqual(second.errors.map((entry) => [entry.id, entry.code, entry.transient]), [["minimax", "http-error", false]]);
+
+	// The refusal cleared lastGood, so a later blip cannot resurrect it.
+	wire.state.kimiError = null;
+	wire.state.minimaxError = new TypeError("fetch failed");
+	const third = await collector.collect(true);
+	assert.equal(third.providers.find((provider) => provider.id === "minimax").status, "error");
+	assert.equal(third.providers.find((provider) => provider.id === "kimi").servedStale, undefined, "Kimi recovered on its own");
+});
+
+test("the region setting is part of a two-host provider's cache identity", async () => {
+	let current = { kimiRegion: "auto" };
+	const wire = installWire({ kimi: { cn: kimiFixture(), intl: kimiFixture({ user: { membership: { level: "LEVEL_PRO" } } }) } });
+	const collector = createUsageCollector({
+		getConfig: () => config({
+			opencodeGoEnabled: false,
+			commandCodeEnabled: false,
+			glmEnabled: false,
+			kimiEnabled: true,
+			...current
+		}),
+		env: { KIMI_API_KEY: "sk-kimi" },
+		fetchImpl: (input, init) => globalThis.fetch(input, init)
+	});
+	const first = await collector.collect(true);
+	assert.equal(first.providers[0].plan.name, "Allegretto");
+	assert.equal(first.providers[0].meta.regionKind, "cn");
+
+	current = { kimiRegion: "intl" };
+	const second = await collector.collect(true);
+	assert.equal(second.providers[0].meta.regionKind, "intl", "a changed setting is a different identity, not a stale answer");
+	assert.equal(second.providers[0].plan.name, "Pro");
+	assert.deepEqual(wire.requests.map((request) => request.url), [
+		"https://api.kimi.com/coding/v1/usages",
+		"https://api.kimi.ai/coding/v1/usages"
+	], "a pinned region asks that host alone");
+});
+
+/** A MiniMax answer for the China host: the legacy coding-plan shape, with prompt counts. */
+function minimaxFixtureAnswer() {
+	return {
+		base_resp: { status_code: 0 },
+		plan_name: "Plus",
+		model_remains: [{
+			model_name: "MiniMax-M2",
+			current_interval_total_count: 300,
+			current_interval_usage_count: 180,
+			start_time: 4070908800000,
+			end_time: 4070926800000
+		}]
+	};
+}

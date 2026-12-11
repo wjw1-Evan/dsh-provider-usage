@@ -9,6 +9,8 @@ import "./update-state.test.mjs";
 import "./providers-parse.test.mjs";
 import "./providers-command-code.test.mjs";
 import "./providers-glm.test.mjs";
+import "./providers-kimi.test.mjs";
+import "./providers-minimax.test.mjs";
 import "./providers-opencode-usage.test.mjs";
 import "./providers-opencode-balance.test.mjs";
 import "./providers-opencode-guards.test.mjs";

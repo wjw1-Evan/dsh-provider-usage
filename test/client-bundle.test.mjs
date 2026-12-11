@@ -139,14 +139,27 @@ test("formFromValue keeps only values of the default type", () => {
 		commandCodeEnabled: 0,
 		glmApiKeyEnv: 5,
 		providerOrder: "glm",
-		glmRegion: "zai"
+		glmRegion: "zai",
+		kimiEnabled: "false",
+		kimiApiKeyEnv: 7,
+		kimiRegion: "intl",
+		minimaxEnabled: false,
+		minimaxApiKeyEnv: "MINIMAX_CN_API_KEY",
+		minimaxRegion: "cn"
 	});
 	assert.equal(form.opencodeGoEnabled, true, "a string \"false\" never reads as an explicit choice");
 	assert.equal(form.commandCodeEnabled, true);
 	assert.equal(form.glmApiKeyEnv, "");
-	assert.deepEqual(form.providerOrder, ["opencode-go", "command-code", "glm"]);
+	assert.deepEqual(form.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
 	assert.equal(form.glmRegion, "zai", "a well-typed value is kept");
-	assert.deepEqual(exports.formFromValue({ providerOrder: ["glm", 3, "glm", "nope"] }).providerOrder, ["glm", "opencode-go", "command-code"], "the order is canonicalised like the form does on save");
+	assert.deepEqual(exports.formFromValue({ providerOrder: ["glm", 3, "glm", "nope"] }).providerOrder, ["glm", "opencode-go", "command-code", "kimi", "minimax"], "the order is canonicalised like the form does on save");
+	// Kimi Code and MiniMax follow the same rules with their own fields.
+	assert.equal(form.kimiEnabled, true);
+	assert.equal(form.kimiApiKeyEnv, "", "a non-string ref reads as the auto default");
+	assert.equal(form.kimiRegion, "intl");
+	assert.equal(form.minimaxEnabled, false);
+	assert.equal(form.minimaxApiKeyEnv, "MINIMAX_CN_API_KEY");
+	assert.equal(form.minimaxRegion, "cn");
 });
 
 test("formatMoney never renders an object currency", () => {

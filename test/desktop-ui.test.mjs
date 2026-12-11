@@ -438,11 +438,13 @@ test("credential rows save and clear a key without rendering its value", async (
 		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
 		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
 		glm: { ref: "ZAI_API_KEY", configured: true, source: "env" },
+		kimi: { ref: "KIMI_API_KEY", configured: false, source: null },
+		minimax: { ref: "MINIMAX_CN_API_KEY", configured: true, source: "override" }
 	};
 	const harness = createHarness({
 		token: "abc",
 		respond: (call) => {
-			if (call.path === "/api/settings") return settingsPayload({}, statuses);
+			if (call.path === "/api/settings") return settingsPayload({ minimaxApiKeyEnv: "MINIMAX_CN_API_KEY" }, statuses);
 			if (call.path === "/api/credentials" && call.method === "POST") {
 				const body = JSON.parse(call.body);
 				const saved = body.value !== "";
@@ -459,7 +461,7 @@ test("credential rows save and clear a key without rendering its value", async (
 	await settle();
 
 	const list = harness.elements.get("credential-list");
-	assert.equal(list.children.length, 4);
+	assert.equal(list.children.length, 6);
 	const row = list.children[0];
 	const input = row.children[1].children[0];
 	const save = row.children[1].children[1];
@@ -468,6 +470,13 @@ test("credential rows save and clear a key without rendering its value", async (
 	assert.equal(input.type, "password");
 	assert.equal(note.textContent, "Not configured.");
 	assert.equal(list.children[3].children[2].textContent, "Currently from environment variable ZAI_API_KEY.");
+	// The two new providers have their own rows, with the same note semantics.
+	assert.match(list.children[4].children[0].children[0].textContent, /Kimi/);
+	assert.equal(list.children[4].children[2].textContent, "Not configured.");
+	assert.equal(list.children[4].children[1].children[0].id, "credential-input-kimi");
+	assert.match(list.children[5].children[0].children[0].textContent, /MiniMax/);
+	assert.equal(list.children[5].children[0].children[1].textContent, "MINIMAX_CN_API_KEY", "the ref named in settings is shown beside the label");
+	assert.equal(list.children[5].children[2].textContent, "Saved in desktop.json.");
 
 	input.value = secret;
 	await save.dispatch("click");
@@ -1456,6 +1465,215 @@ test("a refused automatic update leaves the failure phase on the badge", async (
 	assert.equal(badge.textContent, "Update failed");
 	assert.match(badge.title, /Update failed/);
 	assert.equal(badge.getAttribute("data-phase"), "failed");
+});
+
+/** The parts of a card's second line (plan · account · version), with their tooltips. */
+function metaLine(card) {
+	const line = findByClass(card, "provider-meta");
+	if (!line) return null;
+	// The plan stands alone and the other parts sit in one group, so the parts
+	// are read in document order at any depth.
+	const parts = [];
+	const walk = (node) => {
+		for (const child of node.children ?? []) {
+			if (child && typeof child.className === "string" && child.className.split(/\s+/).includes("provider-meta-part")) {
+				parts.push({ text: child.textContent, tip: child.getAttribute("data-tip") });
+			}
+			if (child) walk(child);
+		}
+	};
+	walk(line);
+	return parts;
+}
+
+test("Kimi Code and MiniMax cards show their windows, plan, version and own mark", async () => {
+	const payload = {
+		...usagePayload(),
+		enabled: ["kimi", "minimax"],
+		providerOrder: ["kimi", "minimax"],
+		providers: [
+			{
+				id: "kimi",
+				status: "ok",
+				plan: { name: "Allegretto" },
+				account: { ref: "KIMI_API_KEY", id: null, name: "" },
+				balance: null,
+				windows: [
+					{ key: "five-hour", labelKey: "window.five-hour", percent: 12.5, status: "ok", resetsAt: null, windowMs: null },
+					{ key: "weekly", labelKey: "window.weekly", percent: 26, status: "ok", resetsAt: null, windowMs: null },
+					{ key: "monthly", labelKey: "window.monthly", percent: 50, status: "ok", resetsAt: null, windowMs: null }
+				],
+				meta: { region: "https://api.kimi.com", regionKind: "cn", regionHint: "cn", regionHintFrom: "credential" }
+			},
+			{
+				id: "minimax",
+				status: "ok",
+				plan: { name: "Token Plan · TokenPlanPlus-年度会员", periodEnd: "2100-01-01T00:00:00.000Z" },
+				account: { ref: "MINIMAX_API_KEY", id: null, name: "" },
+				balance: null,
+				windows: [
+					{ key: "five-hour", labelKey: "window.five-hour", percent: 4, status: "ok", resetsAt: null, windowMs: null },
+					{ key: "weekly", labelKey: "window.weekly", percent: 1, status: "ok", resetsAt: null, windowMs: null }
+				],
+				meta: { region: "https://api.minimax.io", regionKind: "intl", quotaEndpoint: "token-plan" }
+			}
+		]
+	};
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload({ providerOrder: ["kimi", "minimax"] }) : ok(payload)),
+	});
+	await settle();
+
+	assert.deepEqual(harness.elements.get("providers").children.map((child) => child.className), ["provider provider-kimi", "provider provider-minimax"], "the saved order is followed");
+	assert.equal(harness.elements.get("status-line").textContent, "All 2 providers are up to date");
+
+	const kimi = providerCard(harness, "kimi");
+	assert.equal(findByClass(kimi, "provider-badge").textContent, "K", "the Kimi mark is its own initial");
+	assert.equal(findByClass(kimi, "provider-badge").classList.contains("is-muted"), false, "a healthy provider keeps its colour");
+	assert.equal(findByClass(kimi, "provider-title").children[0].textContent, "Kimi Code");
+	// The header shows the window closest to its limit, like every other card.
+	assert.equal(findByClass(kimi, "provider-pct").textContent, "50%");
+	assert.deepEqual(metaLine(kimi), [
+		{ text: "Allegretto", tip: "Allegretto" },
+		{ text: "KIMI_API_KEY", tip: "Active account: KIMI_API_KEY" },
+		{ text: "China", tip: "Kimi version: China (https://api.kimi.com)" }
+	]);
+	assert.deepEqual(findByClass(kimi, "provider-windows").children.map((row) => findByClass(row, "window-label-name").textContent), ["5-hour window", "Weekly", "Monthly"]);
+	// The plan stands alone and the account and version share one group: the
+	// stylesheet's shrink order (plan, then account, version never) needs it.
+	const kimiLine = findByClass(kimi, "provider-meta");
+	assert.deepEqual(kimiLine.children.map((child) => child.className), ["provider-meta-part", "provider-meta-rest"]);
+	assert.deepEqual(findByClass(kimiLine, "provider-meta-rest").children.map((child) => child.className), ["provider-meta-sep", "provider-meta-part", "provider-meta-sep", "provider-meta-part"]);
+	assert.equal(findByClass(kimiLine, "provider-meta-rest").children[3].classList.contains("has-tip"), true, "the version keeps its own tooltip inside the group");
+	// Nothing a plan without a balance, a token count or an error would show.
+	for (const className of ["provider-balance", "provider-error", "provider-token-stats", "provider-chip", "provider-resets", "provider-peak"]) {
+		assert.equal(findByClass(kimi, className), null, className + " does not render");
+	}
+
+	const minimax = providerCard(harness, "minimax");
+	assert.equal(findByClass(minimax, "provider-badge").textContent, "MM");
+	assert.equal(findByClass(minimax, "provider-title").children[0].textContent, "MiniMax Coding Plan");
+	assert.equal(findByClass(minimax, "provider-pct").textContent, "4%");
+	assert.deepEqual(metaLine(minimax), [
+		{ text: "Token Plan · TokenPlanPlus-年度会员", tip: "Token Plan · TokenPlanPlus-年度会员" },
+		{ text: "MINIMAX_API_KEY", tip: "Active account: MINIMAX_API_KEY" },
+		{ text: "International", tip: "MiniMax version: International (https://api.minimax.io)" }
+	]);
+	assert.equal(findByClass(minimax, "provider-windows").children.length, 2, "a plan with two windows shows two");
+
+	// Both cards say the same in Chinese.
+	const zh = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings" ? settingsPayload({ locale: "zh" }) : ok(payload)),
+	});
+	await settle();
+	assert.deepEqual(metaLine(providerCard(zh, "kimi")).map((part) => part.text), ["Allegretto", "KIMI_API_KEY", "国内版"]);
+	assert.equal(metaLine(providerCard(zh, "kimi"))[2].tip, "Kimi 版本：国内版（https://api.kimi.com）");
+	assert.equal(metaLine(providerCard(zh, "minimax"))[2].tip, "MiniMax 版本：国际版（https://api.minimax.io）");
+});
+
+test("another vendor's version never reaches a Kimi Code or MiniMax card", async () => {
+	const payload = {
+		...usagePayload(),
+		enabled: ["kimi", "minimax"],
+		providers: [
+			{ id: "kimi", status: "ok", windows: [{ key: "five-hour", percent: 12 }], meta: { region: "https://api.kimi.com", regionKind: "zai" } },
+			{ id: "minimax", status: "ok", windows: [{ key: "five-hour", percent: 12 }], meta: { region: "https://api.minimax.io" } }
+		]
+	};
+	const harness = createHarness({ token: "abc", respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)) });
+	await settle();
+	// A GLM kind is not Kimi's; a host alone is not a version (only GLM derives
+	// one for older host payloads).
+	assert.deepEqual(metaLine(providerCard(harness, "kimi")), null);
+	assert.deepEqual(metaLine(providerCard(harness, "minimax")), null);
+});
+
+test("a Kimi Code card without a key says which variable to set", async () => {
+	const payload = {
+		...usagePayload(),
+		enabled: ["kimi", "minimax"],
+		providers: [
+			{ id: "kimi", status: "error", code: "no-credential", error: "Kimi Code: no API key (set KIMI_API_KEY)", windows: [], meta: null },
+			{ id: "minimax", status: "ok", windows: [{ key: "five-hour", percent: 4 }], meta: { regionKind: "intl", region: "https://api.minimax.io" } }
+		]
+	};
+	const harness = createHarness({ token: "abc", respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)) });
+	await settle();
+	const kimi = providerCard(harness, "kimi");
+	assert.equal(findByClass(kimi, "provider-badge").classList.contains("is-muted"), true, "an unusable provider is greyed");
+	assert.equal(findByClass(kimi, "provider-chip").textContent, "Error");
+	assert.equal(findByClass(kimi, "provider-pct").textContent, "—", "no percentage without a window");
+	const error = findByClass(kimi, "provider-error");
+	assert.equal(error.children[0].textContent, "Kimi Code: no API key (set KIMI_API_KEY)", "the card names the variable, not a generic failure");
+	assert.equal(harness.elements.get("status-line").textContent, "1 of 2 providers available");
+});
+
+test("the Settings sheet switches Kimi Code and MiniMax and saves both with the rest", async () => {
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings"
+			? settingsPayload({ kimiEnabled: true, kimiApiKeyEnv: "KIMI_API_KEY", minimaxEnabled: true, minimaxApiKeyEnv: "MINIMAX_CN_API_KEY" })
+			: defaultRespond(call)),
+	});
+	await settle();
+	const kimi = harness.elements.get("provider-kimi");
+	const minimax = harness.elements.get("provider-minimax");
+	assert.equal(kimi.tagName, "INPUT", "the markup carries the Kimi switch");
+	assert.equal(minimax.tagName, "INPUT", "the markup carries the MiniMax switch");
+	assert.equal(kimi.checked, true, "both are on unless turned off");
+	assert.equal(minimax.checked, true);
+	assert.equal(harness.elements.get("provider-note-kimi").textContent, "Key: KIMI_API_KEY");
+	assert.equal(harness.elements.get("provider-note-minimax").textContent, "Key: MINIMAX_CN_API_KEY");
+	assert.match(INDEX_SOURCE, /<strong>Kimi Code<\/strong><small id="provider-note-kimi"><\/small>/);
+	assert.match(INDEX_SOURCE, /<strong>MiniMax Coding Plan<\/strong><small id="provider-note-minimax"><\/small>/);
+
+	// Turning Kimi off is saved with the next save; MiniMax stays as it was.
+	kimi.checked = false;
+	await kimi.dispatch("change");
+	assert.equal(harness.elements.get("provider-note-kimi").textContent, "Disabled");
+	assert.equal(harness.elements.get("provider-note-minimax").textContent, "Key: MINIMAX_CN_API_KEY", "one switch only changes its own note");
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const post = harness.fetchCalls.find((call) => call.path === "/api/settings" && call.method === "POST");
+	assert.ok(post, "settings POST sent");
+	const saved = JSON.parse(post.body);
+	assert.equal(saved.kimiEnabled, false);
+	assert.equal(saved.minimaxEnabled, true);
+	assert.equal(saved.opencodeGoEnabled, true, "the older switches are saved with them");
+
+	// A settings file from before the two providers existed opens on "on".
+	const legacy = createHarness({ token: "abc" });
+	await settle();
+	assert.equal(legacy.elements.get("provider-kimi").checked, true);
+	assert.equal(legacy.elements.get("provider-minimax").checked, true);
+});
+
+test("the panel stylesheet gives the two new marks their own colour and the shared badge geometry", () => {
+	assert.match(STYLE_SOURCE, /--provider-kimi:\s*#1a7bd9/i);
+	assert.match(STYLE_SOURCE, /--provider-minimax:\s*#e0433a/i);
+	assert.match(STYLE_SOURCE, /\.provider-kimi \.provider-badge\s*\{[^}]*background:\s*var\(--provider-kimi\)/);
+	assert.match(STYLE_SOURCE, /\.provider-minimax \.provider-badge\s*\{[^}]*background:\s*var\(--provider-minimax\)/);
+});
+
+test("the panel stylesheet lets a long meta line give way at its plan before the account and the plan version", () => {
+	// MiniMax's plan title alone ("Token Plan · TokenPlanPlus-年度会员") is wider
+	// than the card's second line. Cut as one block, the line lost its last part:
+	// the plan version, which is what tells the vendor's two hosts apart.
+	const line = /\.provider-sub \.provider-meta\s*\{[^}]*--meta-min:\s*1\.5em;[^}]*display:\s*flex;/;
+	assert.match(STYLE_SOURCE, line);
+	// The plan shrinks first and keeps room for its ellipsis.
+	assert.match(STYLE_SOURCE, /\.provider-sub \.provider-meta > \.provider-meta-part\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*var\(--meta-min\);[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
+	// The rest never shrinks beside the plan, only once the plan is down to its
+	// ellipsis, and then only its first part (the account) gives way.
+	assert.match(STYLE_SOURCE, /\.provider-sub \.provider-meta-rest\s*\{[^}]*display:\s*flex;[^}]*flex:\s*0 0 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*calc\(100% - var\(--meta-min\)\);/);
+	assert.match(STYLE_SOURCE, /\.provider-sub \.provider-meta-rest > \*\s*\{\s*flex:\s*0 0 auto;/);
+	assert.match(STYLE_SOURCE, /\.provider-sub \.provider-meta-rest > \.provider-meta-part\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*var\(--meta-min\);[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
+	// The separators are flex items, and a flex item drops the spaces at the
+	// ends of its own line: the separator keeps them, or the line closes up.
+	assert.match(STYLE_SOURCE, /\.provider-meta-sep\s*\{[^}]*white-space:\s*pre;/);
 });
 
 test("desktop/ui/app.js is a fresh concatenation of desktop/ui/app-parts/*.js", () => {
