@@ -62,11 +62,13 @@ test("an empty wallet blocks only the DeepSeek account, and only while the read 
 	assert.equal(gate.blocked("deepseek-account"), false, "unknown before the first read");
 	await gate.refresh();
 	assert.equal(gate.blocked("deepseek-account"), true);
+	assert.equal(gate.blocked("deepseek-official"), true, "the installed DeepSeek route bills the same wallet");
 	assert.equal(gate.blocked("opencode-go"), false);
 	assert.deepEqual(gate.snapshot(), { provider: "deepseek-account", usable: false, at: T0 });
 
 	clock += ACCOUNT_BALANCE_MAX_AGE_MS + 1;
 	assert.equal(gate.blocked("deepseek-account"), false, "a stale read is unknown again");
+	assert.equal(gate.blocked("deepseek-official"), false);
 });
 
 test("refreshes are throttled, can be forced, and share one in-flight read", async () => {

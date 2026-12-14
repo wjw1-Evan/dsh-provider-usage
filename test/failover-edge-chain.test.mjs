@@ -597,6 +597,48 @@ test("edge: a hanging probe times out without blocking the real switch", async (
 	);
 });
 
+test("edge: probe verdicts across several models stay conservative", async () => {
+	const cases = [
+		{ model: "deepseek/deepseek-v4.1-flash", probe: {}, real: "commandcode", health: false },
+		{ model: "zai-org/GLM-5.4", probe: { finish: failureFinish("QUOTA", "quota") }, real: "p3", health: true },
+		{ model: "moonshotai/Kimi-K3.1-Pro", probe: { finish: failureFinish("EMPTY_RESPONSE", "empty") }, real: "p3", health: false },
+		{ model: "meta/muse-ember-1.1:free", probe: { finish: failureFinish("INVALID_REQUEST", "bad probe") }, real: "p3", health: false },
+		{ model: "Qwen/Qwen4-Max", probe: { finish: failureFinish("RATE_LIMIT", "429") }, real: "p3", health: true },
+		{ model: "google/gemini-4-carbon", probe: { finish: failureFinish("AUTH", "401") }, real: "p3", health: true },
+		{ model: "MiniMaxAI/MiniMax-M3", probe: { finish: failureFinish("NO_ADAPTER", "no adapter") }, real: "p3", health: false },
+		{ model: "claude-sonnet-5-5", probe: { finish: failureFinish("SERVER", "500") }, real: "p3", health: true },
+		{ model: "gpt-6.3-astra", probe: { finish: failureFinish("TIMEOUT", "timeout") }, real: "p3", health: true },
+		{ model: "xiaomi/mimo-v2.6-flash", probe: { finish: failureFinish("UNKNOWN_MODEL", "missing") }, real: "p3", health: false },
+		{ model: "stealth/crux-alpha:free", probe: {}, real: "commandcode", health: false },
+		{ model: "tencent/hy4-flash", probe: { finish: failureFinish("UNSUPPORTED_CONTENT", "unsupported") }, real: "p3", health: false }
+	];
+	for (const entry of cases) {
+		const h = harness({
+			config: { ...BASE, failoverChain: [{ provider: "commandcode", model: entry.model }, P3] },
+			install: { probeCandidates: true },
+			planFor: (request) => request.purpose === "failover-probe" ? entry.probe : undefined
+		});
+		await h.run(requestOf(), { throw: quotaError() });
+		const probes = h.calls.filter((call) => call.request?.purpose === "failover-probe");
+		const real = h.calls.filter((call) => call.request?.purpose !== "failover-probe");
+		assert.deepEqual(probes.map((call) => call.model), [entry.model], entry.model + " is probed once");
+		assert.equal(real[0]?.provider, entry.real, entry.model + " uses the expected route");
+		assert.equal(
+			h.failover.getStatus().health.some((record) => record.provider === "commandcode"),
+			entry.health,
+			entry.model + " health verdict"
+		);
+	}
+
+	const off = harness({ config: BASE });
+	await off.run(requestOf(), { throw: quotaError() });
+	assert.equal(
+		off.calls.filter((call) => call.request?.purpose === "failover-probe").length,
+		0,
+		"probing is opt-in"
+	);
+});
+
 test("edge: an exhausted subscription is not a candidate and leaves the published chain", async () => {
 	const quotaSnapshot = (glmExceeded) => snapshotOf([
 		{ id: "opencode-go", status: "ok", windows: [windowOf(10)] },

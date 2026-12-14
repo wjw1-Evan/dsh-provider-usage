@@ -184,12 +184,12 @@ llm/stream(request)
 
 ### 4.2.3 DeepSeek 账户钱包（余额不足不占名额）
 
-`deepseek-account` 是充值制账户，用量注册表里没有它的订阅窗口；插件改为读取宿主可选的 `deepseekAccount` 服务（Platform 钱包 `getBalance`），缓存 60 秒，并在建链、派发选路和状态展示时同步读取缓存：
+DeepSeek 是充值制账户：实际模型线路是 `deepseek-official`，账户界面的 id 是 `deepseek-account`。用量注册表里没有它的订阅窗口；插件改为读取宿主可选的 `deepseekAccount` 服务（Platform 钱包 `getBalance`），缓存 60 秒，并在建链、派发选路和状态展示时同步读取缓存：
 
 - 充值钱包与赠送钱包（`value` + `bonusWallets`，CNY 或 USD）任一余额为正 → 可用；全部可解析且小于等于 0 → 余额不足，在截断前剔除，由后面的订阅补位；
 - 服务不存在、未登录、读取失败、状态不是 `ready`、余额字符串无法解析 → 视为**未知，不剔除**；读取失败保留上次结果，超过 10 分钟视为过期，避免一次网络故障永久封禁账户；
 - 与 §4.2.2 一样只在 `proactive` 开启时生效（默认开启）；状态接口展示时按当前钱包再过滤一次；
-- 显式 `failoverChain` 不受建链过滤，但 `proactive` 开启时派发选路与状态展示仍会跳过已知空钱包的 `deepseek-account`；
+- 显式 `failoverChain` 不受建链过滤，但 `proactive` 开启时派发选路与状态展示仍会跳过已知空钱包的 DeepSeek 账户线路（`deepseek-official` / `deepseek-account`）；
 - 请求路径与状态轮询只触发后台刷新，钱包读取绝不阻塞请求；同一 60 秒窗口内最多读一次。
 
 ### 4.3 相似度排序
@@ -237,7 +237,7 @@ llm/stream(request)
 - **零成本预检**（每个候选）：目录里有该 provider/model、`resolveModelInfo` 能解析、健康冷却/半开租约不挡、用量快照的窗口或余额未超限、DeepSeek 钱包不为空、图片与上下文能力满足当前请求、白名单放行。健康冷却与额度、钱包一样在建链时就剔除对应订阅，不让它占候选名额。
 - **真实探测**（每个请求最多一次）：真正切换前，向候选发一次极小请求（一条 `ping` 用户消息、`maxTokens: 1`）。探测请求带内部标记，不会递归触发 failover；不带 sessionId，不会移动会话路由或模型选择。超时 3 秒；成功缓存 5 分钟，失败缓存 1 分钟。
   - 探测成功 → 正常重放请求；
-  - 探测失败 → 跳过该候选（失败码在切换集合内时同时写健康），继续选下一个；
+  - 探测失败 → 本次请求跳过该候选；只有失败码在切换集合内时才写健康并缓存为不可用。`EMPTY_RESPONSE` 和未识别的失败（例如探测请求自身的 `INVALID_REQUEST`）只影响本次请求，不缓存、不写健康，下一次请求重新判断；
   - 探测超时 / 用户取消 / 无法判断 → 视为未知，直接重放，不阻塞请求。
 
 真实探测由插件在安装时开启；直接调用 `installFailover` 的嵌入/测试场景默认关闭（传 `probeCandidates: true` 才开启）。它证明的是“线路能应答”，不保证回答质量；缓存期内也可能已经失效。
@@ -472,7 +472,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 | `RATE_LIMIT` / 5xx / `TIMEOUT` / `TRANSPORT` | 空尝试时切换；健康只冷却 60 秒（`retry-after` 更长时按它），不按额度冷却 |
 | 空响应 `EMPTY_RESPONSE` | 空尝试时切换；不写健康，避免把模型质量问题误判成服务商故障 |
 | `NO_ADAPTER` / `UNKNOWN_MODEL` | 空尝试时换下一条线路并继续候选；不写健康 |
-| 候选探测失败 | 跳过该候选；失败码在切换集合内时写健康，然后继续选下一个 |
+| 候选探测失败 | 本次请求跳过；只有失败码在切换集合内时才写健康并缓存。`EMPTY_RESPONSE`、未识别的失败不缓存、不写健康 |
 | 候选探测超时 / 用户取消 | 视为未知，直接重放，不阻塞请求 |
 | 探测缓存 | 成功 5 分钟、失败 1 分钟；同路由的并发探测合并为一次 |
 | 流在 finish 前结束 | 合成为 `TRANSPORT` 失败；空尝试时切换，并按瞬时错误冷却 |
@@ -512,7 +512,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**701 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 新增 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例；测试文件按主题拆分后用例数不变，新增的还有各生成文件的「是否最新」校验、同订阅取最佳模型、免费模型优先以及瞬时错误/空响应/上下文超限切换的回归用例）。
+`node test/run.mjs`：**702 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 新增 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例；测试文件按主题拆分后用例数不变，新增的还有各生成文件的「是否最新」校验、同订阅取最佳模型、免费模型优先以及瞬时错误/空响应/上下文超限切换的回归用例）。
 
 覆盖：
 
@@ -541,9 +541,9 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
-在原有 272 个用例之上新增两个独立套件（共 67 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 357 个；当前完整套件为 701 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例与 Kimi Code / MiniMax）：
+在原有 272 个用例之上新增两个独立套件（共 68 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 358 个；当前完整套件为 702 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例与 Kimi Code / MiniMax）：
 
-- `test/failover-edge-{chain,health,stream}.test.mjs`（58 个：chain 27 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
+- `test/failover-edge-{chain,health,stream}.test.mjs`（59 个：chain 28 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
 - `test/failover-health-{backoff,state}.test.mjs`（27 个：backoff 15 / state 12）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
 
 这次补充测试顺带修掉五个引擎缺陷（`lib/failover.js`）：
@@ -706,7 +706,7 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
 - [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
 - [x] 多对话并发：路由与选型按会话隔离，健康按订阅共享，在途手选不会被晚到的切换覆盖；多会话使用不同模型时标记改为「使用中」并列出各自路由；
-- [x] 701 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax）；
+- [x] 702 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

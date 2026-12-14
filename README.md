@@ -172,7 +172,7 @@ the DSH sidebar:
   and is remembered instead of being retried on every request, and a provider
   whose snapshot shows no subscription window and a spent pay-as-you-go balance
   is skipped before dispatch. The DeepSeek pay-as-you-go account
-  (`deepseek-account`) is checked through the desktop account service: while its
+  (`deepseek-official`, account surface `deepseek-account`) is checked through the desktop account service: while its
   wallets are known to be empty it is dropped from automatic candidates and is
   never offered as a fallback; unknown, failed, or stale reads are ignored
   rather than treated as zero. The settings page offers a
@@ -1007,7 +1007,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 701 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 702 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the
