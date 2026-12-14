@@ -357,7 +357,7 @@ test("agent/request-error ignores retries, aborts, unrelated codes and incomplet
 	const retry = { kind: "retry" };
 	const retryResult = await h.requestError({ provider: "r1", failure: { code: "QUOTA", message: "retry" } }, retry);
 	assert.equal(retryResult, retry, "the downstream result is passed through untouched");
-	await h.requestError({ provider: "n1", failure: { code: "RATE_LIMIT", message: "429" } });
+	await h.requestError({ provider: "n1", failure: { code: "UNSUPPORTED_CONTENT", message: "unrelated" } });
 	await h.requestError({ provider: "a1", failure: { code: "QUOTA", message: "aborted" }, signal: { aborted: true } });
 	await h.requestError({ provider: "a2", failure: { code: "ABORTED", message: "aborted" } });
 	await h.requestError({ provider: "f1" });

@@ -10,6 +10,7 @@ import {
 	attemptIsEmpty,
 	autoChainFor,
 	describeModel,
+	isFreeModel,
 	installFailover,
 	normalizeFailoverConfig,
 	routeKey,
@@ -25,6 +26,7 @@ const quotaFinish = (message = "subscription window exhausted") => ({
 	reason: { kind: "error", failure: { code: "QUOTA", message } }
 });
 const quotaError = (message = "subscription window exhausted") => Object.assign(new Error(message), { code: "QUOTA" });
+const codedError = (code, message = code) => Object.assign(new Error(message), { code });
 
 async function* streamFrom(plan = {}) {
 	if (plan.throw !== undefined) throw plan.throw;
@@ -187,6 +189,35 @@ test("model description and automatic chain rank affinity, exclude the same subs
 	assert.deepEqual(glm, [{ provider: "p2", model: "x-flash" }], "all GLM aliases share one subscription");
 });
 
+test("automatic chains put free models first, even within one subscription", () => {
+	const resolved = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
+	const chain = autoChainFor([
+		{ provider: "paid", model: "deepseek-v4.1-flash" },
+		{ provider: "free", model: "mystery:free" },
+		{ provider: "other", model: "glm-5.3-flash" }
+	], resolved);
+	assert.deepEqual(
+		chain.map((route) => route.provider),
+		["free", "paid", "other"],
+		"a free route beats a closer paid one"
+	);
+
+	const gateway = autoChainFor([
+		{ provider: "gateway", model: "deepseek-v4.1-flash" },
+		{ provider: "gateway", model: "experimental:free" }
+	], resolved);
+	assert.deepEqual(
+		gateway,
+		[{ provider: "gateway", model: "experimental:free" }],
+		"one subscription contributes its free model"
+	);
+
+	assert.equal(isFreeModel("stealth/crux-alpha:free"), true);
+	assert.equal(isFreeModel("free-model"), true);
+	assert.equal(isFreeModel("freedom-model"), false, "the letters alone do not make a model free");
+	assert.equal(isFreeModel(""), false);
+});
+
 test("automatic chains drop spent subscriptions before the cap and backfill the slot", () => {
 	const resolved = { provider: "opencode-go", model: "deepseek/deepseek-v4.1-flash" };
 	const routes = [
@@ -301,13 +332,64 @@ test("visible output, aborted streams and unrelated failures never switch", asyn
 	assert.deepEqual(aborted.calls, []);
 	assert.match(JSON.stringify(abortedChunks), /aborted/);
 
-	const unrelated = harness({ config: BASE });
-	const unrelatedChunks = await unrelated.run(
-		{ provider: "p1", model: "m1", sessionId: "rate-limit", messages: [] },
-		{ finish: { type: "finish", reason: { kind: "error", failure: { code: "RATE_LIMIT", message: "429" } } } }
+	for (const code of ["INVALID_REQUEST", "UNSUPPORTED_CONTENT"]) {
+		const unrelated = harness({ config: BASE });
+		const unrelatedChunks = await unrelated.run(
+			{ provider: "p1", model: "m1", sessionId: "unrelated", messages: [] },
+			{ finish: { type: "finish", reason: { kind: "error", failure: { code, message: code } } } }
+		);
+		assert.deepEqual(unrelated.calls, [], code + " is not a switch code");
+		assert.match(JSON.stringify(unrelatedChunks), new RegExp(code));
+	}
+});
+
+test("transient provider failures switch routes and cool down briefly", async () => {
+	const config = { ...BASE, failoverCooldownMs: 30 * 60_000 };
+	for (const code of ["RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"]) {
+		const h = harness({ config });
+		await h.run({ provider: "p1", model: "m1" }, { throw: codedError(code) });
+		assert.deepEqual(h.calls.map((call) => call.provider), ["p2"], code + " switches to the next route");
+		const entry = h.failover.getStatus().health[0];
+		assert.equal(entry.provider, "p1");
+		assert.equal(entry.code, code);
+		assert.equal(h.failover.getStatus().lastDecision.reason, code.toLowerCase().replace(/_/g, "-"));
+		assert.equal(
+			entry.blockedUntil,
+			new Date(T0 + 60_000).toISOString(),
+			code + " gets the short transient cooldown, not the 30 minute one"
+		);
+	}
+
+	const retryAfter = harness({ config });
+	await retryAfter.run(
+		{ provider: "p1", model: "m1" },
+		{ throw: Object.assign(codedError("RATE_LIMIT"), { providerRetryAfterMs: 5 * 60_000 }) }
 	);
-	assert.deepEqual(unrelated.calls, []);
-	assert.match(JSON.stringify(unrelatedChunks), /RATE_LIMIT/);
+	assert.equal(
+		retryAfter.failover.getStatus().health[0].blockedUntil,
+		new Date(T0 + 5 * 60_000).toISOString(),
+		"an explicit retry-after wins over the short cooldown"
+	);
+});
+
+test("an empty response switches without blocking the provider", async () => {
+	const h = harness({ config: BASE });
+	await h.run(
+		{ provider: "p1", model: "m1" },
+		{ finish: { type: "finish", reason: { kind: "error", failure: { code: "EMPTY_RESPONSE", message: "empty" } } } }
+	);
+	assert.deepEqual(h.calls.map((call) => call.provider), ["p2"], "the empty attempt is replayed elsewhere");
+	assert.deepEqual(h.failover.getStatus().health, [], "a degenerate answer is not a provider outage");
+});
+
+test("a context overflow switches to a candidate that fits, without blocking anyone", async () => {
+	const h = harness({ config: BASE });
+	await h.run(
+		{ provider: "p1", model: "m1" },
+		{ finish: { type: "finish", reason: { kind: "error", failure: { code: "CONTEXT_WINDOW_EXCEEDED", message: "too long" } } } }
+	);
+	assert.deepEqual(h.calls.map((call) => call.provider), ["p2"], "the request is replayed on a wider model");
+	assert.deepEqual(h.failover.getStatus().health, [], "the provider is not blocked for a request-size failure");
 });
 
 test("the attempt budget stops an endless fallback walk and keeps the last failure", async () => {

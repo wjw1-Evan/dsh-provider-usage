@@ -149,10 +149,14 @@ the DSH sidebar:
   Code's tooltip breaks its amount into purchased + free credits; a credits
   response without either pool renders a muted **No top-up** badge.
 - **Zero-config failover** — when a subscription window is already exhausted, or a
-  provider returns a quota or credential error before any visible output, the
+  provider returns a quota, credential, rate-limit, 5xx, timeout, transport,
+  empty-response or context-overflow error before any visible output, the
   plugin retries on another provider/model discovered from the installed LLM
-  adapters. It excludes the same subscription, prefers the same model name on
-  another provider, and freezes the candidate order per request. Before the four
+  adapters. It excludes the same subscription, prefers free models
+  (`:free`), then the same model name on
+  another provider, and freezes the candidate order per request. Before a switch
+  it probes the candidate with one tiny request (at most once, 3 s timeout,
+  cached); a failed probe skips that route. Before the four
   slots are filled it also drops any subscription whose quota is currently spent
   (unless a top-up balance keeps it usable), so later subscriptions backfill the
   chain and every listed candidate can actually take over. The provider in use
@@ -162,7 +166,8 @@ the DSH sidebar:
   line beside the header title reports the failover state; hovering or focusing it
   opens the candidate chain, health, current route and last decision, and a click
   pins the detail. Failed providers cool down with a single half-open probe
-  (credential failures for 30 minutes by default). Insufficient balance is
+  (credential failures for 30 minutes by default; rate limits, 5xx, timeouts
+  and transport errors for 60 seconds). Insufficient balance is
   covered too: a first-party `ACCOUNT_QUOTA` exhaustion switches automatically
   and is remembered instead of being retried on every request, and a provider
   whose snapshot shows no subscription window and a spent pay-as-you-go balance
@@ -787,7 +792,7 @@ the settings page and the auto-generated form hot-apply.
 | `updateCheck` | `true` | npm newer-version hint (24 h) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | every provider id | Provider display order in the widget; drag the cards in the plugin settings to reorder |
-| `failoverEnabled` | `true` | Switch to another provider/model on quota or credential failure |
+| `failoverEnabled` | `true` | Switch to another provider/model on quota, credential, rate-limit, 5xx, timeout, transport, empty-response or context-overflow failure |
 | `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`, `kimi`, `minimax`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`, `kimi-coding`, `minimax`, `minimax-cn`); empty = every discovered provider |
 | `failoverSyncSelection` | `true` | After an automatic switch the session's model picker follows the fallback (and recovers with the primary); a model picked by hand always wins. Turn off to leave the picker untouched |
 
@@ -1002,7 +1007,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 693 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 701 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

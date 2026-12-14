@@ -38,6 +38,10 @@ const codedError = (code, message = code) => Object.assign(new Error(message), {
 async function* streamFrom(plan = {}) {
 	if (typeof plan.onStart === "function") plan.onStart();
 	if (plan.throw !== undefined) throw plan.throw;
+	if (plan.hang === true) {
+		await new Promise(() => {});
+		return;
+	}
 	for (const chunk of plan.chunks ?? []) yield chunk;
 	if (plan.throwAfter !== undefined) throw plan.throwAfter;
 	if (plan.noFinish === true) return;
@@ -437,15 +441,31 @@ test("edge: the automatic chain dedupes by subscription before it truncates", ()
 	assert.equal(chain.length, 4, "the chain is still capped at four routes");
 	assert.deepEqual(
 		chain.map((route) => route.provider),
-		["zai", "p4", "p5", "p6"],
+		["zai-coding-cn", "p4", "p5", "p6"],
 		"one slot per subscription, filled in rank order"
 	);
+	assert.equal(chain[0].model, "glm-5.4", "the subscription contributes its best-ranked model, not its first catalog entry");
 	const shared = autoChainFor(routes.slice(7), { provider: "p1", model: "m1" });
 	assert.deepEqual(shared, [{ provider: "p7", model: "other-w" }], "an explicit usage id collapses aliases too");
 	const pinned = normalizeFailoverConfig({
 		failoverChain: [{ provider: "zai", model: "glm-5.3-flash" }, { provider: "zai", model: "glm-5.4" }]
 	});
 	assert.equal(pinned.chain.length, 2, "a chain the user pinned is never re-deduplicated");
+});
+
+test("edge: a subscription contributes its best-ranked model, not its first catalog entry", () => {
+	// Real catalogs list dozens of models per gateway, in no affinity order: a
+	// first-entry-wins dedupe used to hide the exact model match behind them.
+	const routes = [
+		{ provider: "gateway", model: "claude-sonnet-5-5" },
+		{ provider: "gateway", model: "deepseek-v4.1-flash" },
+		{ provider: "other", model: "glm-5.3-flash" }
+	];
+	const chain = autoChainFor(routes, { provider: "opencode-go", model: "deepseek-v4.1-flash" });
+	assert.deepEqual(chain, [
+		{ provider: "gateway", model: "deepseek-v4.1-flash" },
+		{ provider: "other", model: "glm-5.3-flash" }
+	]);
 });
 
 test("edge: discovery never fills the chain with one subscription twice", async () => {
@@ -465,14 +485,14 @@ test("edge: discovery never fills the chain with one subscription twice", async 
 	const status = h.failover.getStatus();
 	assert.equal(status.auto, true);
 	assert.deepEqual(status.chain.map((route) => route.usage), ["glm", "p4", "p5", "p6"]);
-	assert.deepEqual(routes(h), ["zai/glm-5.3-flash"]);
+	assert.deepEqual(routes(h), ["zai-coding-cn/glm-5.4"]);
 });
 
 test("edge: Kimi Code and MiniMax routes gate on their own plan and never repeat a subscription", async () => {
 	// DSH's catalog names kimi-coding, minimax and minimax-cn. The two MiniMax
-	// routes drain one plan, so automatic discovery keeps one of them (the one
-	// the catalog lists first, as with zai / zai-coding-cn / bigmodel), and
-	// Kimi Code ranks ahead of MiniMax.
+	// routes drain one plan, so automatic discovery keeps only the best-ranked
+	// one of them (ties go to provider priority, as with zai / zai-coding-cn /
+	// bigmodel), and Kimi Code ranks ahead of MiniMax.
 	const h = harness({
 		config: { failoverEnabled: true },
 		providers: ["minimax-cn", "kimi-coding", "minimax", "p4"],
@@ -487,7 +507,7 @@ test("edge: Kimi Code and MiniMax routes gate on their own plan and never repeat
 	const status = h.failover.getStatus();
 	assert.deepEqual(status.chain.map((route) => route.provider + "/" + route.model), [
 		"kimi-coding/kimi-k2.7-code",
-		"minimax-cn/MiniMax-M2",
+		"minimax/MiniMax-M2.5",
 		"p4/other-x"
 	]);
 	assert.deepEqual(status.chain.map((route) => route.usage), ["kimi", "minimax", "p4"]);
@@ -504,6 +524,77 @@ test("edge: the two new vendors' routes map to their own usage card", () => {
 	assert.equal(usageProviderFor("constructor"), "constructor", "an inherited member is not an alias");
 	assert.equal(usageProviderFor(""), "");
 	assert.equal(usageProviderFor(42), "");
+});
+
+test("edge: a candidate is probed before switching and a cached answer is reused", async () => {
+	const h = harness({ config: BASE, install: { probeCandidates: true } });
+	const probeCalls = () => h.calls.filter((call) => call.request?.purpose === "failover-probe");
+	const realCalls = () => h.calls.filter((call) => call.request?.purpose !== "failover-probe");
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(probeCalls().map((call) => call.provider), ["p2"], "the candidate is probed once before it is used");
+	assert.equal(probeCalls()[0].request.purpose, "failover-probe");
+	assert.equal(probeCalls()[0].request[INTERNAL], true, "the probe is marked internal so failover does not recurse");
+	assert.equal(probeCalls()[0].request.sessionId, undefined, "the probe carries no session id");
+	assert.deepEqual(realCalls().map((call) => call.provider), ["p2"], "the probed candidate then serves the request");
+
+	const before = h.calls.length;
+	await h.run(requestOf("p1", "m1", { sessionId: "probe-cache" }), { throw: quotaError() });
+	assert.equal(
+		h.calls.slice(before).filter((call) => call.request?.purpose === "failover-probe").length,
+		0,
+		"a fresh positive answer is reused instead of probing again"
+	);
+
+	h.state.clock += 5 * 60_000 + 1;
+	const afterExpiry = h.calls.length;
+	await h.run(requestOf("p1", "m1", { sessionId: "probe-expired" }), { throw: quotaError() });
+	assert.equal(
+		h.calls.slice(afterExpiry).filter((call) => call.request?.purpose === "failover-probe").length,
+		1,
+		"an expired answer is probed again"
+	);
+});
+
+test("edge: a failed probe skips the candidate and records its health", async () => {
+	const h = harness({
+		config: BASE,
+		install: { probeCandidates: true },
+		planFor: (request) => request.purpose === "failover-probe"
+			? { finish: failureFinish("QUOTA", "probe quota") }
+			: undefined
+	});
+	const chunks = await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(
+		h.calls.filter((call) => call.request?.purpose === "failover-probe").map((call) => call.provider),
+		["p2"],
+		"the first candidate is probed"
+	);
+	assert.deepEqual(
+		h.calls.filter((call) => call.request?.purpose !== "failover-probe").map((call) => call.provider),
+		["p3"],
+		"the candidate whose probe failed is never used for the real request"
+	);
+	assert.match(JSON.stringify(chunks), /fallback:p3\/m3/);
+	assert.ok(
+		h.failover.getStatus().health.some((entry) => entry.provider === "p2"),
+		"the failed probe is recorded as health evidence"
+	);
+});
+
+test("edge: a hanging probe times out without blocking the real switch", async () => {
+	const h = harness({
+		config: BASE,
+		install: { probeCandidates: true, probeTimeoutMs: 5 },
+		planFor: (request) => request.purpose === "failover-probe" ? { hang: true } : undefined
+	});
+	const chunks = await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(h.calls.map((call) => call.provider), ["p2", "p2"], "the probe times out, then the real request runs");
+	assert.match(JSON.stringify(chunks), /fallback:p2\/m2/);
+	assert.deepEqual(
+		h.failover.getStatus().health.map((entry) => entry.provider),
+		["p1"],
+		"a timeout is unknown, not a provider failure: only the primary's quota is recorded"
+	);
 });
 
 test("edge: an exhausted subscription is not a candidate and leaves the published chain", async () => {

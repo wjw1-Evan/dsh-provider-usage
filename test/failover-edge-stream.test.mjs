@@ -211,7 +211,7 @@ test("edge: a visible failure keeps output, truncates the health message and blo
 	assert.equal(h.failover.getStatus().lastDecision.reason, "proactive");
 });
 
-test("edge: aborted and unfinished streams are surfaced without switching", async () => {
+test("edge: aborted streams are surfaced while an unfinished stream fails over", async () => {
 	const aborted = harness({ config: BASE });
 	const abortedChunks = await aborted.run(requestOf(), {
 		chunks: [{ type: "block-start" }],
@@ -224,12 +224,12 @@ test("edge: aborted and unfinished streams are surfaced without switching", asyn
 
 	const unfinished = harness({ config: BASE });
 	const unfinishedChunks = await unfinished.run(requestOf(), { chunks: [{ type: "block-start" }], noFinish: true });
-	assert.deepEqual(routes(unfinished), []);
-	const finish = unfinishedChunks.at(-1);
-	assert.equal(finish.type, "finish");
-	assert.equal(finish.reason.failure.code, "UNKNOWN");
-	assert.match(finish.reason.failure.message, /ended without a finish chunk/);
-	assert.deepEqual(unfinished.failover.getStatus().health, []);
+	assert.deepEqual(routes(unfinished), ["p2/m2"], "a stream that ends without a finish is a transport failure and switches");
+	assert.match(JSON.stringify(unfinishedChunks), /fallback:p2\/m2/);
+	const health = unfinished.failover.getStatus().health;
+	assert.equal(health.length, 1);
+	assert.equal(health[0].code, "TRANSPORT");
+	assert.match(health[0].message, /ended without a finish chunk/);
 });
 
 test("edge: requests without a session id keep no sticky route", async () => {
