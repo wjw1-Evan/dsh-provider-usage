@@ -639,6 +639,18 @@ test("edge: probe verdicts across several models stay conservative", async () =>
 	);
 });
 
+test("edge: a candidate with no message budget is skipped before compaction can fail", async () => {
+	const h = harness({
+		config: BASE,
+		resolveModelInfo: (provider) => provider === "p2"
+			? { inputModalities: ["text"], context: { contextWindow: 1_000 }, defaultMaxTokens: 1_000 }
+			: { inputModalities: ["text"], context: { contextWindow: 200_000 }, defaultMaxTokens: 1_000 }
+	});
+	const chunks = await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(routes(h), ["p3/m3"], "the fully reserved candidate is not dispatched");
+	assert.match(JSON.stringify(chunks), /fallback:p3\/m3/);
+});
+
 test("edge: an exhausted subscription is not a candidate and leaves the published chain", async () => {
 	const quotaSnapshot = (glmExceeded) => snapshotOf([
 		{ id: "opencode-go", status: "ok", windows: [windowOf(10)] },
