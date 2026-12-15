@@ -32,6 +32,7 @@
 		if (tipNode !== null && tipNode.parentNode !== null) return tipNode;
 		if (!customTipsAvailable()) return null;
 		tipNode = document.createElement("div");
+		tipNode.id = "instant-tip";
 		tipNode.className = "instant-tip";
 		tipNode.setAttribute("role", "tooltip");
 		document.body.appendChild(tipNode);
@@ -67,8 +68,16 @@
 		const node = ensureTipNode();
 		if (node === null) return;
 		node.textContent = text;
+		// Screen readers follow aria-describedby; the visible tip alone is
+		// unreachable to them.
+		if (tipTrigger !== null && tipTrigger !== trigger && typeof tipTrigger.removeAttribute === "function") {
+			tipTrigger.removeAttribute("aria-describedby");
+		}
 		tipTrigger = trigger;
-		if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "true");
+		if (trigger && typeof trigger.setAttribute === "function") {
+			trigger.setAttribute("aria-expanded", "true");
+			trigger.setAttribute("aria-describedby", "instant-tip");
+		}
 		placeTip(trigger);
 	}
 
@@ -79,6 +88,7 @@
 		}
 		if (tipTrigger && typeof tipTrigger.setAttribute === "function") {
 			tipTrigger.setAttribute("aria-expanded", "false");
+			if (typeof tipTrigger.removeAttribute === "function") tipTrigger.removeAttribute("aria-describedby");
 		}
 		tipTrigger = null;
 		tipPinned = false;
@@ -170,4 +180,3 @@
 			placeTip(node);
 		}
 	}
-

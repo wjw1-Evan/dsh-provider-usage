@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
 	UpdateError,
@@ -187,6 +187,31 @@ test("apply validates the latest version, writes the journal and spawns the runn
 	assert.equal(status.canApply, false);
 	assert.equal(status.reason, "update-in-progress");
 	rmSync(home, { recursive: true, force: true });
+});
+
+test("a job that keeps making progress is not stale just because it started long ago", () => {
+	const now = 1_000_000_000;
+	const { service, home } = createService({ now: () => now });
+	const stateFile = join(desktopHome({ home, env: {} }), "update-state.json");
+	mkdirSync(dirname(stateFile), { recursive: true });
+	try {
+		writeFileSync(stateFile, JSON.stringify({
+			phase: "installing",
+			version: "0.18.0",
+			startedAt: new Date(now - 60 * 60_000).toISOString(),
+			updatedAt: new Date(now - 60_000).toISOString()
+		}));
+		assert.equal(service.status().job.phase, "installing", "updatedAt keeps a long build alive");
+		writeFileSync(stateFile, JSON.stringify({
+			phase: "installing",
+			version: "0.18.0",
+			startedAt: new Date(now - 60 * 60_000).toISOString(),
+			updatedAt: new Date(now - 11 * 60_000).toISOString()
+		}));
+		assert.equal(service.status().job, null, "a job with no progress for ten minutes is stale");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });
 
 test("apply refuses a non-latest version and unsupported installations", async () => {

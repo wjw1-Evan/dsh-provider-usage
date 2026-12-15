@@ -170,7 +170,7 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   并查看无网络请求的检测状态。保存后立即生效。每个服务商
   卡片内嵌「实时用量」：显示各额度窗口的百分比、剩余重置时间与订阅外充值余额（与
   侧边栏组件同一份数据）；每个窗口与侧边栏一样：实际用量条，以及（供应商提供
-  重置时间时）灰色已流逝、蓝色预计剩余的时间轨道；页面打开期间每 30 秒自动跟随刷新，
+  重置时间时）灰色已流逝、蓝色预计剩余的时间轨道；页面打开期间每 60 秒自动跟随刷新，
   并显示「更新于 HH:MM」时间戳；「刷新用量」按钮强制读取；保存设置（例如换了 apiKeyEnv 凭据引用）后会以
   `refresh=1` 立即重新读取，马上反映新凭据的用量与余额。
   GLM 卡片底部还有一条**推广链接**（Z.ai「邀请好友得积分」），可点击打开或一键复制；
@@ -219,8 +219,9 @@ dsh plugin --profile web add /path/to/dsh-provider-usage
 并直接调用 `lib/providers.js` 里的服务商适配器。桌面版与 DSH 插件相互独立：
 安装其中一个不会安装另一个。
 
-**环境要求** — macOS 12 及以上、Node.js 18 及以上。只有从源码构建时才需要
-Xcode Command Line Tools。安装器优先选择独立的 Node（`PATH`、Homebrew、
+**环境要求** — macOS 12 及以上、Node.js 18 及以上。安装或更新 app 都需要
+Xcode Command Line Tools：每次安装都会在本机编译 Swift 外壳（缺少 `swiftc` 时
+先运行 `xcode-select --install`）。安装器优先选择独立的 Node（`PATH`、Homebrew、
 `/usr/local`、`/usr/bin`），都找不到时才回退到 DSH 内置的 Electron。可用
 `DSH_PROVIDER_USAGE_NODE=/path/to/node` 固定运行时。
 
@@ -279,8 +280,8 @@ npx dsh-multi-provider-usage install
 悬停或点击指标会立即弹出可固定的明细（计费周期、
 输入/输出/缓存拆分、缓存命中率、主要模型、请求数、GLM 重置卡与订阅周期统计）。
 余额低于或等于 5 时变琥珀色、低于或等于 1 时变红；余额变化会从旧值滚动到
-新值并浮出增减标记；GLM 与 Command Code 卡片还带一个按北京时间计算的
-实时高峰/非高峰标记。
+新值并浮出增减标记；GLM、Command Code 与 OpenCode GO 卡片还带一个按北京时间计算的
+实时高峰/非高峰标记（OpenCode GO 仅覆盖其 DeepSeek 模型）。
 
 **自动更新** — app 启动时会检查 npm 上是否有更新的
 `dsh-multi-provider-usage`，发现新版本后**直接自动安装**：下载已发布的 npm
@@ -788,7 +789,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 713 个测试（其中 178 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
+调用 macOS API。共 735 个测试（其中 188 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

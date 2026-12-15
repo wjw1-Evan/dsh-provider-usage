@@ -255,7 +255,7 @@ the DSH sidebar:
   snapshot the widget renders. Every window mirrors the sidebar widget:
   actual usage above the gray/blue elapsed/remaining time track (when the
   vendor reports a reset), and while the page is open it follows the widget:
-  a 30-second poll (when the tab is visible) plus an "Updated HH:MM" stamp,
+  a 60-second poll (when the tab is visible) plus an "Updated HH:MM" stamp,
   a **Refresh usage** control forces a re-read, and every save re-reads with
   `refresh=1`, so a changed credential ref shows its own numbers immediately.
   The GLM card also carries the **referral link** (Z.ai "Invite Friends, Get
@@ -322,9 +322,10 @@ the panel UI and calls the vendor adapters in `lib/providers.js` directly. The
 panel is separate from the DSH plugin: installing one does not install the other.
 
 **Requirements** — macOS 12 or newer and Node.js 18 or newer. Xcode Command
-Line Tools are needed only when building the app from source. The installer
-prefers a standalone Node (`PATH`, Homebrew, `/usr/local`, `/usr/bin`) and only
-falls back to the Electron binary inside DSH. Set
+Line Tools are required to install or update the app: every install compiles
+the Swift shell locally (run `xcode-select --install` if `swiftc` is missing).
+The installer prefers a standalone Node (`PATH`, Homebrew, `/usr/local`,
+`/usr/bin`) and only falls back to the Electron binary inside DSH. Set
 `DSH_PROVIDER_USAGE_NODE=/path/to/node` to pin a specific runtime.
 
 **Install**
@@ -987,8 +988,9 @@ by the current `llm/stream` call. The base comes from
 - Node.js ≥ 18 (global `fetch`, `AbortSignal.timeout`).
 - `dsh-opencode-go` is optional; its absence is a normal fallback.
 - Command Code's CLI auth file is optional if `COMMANDCODE_API_KEY` is set.
-- The macOS desktop companion needs macOS 12+ and Node.js 18+; `desktop:build`
-  targets the architecture of the Mac that runs it.
+- The macOS desktop companion needs macOS 12+, Node.js 18+ and the Xcode
+  Command Line Tools (the app is compiled during install/update);
+  `desktop:build` targets the architecture of the Mac that runs it.
 - A DSH runtime that does not expose `plugins.bundle.config` loses only the
   settings page; the sidebar widget and `/provider-usage` keep working. Set the
   config fields in the profile patch or the auto-generated form instead.
@@ -1010,7 +1012,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 713 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 735 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

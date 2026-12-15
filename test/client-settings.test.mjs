@@ -501,6 +501,40 @@ test("the usage section falls back to placeholders, not blanks", () => {
 	assert.doesNotMatch(noBalance, /the local OpenCode login/, "the console hints above carry the precise fix");
 });
 
+test("the settings live-usage balance uses the same low and critical tone as the widget", () => {
+	const exports = loadExports();
+	const tt = (key) => key;
+	const colorOf = (amount) => {
+		const tree = exports.UsageSection({
+			t: tt,
+			enabled: true,
+			phase: "ready",
+			provider: {
+				id: "opencode-go",
+				name: "OpenCode GO",
+				status: "ok",
+				balance: { amount, currency: "USD" },
+				windows: [],
+				meta: {}
+			}
+		});
+		const money = "$" + amount.toFixed(2);
+		const walk = (node) => {
+			if (node === null || typeof node !== "object") return null;
+			if (node.props && node.props.children === money) return node.props.style?.color ?? null;
+			for (const child of [].concat(node.props?.children ?? [])) {
+				const found = walk(child);
+				if (found !== null) return found;
+			}
+			return null;
+		};
+		return walk(tree);
+	};
+	assert.match(colorOf(0.4), /state-error-primary/, "a near-empty balance is critical, like the sidebar chip");
+	assert.match(colorOf(3), /state-warn-primary/, "a low balance is amber");
+	assert.equal(colorOf(10), "var(--dsw-alias-label-primary, #e8e8e8)", "a normal balance keeps the ordinary label colour");
+});
+
 test("the settings page renders live usage in every provider card", () => {
 	const exports = loadExports();
 	const value = {
@@ -1107,6 +1141,53 @@ test("saving the GLM card writes the reset-card switch and its lead", async () =
 		assert.equal(net.requests.length, 7, "the page re-reads settings, usage and failover after saving");
 		assert.equal(engine.peek(1).glmResetAutoUse, false, "the form follows the saved descriptor");
 		assert.equal(engine.peek(1).glmResetAutoUseBefore, "1h");
+	} finally {
+		net.restore();
+		resetTimers();
+		engine.unmount();
+	}
+});
+
+test("a failed reload after a successful save still reports the save", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const value = {
+		opencodeGoEnabled: true,
+		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
+		commandCodeEnabled: true,
+		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
+		glmEnabled: true,
+		glmApiKeyEnv: "ZAI_API_KEY",
+		glmRegion: "auto",
+		glmResetAutoUse: true,
+		glmResetAutoUseBefore: "5m",
+		providerOrder: ["opencode-go", "command-code", "glm"]
+	};
+	const usage = { status: 200, body: { ok: true, providers: [], enabled: [], providerOrder: [] } };
+	const failover = { status: 200, body: { ok: true, available: true, status: { enabled: true, auto: true, chain: [], health: [], active: [], lastDecision: null, lastError: null } } };
+	const net = installFetch([
+		{ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision: 3, value, detection: null } },
+		usage,
+		failover,
+		{ status: 200, body: { ok: true, revision: 4 } },
+		// The follow-up read fails: the write already succeeded.
+		{ status: 500, body: { ok: false, error: "boom" } },
+		usage,
+		failover
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: (key) => key });
+		const { select } = glmAutoRedeemControls(engine.tree);
+		select.props.onChange({ target: { value: "1h" } });
+		await engine.paint();
+		const save = findType(engine.tree, "button").find((button) => button.props.children === "cfg.save");
+		await save.props.onClick();
+		await engine.paint();
+		const tree = JSON.stringify(engine.tree);
+		assert.match(tree, /cfg\.saved/, "the successful write is still confirmed");
+		assert.doesNotMatch(tree, /cfg\.loadFailed/, "a failing follow-up read does not replace the page with an error");
+		assert.ok(findType(engine.tree, "button").some((button) => button.props.children === "cfg.save"), "the form stays usable");
 	} finally {
 		net.restore();
 		resetTimers();

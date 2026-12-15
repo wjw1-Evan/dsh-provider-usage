@@ -91,6 +91,25 @@ test("readCommandCode derives the monthly, 5-hour and weekly windows", async () 
 	assert.deepEqual(result.balance.details, { purchased: 7.444241674, free: 0 });
 });
 
+test("an unscoped usage summary does not feed the monthly bar or its token count", async () => {
+	const fixture = commandCodeFixture();
+	installWire({
+		commandCode: {
+			...fixture,
+			summary: { ...fixture.summary, periodStart: undefined, periodBasis: "last-7-days", totalCost: 3, totalTokens: 12345 }
+		},
+		commandCodeFail: "/alpha/billing/subscriptions"
+	});
+	const result = await providers.readCommandCode({
+		config: { apiKeyEnv: "COMMANDCODE_API_KEY", baseUrl: "https://api.commandcode.ai" },
+		resolveCredential: resolver({ COMMANDCODE_API_KEY: "sk-cc" })
+	});
+	assert.deepEqual(result.windows.map((window) => window.key), ["five-hour", "weekly"], "no monthly window from an unscoped summary");
+	assert.equal(result.meta.monthly.percent, null);
+	assert.equal(result.meta.monthly.periodBasis, "last-7-days");
+	assert.equal(result.meta.projection.runsOutInDays, null, "the projection does not use unscoped spend either");
+});
+
 test("readCommandCode falls back to tokensIn + tokensOut when the summary omits totalTokens", async () => {
 	const fixture = commandCodeFixture();
 	installWire({

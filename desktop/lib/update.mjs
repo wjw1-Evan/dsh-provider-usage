@@ -177,8 +177,12 @@ export function createUpdateService(options = {}) {
 		if (state === null) return null;
 		const phase = typeof state.phase === "string" ? state.phase : "";
 		if (!["starting", "downloading", "verifying", "extracting", "installing"].includes(phase)) return null;
-		const started = Date.parse(typeof state.startedAt === "string" ? state.startedAt : "");
-		if (!Number.isFinite(started) || now() - started > UPDATE_STALE_JOB_MS) return null;
+		// The runner refreshes updatedAt on every phase, so a long build is not
+		// mistaken for a dead job just because it started long ago.
+		const touched = Date.parse(typeof state.updatedAt === "string"
+			? state.updatedAt
+			: typeof state.startedAt === "string" ? state.startedAt : "");
+		if (!Number.isFinite(touched) || now() - touched > UPDATE_STALE_JOB_MS) return null;
 		return state;
 	}
 

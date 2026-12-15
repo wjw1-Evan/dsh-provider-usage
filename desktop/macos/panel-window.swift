@@ -109,7 +109,7 @@ extension AppDelegate {
 
 	private func restorePanelPosition(_ window: NSWindow) {
 		let defaults = UserDefaults.standard
-		let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+		var visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
 		let size = window.frame.size
 		var origin = NSPoint(x: visible.maxX - size.width - 24, y: visible.maxY - size.height - 24)
 
@@ -117,7 +117,21 @@ extension AppDelegate {
 			let x = CGFloat(defaults.double(forKey: "PanelTopLeftX"))
 			let top = CGFloat(defaults.double(forKey: "PanelTopLeftY"))
 			let candidate = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
-			if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(candidate) }) {
+			// Clamp against the screen the panel was actually on, not the main
+			// one: a panel parked on a second display must reopen there.
+			var bestScreen: NSScreen?
+			var bestArea: CGFloat = 0
+			for screen in NSScreen.screens {
+				let overlap = screen.visibleFrame.intersection(candidate)
+				if overlap.isNull { continue }
+				let area = overlap.width * overlap.height
+				if area > bestArea {
+					bestArea = area
+					bestScreen = screen
+				}
+			}
+			if let screen = bestScreen {
+				visible = screen.visibleFrame
 				origin = NSPoint(x: x, y: top - size.height)
 			}
 		}

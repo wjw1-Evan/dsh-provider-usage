@@ -147,7 +147,7 @@ extension AppDelegate {
 		<div class="card">
 			<h1>\(localized("无法启动 DSH 额度", "Could not start DSH Quota"))</h1>
 			<pre>\(escaped)</pre>
-			<p>\(localized("本地服务未能启动。请从状态栏菜单选择“重新启动服务”，或重新运行 <code>npm run desktop:install</code>。", "Could not start the local service. Use the status bar menu to restart, or run <code>npm run desktop:install</code> again."))</p>
+			<p>\(localized("本地服务未能启动。请从状态栏菜单选择“重新启动服务”，或重新运行 <code>npx dsh-multi-provider-usage install</code>。", "Could not start the local service. Use the status bar menu to restart, or run <code>npx dsh-multi-provider-usage install</code> again."))</p>
 		</div>
 		</body>
 		</html>

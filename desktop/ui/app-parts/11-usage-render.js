@@ -34,12 +34,9 @@
 		state.timer = null;
 		if (document.hidden || state.unauthorized) return;
 		state.timer = setTimeout(() => {
-			// The scheduled poll must stay authoritative: an unforced read lands
-			// inside the collector's cache window (cacheMs 30 s is shorter than
-			// every refresh interval) and would answer with last-known data
-			// forever, pinning the "Cached" state. The server throttles forced
-			// reads to one per 5 s, which no poll interval can hit.
-			refreshUsage({ force: true });
+			// Respect "Reuse results for": an unforced read is answered from the
+			// collector cache while it is fresh and re-reads upstream once it
+			// expires. The manual refresh button stays forced.
+			refreshUsage({ force: false });
 		}, refreshInterval());
 	}
-

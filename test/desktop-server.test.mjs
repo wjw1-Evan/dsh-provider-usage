@@ -315,6 +315,16 @@ test("settings redact credentials and the settings patch cannot write keys", asy
 	assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
+test("a provider key under a fallback name reads as configured", async (t) => {
+	const { port } = await startServer(t, { env: { OPENCODE_API_KEY: "sk-test" } });
+	const settings = await request(port, "/api/settings");
+	assert.deepEqual(settings.json.credentials["opencode-go"], {
+		ref: "OPENCODE_API_KEY",
+		configured: true,
+		source: "env"
+	});
+});
+
 test("the reset-card schedule starts and stops with the server, and follows saved settings", async (t) => {
 	const calls = [];
 	const autoRedeem = {

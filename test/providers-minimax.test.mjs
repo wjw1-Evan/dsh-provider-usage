@@ -167,6 +167,17 @@ test("a window without start and end times resets at now plus what remains of it
 		model_remains: [{ model_name: "MiniMax-M2", current_interval_total_count: 100, current_interval_usage_count: 40, remains_time: 3_600_000 }]
 	}, now);
 	assert.equal(late.windows[0].resetsAt, new Date(now + 3_600_000).toISOString());
+	// The weekly remainder is spelled with the lane prefix in real payloads.
+	const weekly = providers.normalizeMinimaxUsage({
+		base_resp: { status_code: 0 },
+		model_remains: [{
+			model_name: "MiniMax-M2",
+			current_interval_remaining_percent: 50,
+			current_weekly_remaining_percent: 20,
+			current_weekly_remains_time: 7200
+		}]
+	}, now);
+	assert.equal(weekly.windows[1].resetsAt, new Date(now + 7_200_000).toISOString());
 });
 
 test("the remainder's other spellings, an explicit used count and camelCase fields are all read", () => {
@@ -408,7 +419,7 @@ test("a refused key on the token-plan path is not a missing endpoint", async () 
 	}), (error) => {
 		assert.equal(error.code, "http-error");
 		assert.equal(error.httpStatus, 401);
-		assert.equal(error.transient, undefined);
+		assert.equal(error.transient, false);
 		assert.match(error.message, /both api\.minimax\.io and api\.minimaxi\.com answered/);
 		return true;
 	});
@@ -472,7 +483,7 @@ test("a throttled host is transient, and a business failure in its envelope is f
 		}
 	}), (error) => {
 		assert.equal(error.code, "api-error");
-		assert.equal(error.transient, undefined);
+		assert.equal(error.transient, false);
 		return true;
 	});
 	assert.equal(failed.length, 1);

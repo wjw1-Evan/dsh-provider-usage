@@ -282,6 +282,33 @@ test("the synced selection survives a restart and still recovers", async () => {
 	assert.equal(second.failover.getStatus().lastDecision.reason, "recovered");
 });
 
+test("a manual pick that confirms the fallback is persisted, so a restart does not override it", async () => {
+	let savedSessions = [];
+	const store = {
+		load: () => [],
+		save: (_records, sessions) => {
+			savedSessions = Array.isArray(sessions) ? sessions : [];
+			return true;
+		},
+		loadSessions: () => savedSessions
+	};
+	const first = harness({ config: BASE, healthStore: store });
+	await first.run(quotaRequest("manual-restart"), { throw: quotaError() });
+	assert.equal(savedSessions.length, 1, "the automatic switch is saved");
+	first.userPick("manual-restart", { provider: "p2", model: "m2" });
+	assert.deepEqual(savedSessions, [], "the manual pick clears the automatic marker on disk too");
+
+	// Without the persisted clear the restored session looks automatic and the
+	// primary is written back over the user's own choice.
+	const second = harness({ config: BASE, healthStore: store });
+	const writesBefore = second.selections("manual-restart").length;
+	await second.run(
+		quotaRequest("manual-restart", { provider: "p2", model: "m2" }),
+		{ chunks: [{ type: "text-delta", text: "caller-stream" }] }
+	);
+	assert.equal(second.selections("manual-restart").length, writesBefore, "no automatic write after restart");
+});
+
 test("dispose detaches the session/event listener", async () => {
 	const h = harness({ config: BASE });
 	h.failover.dispose();

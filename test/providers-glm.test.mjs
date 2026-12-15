@@ -395,6 +395,46 @@ test("a rejected GLM probe is not transient, a wire failure never forwards the t
 	);
 });
 
+test("a refused GLM key stays final when the second host fails on the wire", async () => {
+	const mixed = async (url) => {
+		if (String(url).includes("z.ai")) return jsonResponse({ error: "unauthorized" }, 401);
+		return jsonResponse({ error: "boom" }, 500);
+	};
+	await assert.rejects(
+		providers.readGlm({
+			config: { apiKeyEnv: "ZAI_API_KEY", region: "auto" },
+			resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" }),
+			fetchImpl: mixed
+		}),
+		(error) => {
+			assert.equal(error.transient, false, "one refusal makes the read final, whatever the last probe returned");
+			assert.match(error.message, /api\.z\.ai/);
+			assert.match(error.message, /open\.bigmodel\.cn/);
+			return true;
+		}
+	);
+});
+
+test("a base ending in /api keeps every endpoint on a single /api", async () => {
+	const urls = [];
+	const fetchImpl = async (url) => {
+		urls.push(String(url));
+		return jsonResponse(glmFixture());
+	};
+	const result = await providers.readGlm({
+		config: { apiKeyEnv: "ZAI_API_KEY", region: "custom", baseUrl: "https://api.z.ai/api" },
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" }),
+		fetchImpl
+	});
+	assert.equal(result.status, "ok");
+	assert.equal(result.meta.regionKind, "zai", "the host still names the plan version");
+	assert.ok(urls.length >= 2, "the auxiliary endpoints were attempted");
+	for (const url of urls) {
+		assert.match(url, /^https:\/\/api\.z\.ai\/api\//);
+		assert.equal(url.includes("/api/api/"), false, url);
+	}
+});
+
 test("readGlm falls back from z.ai to bigmodel in auto mode and sends the raw token", async () => {
 	const wire = installWire({ glm: { zai: { success: false, msg: "当前用户不存在coding plan" }, bigmodel: glmFixture() } });
 	const result = await providers.readGlm({

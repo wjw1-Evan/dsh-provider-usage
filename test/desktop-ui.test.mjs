@@ -105,6 +105,7 @@ function fakeElement(tagName = "div") {
 		},
 		setAttribute(name, value) { element[name] = String(value); },
 		getAttribute(name) { return element[name] === undefined ? null : String(element[name]); },
+		removeAttribute(name) { delete element[name]; },
 		focus() {},
 		getBoundingClientRect() {
 			const height = Number.isFinite(element.rectHeight) ? element.rectHeight : 0;
@@ -304,7 +305,7 @@ test("a forced refresh during a background poll is queued, not swallowed", async
 			if (call.path.startsWith("/api/usage")) {
 				usageSeen += 1;
 				// Call 3 is the unforced manual read held below; the boot read and
-				// the scheduled poll (both forced) answer immediately.
+				// the scheduled poll answer immediately.
 				if (usageSeen === 3) return new Promise((resolve) => { releasePoll = () => resolve(ok(usagePayload())); });
 				return ok(usagePayload());
 			}
@@ -317,11 +318,10 @@ test("a forced refresh during a background poll is queued, not swallowed", async
 
 	harness.timers[0]();
 	await settle();
-	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage?refresh=1"],
-		"the scheduled poll is forced so a cached answer cannot pin the panel");
+	assert.deepEqual(usageCalls(harness).map((call) => call.path), ["/api/usage?refresh=1", "/api/usage"],
+		"the scheduled poll reuses the cache window like the refresh setting says");
 
-	// A scheduled poll is itself forced, so a manual forced refresh may simply join
-	// it; the queue only engages behind an unforced in-flight read.
+	// A manual unforced refresh is held below; a forced one queues behind it.
 	const slow = harness.window.dshRefresh(false);
 	await settle();
 	assert.equal(usageCalls(harness).length, 3);
@@ -337,7 +337,7 @@ test("a forced refresh during a background poll is queued, not swallowed", async
 	await withTimeout(forced);
 	await settle();
 	assert.deepEqual(usageCalls(harness).map((call) => call.path),
-		["/api/usage?refresh=1", "/api/usage?refresh=1", "/api/usage", "/api/usage?refresh=1"]);
+		["/api/usage?refresh=1", "/api/usage", "/api/usage", "/api/usage?refresh=1"]);
 	assert.equal(harness.elements.get("status-line").textContent.indexOf(UNAUTHORIZED_EN), -1);
 	assert.ok(harness.timers.length > timersBefore, "polling resumes after the forced refresh");
 });

@@ -70,11 +70,9 @@ extension AppDelegate {
 		let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
 		item.target = self
 		item.image = symbolImage(symbol)
-		// macOS 27 hides menu item images by default (Automatic visibility);
-		// ask AppKit to keep them so every row shows its symbol.
-		if #available(macOS 27.0, *) {
-			item.preferredImageVisibility = .visible
-		}
+		// Menu images stay at AppKit's default: `preferredImageVisibility` is a
+		// macOS 27 SDK symbol, and a runtime `#available` does not make the app
+		// compile with older Command Line Tools.
 		return item
 	}
 

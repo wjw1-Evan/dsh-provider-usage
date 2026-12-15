@@ -424,6 +424,10 @@ test("failover: stored errors are redacted and bounded", async () => {
 		redactSecrets(secret),
 		"Authorization: Bearer [redacted] request https://api.example.com/v1/models?api_key=[redacted]&key=[redacted] failed"
 	);
+	assert.equal(
+		redactSecrets("token st_abcdefgh123 and oc_sk_zyxwvuts987"),
+		"token [redacted-key] and [redacted-key]"
+	);
 	const longCode = "X".repeat(120);
 	const store = memoryStore();
 	const h = harness({
@@ -547,4 +551,34 @@ test("index: a profile health file is restored before the first request", async 
 	assert.equal(status.body.status.health.length, 1);
 	assert.equal(status.body.status.health[0].provider, "opencode-go");
 	assert.equal(status.body.status.health[0].blocked, true);
+});
+
+test("a model's route limit is persisted and restored across a restart", async () => {
+	const store = memoryStore();
+	const config = {
+		failoverEnabled: true,
+		failoverProactive: false,
+		failoverChain: [
+			{ provider: "p2", model: "m-free:free" },
+			{ provider: "p2", model: "m-paid" }
+		]
+	};
+	const first = harness({
+		config,
+		healthStore: store,
+		planFor: (request) => request.model === "m-free:free" ? { finish: quotaFinish("free limit") } : undefined
+	});
+	await first.run(requestOf(), { throw: Object.assign(new Error("quota"), { code: "QUOTA" }) });
+	assert.deepEqual(
+		first.failover.getStatus().routeHealth.map((entry) => entry.provider + "/" + entry.model),
+		["p2/m-free:free"]
+	);
+
+	const restarted = harness({ config, healthStore: store, clock: T0 + 1_000 });
+	assert.deepEqual(
+		restarted.failover.getStatus().routeHealth.map((entry) => entry.provider + "/" + entry.model),
+		["p2/m-free:free"],
+		"the route limit survives a restart"
+	);
+	assert.equal(restarted.failover.getStatus().persistence.restored, 2, "the primary's quota and the route limit");
 });

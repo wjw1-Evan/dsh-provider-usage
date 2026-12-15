@@ -224,6 +224,25 @@ test("automatic chains put free models first, even within one subscription", () 
 	assert.equal(isFreeModel(""), false);
 });
 
+test("automatic chains use measured latency only to break exact ties", () => {
+	const resolved = { provider: "opencode-go", model: "q-flash" };
+	const routes = [
+		{ provider: "aaa", model: "x-flash" },
+		{ provider: "zzz", model: "y-flash" }
+	];
+	assert.deepEqual(
+		autoChainFor(routes, resolved, {}, { latency: (route) => route.provider === "zzz" ? 50 : 900 })
+			.map((route) => route.provider),
+		["zzz", "aaa"],
+		"the faster route wins an exact tie"
+	);
+	assert.deepEqual(
+		autoChainFor(routes, resolved, {}, { latency: () => Infinity }).map((route) => route.provider),
+		["aaa", "zzz"],
+		"without data the stable id order decides"
+	);
+});
+
 test("automatic chains drop spent subscriptions before the cap and backfill the slot", () => {
 	const resolved = { provider: "opencode-go", model: "deepseek/deepseek-v4.1-flash" };
 	const routes = [
@@ -299,6 +318,15 @@ test("the current route follows foreground switches but ignores background purpo
 	);
 	assert.deepEqual(h.calls, [{ provider: "p2", model: "m2" }]);
 	assert.equal(h.failover.getStatus().current.provider, "p1");
+	// The per-session markers must not move either: the background switch is
+	// not this conversation's route.
+	const status = h.failover.getStatus();
+	assert.equal(status.active[0].active, null, "a background switch leaves the session's route alone");
+	assert.equal(
+		status.currentSessions.find((entry) => entry.sessionId === "current").provider,
+		"p1",
+		"the live conversation still reports its foreground route"
+	);
 });
 
 test("an empty QUOTA failure walks the frozen chain and never repeats a route", async () => {

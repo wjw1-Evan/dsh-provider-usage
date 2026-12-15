@@ -536,6 +536,14 @@ test("edge: a candidate is probed before switching and a cached answer is reused
 	assert.equal(probeCalls()[0].request.maxTokens, 1, "the probe asks for one token");
 	assert.equal(probeCalls()[0].request[INTERNAL], true, "the probe is marked internal so failover does not recurse");
 	assert.equal(probeCalls()[0].request.sessionId, undefined, "the probe carries no session id");
+	assert.equal(probeCalls()[0].request.tools, undefined, "the probe carries no caller tool declarations");
+	assert.equal(probeCalls()[0].request.toolHistory, undefined, "and no caller tool history");
+	assert.equal(probeCalls()[0].request.system, undefined, "and no caller system prompt");
+	assert.deepEqual(
+		probeCalls()[0].request.messages.map((message) => message.id),
+		["failover-probe"],
+		"the probe sends only its own ping message"
+	);
 	assert.deepEqual(realCalls().map((call) => call.provider), ["p2"], "the probed candidate then serves the request");
 
 	const before = h.calls.length;
@@ -832,6 +840,119 @@ test("edge: a free primary model may fall back to the paid model of its own subs
 		h.failover.getStatus().health.some((entry) => entry.provider === "p2"),
 		false,
 		"the subscription stays healthy"
+	);
+});
+
+test("edge: a request that relies on mid-conversation updates only uses candidates that understand them", async () => {
+	const request = () => requestOf("p1", "m1", {
+		sessionId: "shape",
+		messages: [
+			{ role: "user", content: [{ type: "text", text: "hi" }] },
+			{ role: "system", content: [{ type: "text", text: "new instructions" }] },
+			{ role: "developer", content: [{ type: "tool-addition", tools: [] }, { type: "tool-removal", tools: [] }] }
+		]
+	});
+	const infoFor = (provider) => provider === "p2"
+		? { inputModalities: ["text"], context: { contextWindow: 200_000 } }
+		: {
+			inputModalities: ["text"],
+			context: { contextWindow: 200_000 },
+			systemPromptUpdate: "in-history",
+			toolUpdate: "in-history"
+		};
+	const plain = harness({ config: BASE, resolveModelInfo: infoFor });
+	await plain.run(request(), { throw: quotaError() });
+	assert.deepEqual(
+		routes(plain),
+		["p3/m3"],
+		"a candidate that only reads a leading system prompt and complete tool lists is skipped"
+	);
+
+	const capable = harness({ config: BASE, resolveModelInfo: () => infoFor("p3") });
+	await capable.run(request(), { throw: quotaError() });
+	assert.deepEqual(routes(capable), ["p2/m2"], "a candidate that understands the updates takes over first");
+
+	// The primary is exempt: DSH assembled this request for it, so its own
+	// metadata gap must not make the engine skip the user's chosen route.
+	const primary = harness({ config: BASE, resolveModelInfo: () => ({ context: { contextWindow: 200_000 } }) });
+	const primaryChunks = await primary.run(request(), { chunks: [{ type: "text-delta", text: "primary:" }] });
+	assert.match(JSON.stringify(primaryChunks), /primary:/, "the primary is dispatched without update metadata");
+	assert.deepEqual(routes(primary), [], "and no fallback is needed");
+});
+
+test("edge: a model limit is route-scoped only while another model of the subscription can take over", async () => {
+	let failPaid = false;
+	const h = harness({
+		config: { ...BASE, failoverChain: [{ provider: "p2", model: "m-a" }, { provider: "p2", model: "m-b" }] },
+		planFor: (request) => request.provider === "p2" && (request.model === "m-a" || failPaid)
+			? { finish: failureFinish("QUOTA", "model quota") }
+			: undefined
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	const first = h.failover.getStatus();
+	assert.deepEqual(
+		first.routeHealth.map((entry) => entry.provider + "/" + entry.model),
+		["p2/m-a"],
+		"the limited model is blocked on its own"
+	);
+	assert.equal(
+		first.health.some((entry) => entry.provider === "p2"),
+		false,
+		"the subscription is not blocked while its other model can take over"
+	);
+
+	failPaid = true;
+	await h.run(requestOf("p1", "m1", { sessionId: "two-models" }), { throw: quotaError() });
+	assert.ok(
+		h.failover.getStatus().health.some((entry) => entry.provider === "p2"),
+		"a second limited model on the same subscription blocks the subscription"
+	);
+});
+
+test("edge: a background request retries even after partial output", async () => {
+	async function* partialThenFail() {
+		yield { type: "text-delta", text: "partial-title" };
+		throw quotaError();
+	}
+	const background = harness({ config: BASE });
+	const bgChunks = await background.run(
+		{ ...requestOf("p1", "m1", { sessionId: "bg" }), purpose: "session-title" },
+		{ stream: partialThenFail() }
+	);
+	assert.doesNotMatch(JSON.stringify(bgChunks), /partial-title/, "the failed attempt's output is discarded");
+	assert.match(JSON.stringify(bgChunks), /fallback:p2\/m2/, "a background request is replayed on the next candidate");
+
+	const foreground = harness({ config: BASE });
+	const fgChunks = [];
+	await assert.rejects(async () => {
+		for await (const chunk of foreground.open(requestOf("p1", "m1", { sessionId: "fg" }), { stream: partialThenFail() })) {
+			fgChunks.push(chunk);
+		}
+	});
+	assert.match(JSON.stringify(fgChunks), /partial-title/, "a foreground request keeps output it already showed");
+	assert.doesNotMatch(JSON.stringify(fgChunks), /fallback:p2\/m2/, "and is not replayed after visible output");
+});
+
+test("edge: a model that leaves the catalog drops its route state", async () => {
+	const models = { p2: ["m-free:free", "m-paid"] };
+	const h = harness({
+		config: { failoverEnabled: true, failoverProactive: false },
+		providers: ["p2"],
+		models,
+		planFor: (request) => request.model === "m-free:free"
+			? { finish: failureFinish("RATE_LIMIT", "free limit") }
+			: undefined
+	});
+	await h.run(requestOf("p1", "m1", { sessionId: "prune-1" }), { throw: quotaError() });
+	assert.equal(h.failover.getStatus().routeHealth.length, 1, "the free route is blocked");
+
+	models.p2 = ["m-paid"];
+	h.state.clock += 30_001;
+	await h.run(requestOf("p1", "m1", { sessionId: "prune-2" }), { throw: quotaError() });
+	assert.deepEqual(
+		h.failover.getStatus().routeHealth,
+		[],
+		"a model that left the catalog cannot come back, so its block is dropped"
 	);
 });
 

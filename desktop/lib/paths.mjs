@@ -36,7 +36,19 @@ export function homeDirectory(home = homedir()) {
  */
 export function desktopHome({ home = homedir(), env = process.env } = {}) {
 	const override = envString(env, "DSH_PROVIDER_USAGE_HOME");
-	if (override !== "") return isAbsolute(override) ? override : resolve(home, override);
+	if (override !== "") {
+		// The Swift shell expands a leading "~/" before using the value, so Node
+		// must do the same or the two halves of the app would use different
+		// directories for runtime.json and desktop.json.
+		const expanded = override === "~"
+			? home
+			: override.startsWith("~/") ? join(home, override.slice(2)) : override;
+		if (isAbsolute(expanded)) return expanded;
+		// A relative override is appended to the home directory, but never with a
+		// traversal segment (the Swift shell refuses those and falls back too).
+		if (expanded.split("/").includes("..") || expanded.includes("\\")) return join(home, DESKTOP_HOME_NAME);
+		return resolve(home, expanded);
+	}
 	return join(home, DESKTOP_HOME_NAME);
 }
 

@@ -27,6 +27,7 @@
 		let status = "";
 		if (state.updatePhase === "checking") status = t("update.checking");
 		else if (state.updatePhase === "running") status = t("update.running.title", { v: data && data.latest ? data.latest : "" });
+		else if (state.updatePhase === "restart") status = t("update.restarting");
 		else if (state.updatePhase === "failed") status = t("update.failed.title", { error: state.updateError || t("update.failed") });
 		else if (data && data.available) {
 			status = data.canApply
@@ -40,14 +41,14 @@
 			status = t("settings.updateIdle");
 		}
 		if (UPDATE_STATUS) UPDATE_STATUS.textContent = status;
-		if (UPDATE_CHECK) UPDATE_CHECK.disabled = state.updatePhase === "checking" || state.updatePhase === "running";
+		if (UPDATE_CHECK) UPDATE_CHECK.disabled = state.updatePhase === "checking" || state.updatePhase === "running" || state.updatePhase === "restart";
 	}
 
 	function renderUpdate() {
 		const data = state.update;
 		const phase = state.updatePhase;
 		const available = Boolean(data && data.available);
-		const visible = available || phase === "running" || phase === "failed";
+		const visible = available || phase === "running" || phase === "restart" || phase === "failed";
 		if (UPDATE_BADGE) {
 			UPDATE_BADGE.hidden = !visible;
 			if (!visible) {
@@ -60,6 +61,9 @@
 				if (phase === "running") {
 					text = t("update.running");
 					title = t("update.running.title", { v: data.latest });
+				} else if (phase === "restart") {
+					text = t("update.restarting");
+					title = t("update.restarting");
 				} else if (phase === "failed") {
 					text = t("update.failed");
 					title = t("update.failed.title", { error: state.updateError || t("update.failed") });
@@ -81,7 +85,7 @@
 
 	async function checkForAppUpdate(force, options) {
 		const manual = Boolean(options && options.manual);
-		if (state.updatePhase === "running") return;
+		if (state.updatePhase === "running" || state.updatePhase === "restart") return;
 		state.updatePhase = "checking";
 		state.updateError = null;
 		renderUpdate();
@@ -124,6 +128,10 @@
 
 	function onUpdateBadgeClick() {
 		if (state.updatePhase === "running") return;
+		if (state.updatePhase === "restart") {
+			showToast(t("update.restarting"));
+			return;
+		}
 		if (state.updatePhase === "failed") {
 			void checkForAppUpdate(true, { manual: true });
 			return;
@@ -141,8 +149,10 @@
 	async function applyAppUpdate() {
 		const data = state.update;
 		if (!data || !data.available || !data.latest) return;
-		if (state.updatePhase === "running") return;
+		if (state.updatePhase === "running" || state.updatePhase === "restart") return;
 		state.updatePhase = "running";
+		state.updatePollCount = 0;
+		state.updatePollErrors = 0;
 		state.updateError = null;
 		renderUpdate();
 		try {
@@ -174,6 +184,7 @@
 			try {
 				const data = await api("/api/update");
 				state.update = data;
+				state.updatePollErrors = 0;
 				const job = data && data.job ? data.job : null;
 				if (job && job.phase === "failed") {
 					state.updatePhase = "failed";
@@ -182,11 +193,38 @@
 					renderUpdate();
 					return;
 				}
-				if (job && job.phase === "installed") showToast(t("update.restarting"));
+				// The runner is done or its journal is already gone (the new app
+				// removes it on launch). Stop the 2 s poll instead of spinning
+				// forever when the restart does not happen.
+				if (job && job.phase === "installed") {
+					state.updatePhase = "restart";
+					showToast(t("update.restarting"));
+					renderUpdate();
+					return;
+				}
+				if (job === null) {
+					state.updatePollCount = (state.updatePollCount || 0) + 1;
+					if (state.updatePollCount >= 3) {
+						state.updatePhase = "restart";
+						showToast(t("update.restarting"));
+						renderUpdate();
+						return;
+					}
+				} else {
+					state.updatePollCount = 0;
+				}
 				startUpdatePoll();
 			} catch (error) {
 				// The old server disappears while the installer replaces the app.
-				// Keep polling until the page is torn down or the new app appears.
+				// Keep polling for a while; if nothing comes back, say so instead
+				// of leaving the badge on "Updating…" forever.
+				state.updatePollErrors = (state.updatePollErrors || 0) + 1;
+				if (state.updatePollErrors >= 15) {
+					state.updatePhase = "restart";
+					state.updateError = error && error.message ? error.message : String(error);
+					renderUpdate();
+					return;
+				}
 				startUpdatePoll();
 			}
 		}, 2000);
@@ -198,4 +236,3 @@
 		if (!app || !app.installed) return;
 		void checkForAppUpdate(false);
 	}
-

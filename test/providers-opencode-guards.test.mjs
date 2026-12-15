@@ -307,6 +307,8 @@ test("P-L6 upstream error messages carry only a short redacted excerpt, never th
 	assert.equal(providers.summarizeErrorBody("{\"error\":{\"message\":\"no plan for Bearer sk-abcdefgh1234\"}}"), "no plan for Bearer [redacted]");
 	assert.equal(providers.summarizeErrorBody("{\"error\":\"unauthorized\"}"), "unauthorized");
 	assert.equal(providers.summarizeErrorBody("{\"msg\":\"quota exceeded\",\"code\":429}"), "quota exceeded");
+	assert.equal(providers.summarizeErrorBody("Invalid token st_abcdefgh"), "Invalid token [redacted-key]");
+	assert.equal(providers.summarizeErrorBody("oc_sk_abcdefgh"), "[redacted-key]");
 	assert.equal(providers.summarizeErrorBody("<html>\n  <body>Forbidden  for  token=abc123</body>\n</html>"), "Forbidden for token=[redacted]");
 	const long = providers.summarizeErrorBody("x".repeat(500) + "sk-abcdefgh1234");
 	assert.equal(long.length, 200);

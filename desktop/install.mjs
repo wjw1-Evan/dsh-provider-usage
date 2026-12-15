@@ -354,7 +354,7 @@ export function installDesktop(options = {}) {
 
 	const login = options.login ?? true;
 	const launchAtLogin = login
-		? enableLaunchAgent({ home, appPath, logPath: desktopLogPath({ home, env }) })
+		? enableLaunchAgent({ home, appPath, logPath: desktopLogPath({ home, env }), env })
 		: disableLaunchAgent({ home });
 	if (!quiet) console.log("[desktop] " + (login ? "login item enabled" : "login item disabled"));
 

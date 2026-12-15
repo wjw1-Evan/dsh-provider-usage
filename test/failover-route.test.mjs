@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boot, callRoute } from "./support/harness.mjs";
-import { usageAliasesFromRoutes } from "../lib/host/probe.js";
+import { makeConfigReader, usageAliasesFromRoutes } from "../lib/host/probe.js";
 
 async function booted() {
 	return boot();
@@ -21,6 +21,13 @@ test("GET /provider-usage/failover exposes automatic zero-config status", async 
 	assert.equal(res.body.status.current, null, "no foreground request has run yet");
 	assert.deepEqual(res.body.status.health, []);
 	assert.equal(Object.hasOwn(res.body, "catalog"), false, "the route no longer serves an editable catalog");
+});
+
+test("the host config reader forwards failoverSyncSelection to the engine", () => {
+	// The engine reads failoverSyncSelection from this object; a missing field
+	// silently forced the default (true) and made the documented switch a no-op.
+	assert.equal(makeConfigReader({}, { failoverSyncSelection: false })().failoverSyncSelection, false);
+	assert.equal(makeConfigReader({}, {})().failoverSyncSelection, true, "the default stays on");
 });
 
 test("POST /provider-usage/failover resets health and rejects unknown actions", async () => {
@@ -84,7 +91,7 @@ test("the command reports and resets failover state", async () => {
 	const details = await command.handler({ rawInput: " failover " });
 	assert.equal(details.kind, "success");
 	assert.match(details.text, /自动切换: 已启用/);
-	assert.match(details.text, /余额回退策略: never/);
+	assert.match(details.text, /余额回退策略: 从不使用余额/, "the policy is named in the user's language, not as a machine value");
 	assert.match(details.text, /候选链:/);
 	assert.match(details.text, /（首次请求时自动发现）/, "the automatic chain is announced before the first request");
 

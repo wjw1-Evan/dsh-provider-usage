@@ -289,6 +289,13 @@ export function buildDesktopApp(options = {}) {
 	if (process.platform !== "darwin") {
 		throw new Error("The macOS desktop companion can only be built on macOS.");
 	}
+	// Fail before writing anything: without the Command Line Tools the Swift
+	// compile below would fail with a raw xcrun error after a half-built bundle.
+	try {
+		run("xcrun", ["--find", "swiftc"]);
+	} catch {
+		throw new Error("Xcode Command Line Tools are required to build the desktop app: run `xcode-select --install`, then retry.");
+	}
 	const resourceDir = join(output, "Contents", "Resources");
 	const macosDir = join(output, "Contents", "MacOS");
 	const executablePath = join(macosDir, APP_EXECUTABLE_NAME);

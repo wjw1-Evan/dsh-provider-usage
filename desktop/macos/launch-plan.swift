@@ -111,14 +111,14 @@ func resolveLaunchPlan() throws -> LaunchPlan {
 	}
 	guard !serverPath.isEmpty else {
 		throw LaunchFailure(message: localized(
-			"找不到本地服务脚本。请重新运行 npm run desktop:install 安装桌面组件。",
-			"The local server script is missing. Re-run npm run desktop:install."
+			"找不到本地服务脚本。请重新运行 npx dsh-multi-provider-usage install 安装桌面组件。",
+			"The local server script is missing. Re-run npx dsh-multi-provider-usage install."
 		))
 	}
 	guard isRegularFile(serverPath) else {
 		throw LaunchFailure(message: localized(
-			"本地服务脚本不存在：\(serverPath)\n请重新运行 npm run desktop:install。",
-			"The local server script does not exist: \(serverPath)\nRe-run npm run desktop:install."
+			"本地服务脚本不存在：\(serverPath)\n请重新运行 npx dsh-multi-provider-usage install。",
+			"The local server script does not exist: \(serverPath)\nRe-run npx dsh-multi-provider-usage install."
 		))
 	}
 	// The shell runs this file with the user's credentials. It must live in the
@@ -126,8 +126,8 @@ func resolveLaunchPlan() throws -> LaunchPlan {
 	// regular file owned by this user (or root) that others cannot write.
 	guard let server = trustedFileInfo(serverPath) else {
 		throw LaunchFailure(message: localized(
-			"本地服务脚本不可信（所有者或权限异常）：\(serverPath)\n请重新运行 npm run desktop:install。",
-			"The local server script is not trusted (owner or permissions): \(serverPath)\nRe-run npm run desktop:install."
+			"本地服务脚本不可信（所有者或权限异常）：\(serverPath)\n请重新运行 npx dsh-multi-provider-usage install。",
+			"The local server script is not trusted (owner or permissions): \(serverPath)\nRe-run npx dsh-multi-provider-usage install."
 		))
 	}
 	let packageDir = runtime?.packageDir.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).resolvingSymlinksInPath().path } ?? ""
@@ -157,8 +157,8 @@ func resolveLaunchPlan() throws -> LaunchPlan {
 	}
 	guard !nodePath.isEmpty else {
 		throw LaunchFailure(message: localized(
-			"找不到 Node.js。请安装 Node 18 或更新版本，然后重新运行 npm run desktop:install。\nNode.js was not found.",
-			"Node.js was not found. Install Node 18 or newer, then re-run npm run desktop:install."
+			"找不到 Node.js。请安装 Node 18 或更新版本，然后重新运行 npx dsh-multi-provider-usage install。\nNode.js was not found.",
+			"Node.js was not found. Install Node 18 or newer, then re-run npx dsh-multi-provider-usage install."
 		))
 	}
 	let electron = runtime?.nodeKind == "electron"

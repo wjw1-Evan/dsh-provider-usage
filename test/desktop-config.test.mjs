@@ -52,6 +52,10 @@ test("desktop paths honour home and environment overrides", () => {
 	assert.equal(desktopLogPath({ home, env: {} }), "/home/alice/.dsh-provider-usage/desktop.log");
 	assert.equal(desktopHome({ home, env: { DSH_PROVIDER_USAGE_HOME: "/var/usage" } }), "/var/usage");
 	assert.equal(desktopHome({ home, env: { DSH_PROVIDER_USAGE_HOME: "portable" } }), resolve(home, "portable"));
+	// The Swift shell expands "~/" and refuses traversal in a relative override;
+	// Node must agree or the app and its server would split their state.
+	assert.equal(desktopHome({ home, env: { DSH_PROVIDER_USAGE_HOME: "~/portable" } }), join(home, "portable"));
+	assert.equal(desktopHome({ home, env: { DSH_PROVIDER_USAGE_HOME: "../outside" } }), join(home, ".dsh-provider-usage"));
 
 	assert.equal(appInstallPath({ home }), "/home/alice/Applications/DSH Provider Usage.app");
 	assert.equal(appExecutablePath("/apps/Widget.app"), "/apps/Widget.app/Contents/MacOS/DSHProviderUsage");
@@ -371,6 +375,17 @@ test("LaunchAgent plist contains the app executable and escapes XML", () => {
 	assert.match(plist, /A &amp; B/);
 	assert.match(plist, /DSHProviderUsage/);
 	assert.equal(plist.includes("A & B"), false);
+
+	// A relocated settings directory (or pinned Node) must reach the login item:
+	// launchd does not inherit the shell environment.
+	const relocated = buildLaunchAgentPlist({
+		appPath: "/Applications/DSH Provider Usage.app",
+		logPath: "/tmp/desktop.log",
+		env: { DSH_PROVIDER_USAGE_HOME: "~/relocated", DSH_PROVIDER_USAGE_NODE: "/opt/node" }
+	});
+	assert.match(relocated, /<key>DSH_PROVIDER_USAGE_HOME<\/key>\s*<string>~\/relocated<\/string>/);
+	assert.match(relocated, /<key>DSH_PROVIDER_USAGE_NODE<\/key>\s*<string>\/opt\/node<\/string>/);
+	assert.doesNotMatch(plist, /DSH_PROVIDER_USAGE_HOME/, "nothing is pinned when the environment is plain");
 });
 
 test("the login item can be enabled, inspected and disabled without launchctl", async () => {

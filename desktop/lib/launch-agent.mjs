@@ -27,10 +27,25 @@ export function escapeXml(value) {
 /**
  * Build the LaunchAgent plist. Keeping this a pure function makes it easy to
  * test without touching launchd.
- * @param {{ appPath: string, logPath: string, label?: string }} input
+ * @param {{ appPath: string, logPath: string, label?: string, env?: Record<string, string | undefined> }} input
  */
-export function buildLaunchAgentPlist({ appPath, logPath, label = LAUNCH_AGENT_LABEL }) {
+export function buildLaunchAgentPlist({ appPath, logPath, label = LAUNCH_AGENT_LABEL, env = {} }) {
 	const executable = appExecutablePath(appPath);
+	// launchd does not inherit the shell environment, so a relocated settings
+	// directory (or a pinned Node) must be written into the plist itself.
+	const environment = {
+		PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		DSH_PROVIDER_USAGE_DESKTOP: "1",
+		...(typeof env.DSH_PROVIDER_USAGE_HOME === "string" && env.DSH_PROVIDER_USAGE_HOME !== ""
+			? { DSH_PROVIDER_USAGE_HOME: env.DSH_PROVIDER_USAGE_HOME }
+			: {}),
+		...(typeof env.DSH_PROVIDER_USAGE_NODE === "string" && env.DSH_PROVIDER_USAGE_NODE !== ""
+			? { DSH_PROVIDER_USAGE_NODE: env.DSH_PROVIDER_USAGE_NODE }
+			: {})
+	};
+	const environmentXml = Object.entries(environment)
+		.map(([key, value]) => `\t\t<key>${escapeXml(key)}</key>\n\t\t<string>${escapeXml(value)}</string>`)
+		.join("\n");
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -55,10 +70,7 @@ export function buildLaunchAgentPlist({ appPath, logPath, label = LAUNCH_AGENT_L
 	<string>${escapeXml(join(appPath, "Contents", "MacOS"))}</string>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>PATH</key>
-		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-		<key>DSH_PROVIDER_USAGE_DESKTOP</key>
-		<string>1</string>
+${environmentXml}
 	</dict>
 </dict>
 </plist>
@@ -98,11 +110,11 @@ function launchctl(args) {
 }
 
 /** Enable the login item: write the plist and, from the app, load it now. */
-export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstallPath({ home }), logPath = desktopLogPath({ home, env: process.env }) } = {}) {
+export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstallPath({ home }), logPath = desktopLogPath({ home, env: process.env }), env = process.env } = {}) {
 	const path = launchAgentPath({ home });
 	mkdirSync(dirname(path), { recursive: true });
 	mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
-	const plist = buildLaunchAgentPlist({ appPath, logPath });
+	const plist = buildLaunchAgentPlist({ appPath, logPath, env });
 	writeFileSync(path, plist, { mode: 0o600 });
 	chmodSync(path, 0o600);
 	// Already loaded (the plist merely changed) fails with "Bootstrap failed";
@@ -114,7 +126,13 @@ export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstal
 /** Disable the login item: unload it now (from the app), then remove its plist. */
 export function disableLaunchAgent({ home = process.env.HOME } = {}) {
 	const path = launchAgentPath({ home });
-	launchctl(["bootout", `gui/${process.getuid()}`, path]);
+	// Never boot out the job that is running us: when the panel was started by
+	// the login item, `bootout` terminates the app (and the request that asked
+	// for the change may never answer). Removing the plist is enough to stop it
+	// at the next login; the loaded job simply ends with this session.
+	if (process.env.DSH_PROVIDER_USAGE_DESKTOP !== "1") {
+		launchctl(["bootout", `gui/${process.getuid()}`, path]);
+	}
 	rmSync(path, { force: true });
 	return statusFor({ home });
 }

@@ -346,6 +346,24 @@ test("an unreadable inventory backs off for a minute and keeps what it knew", as
 
 // ── failures ────────────────────────────────────────────────────────────────
 
+test("a failing card does not hold back another card that expires sooner", async () => {
+	const h = harness({
+		inventory: {
+			fiveHour: [card(1, START + 2 * MINUTE), card(2, START + 4 * MINUTE)],
+			week: []
+		},
+		answer: { code: 500, success: false, msg: "vendor error" }
+	});
+	h.advance(GLM_AUTO_REDEEM_INITIAL_DELAY_MS);
+	assert.equal((await h.schedule.heartbeat()).outcome, "failed");
+	assert.deepEqual(h.bodies.map((body) => body.recordId), [1]);
+	// Card 1 is waiting a minute for its retry; card 2 is due too and must be
+	// attempted on the next heartbeat instead of starving behind card 1.
+	h.advance(GLM_AUTO_REDEEM_HEARTBEAT_MS);
+	assert.equal((await h.schedule.heartbeat()).outcome, "failed");
+	assert.deepEqual(h.bodies.map((body) => body.recordId), [1, 2]);
+});
+
 test("a refused use is recorded and retried with a growing delay, then left alone", async () => {
 	// Due at the first read, and still listed after its expiry time passes.
 	const expiry = START + 8 * MINUTE;
@@ -597,6 +615,21 @@ test("the journal keeps the newest ten uses for a week and the last failure", ()
 		assert.equal(blockedWarnings.length, 1, blockedWarnings.join("\n"));
 		assert.match(blockedWarnings[0], /cannot (read|write) /);
 		assert.equal(blocked.uses().length, 2, "the journal keeps working in memory");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a journal write merges what another process recorded meanwhile", () => {
+	const dir = mkdtempSync(join(tmpdir(), "dsh-auto-redeem-merge-"));
+	const file = join(dir, "glm-auto-redeem.json");
+	try {
+		const first = createGlmAutoRedeemJournal(file, null);
+		const second = createGlmAutoRedeemJournal(file, null);
+		first.recordUse({ at: START, kind: "week", recordId: 1, expireTime: "2027-01-03 23:59:59" });
+		second.recordUse({ at: START + MINUTE, kind: "five-hour", recordId: 2, expireTime: "2027-01-03 23:59:59" });
+		const reloaded = createGlmAutoRedeemJournal(file, null);
+		assert.deepEqual(reloaded.uses().map((use) => use.recordId).sort(), [1, 2]);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

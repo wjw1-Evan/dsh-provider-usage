@@ -92,6 +92,29 @@ test("a failed read recovers when the next poll is answered with 304", async () 
 	}
 });
 
+test("a 304 for a stale document keeps chasing and does not back off", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const stale = { ...usageBody(), servedStale: true };
+	const net = installFetch([
+		{ status: 200, etag: '"s1"', body: stale },
+		{ status: 304, etag: '"s1"' },
+		{ status: 200, etag: '"s2"', body: usageBody(43) }
+	]);
+	try {
+		await engine.mount(exports.Widget, { wide: true, t: (key) => key });
+		assert.equal(timersWithDelay(4_000).length, 1, "the stale document schedules its follow-up");
+		await fireTimer(engine, timersWithDelay(4_000)[0]);
+		assert.equal(timersWithDelay(4_000).length, 1, "the unchanged stale answer keeps the follow-up armed");
+		assert.equal(timersWithDelay(30_000).length, 1, "and the poll stays at the base delay");
+		assert.equal(timersWithDelay(45_000).length, 0, "the backoff does not step up while the host is refreshing");
+	} finally {
+		net.restore();
+		resetTimers();
+	}
+});
+
 test("a failed read recovers when the recovery answer repeats the old body byte for byte", async () => {
 	const engine = createHookEngine();
 	const exports = loadExportsWith(engine);
@@ -521,4 +544,3 @@ test("the current-provider marker backs off once the route stops changing", asyn
 		document.hidden = false;
 	}
 });
-

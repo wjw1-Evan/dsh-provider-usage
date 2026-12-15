@@ -232,6 +232,21 @@ test("edge: aborted streams are surfaced while an unfinished stream fails over",
 	assert.match(health[0].message, /ended without a finish chunk/);
 });
 
+test("edge: an unfinished stream still reports a transport error when no candidate is left", async () => {
+	const exhausted = snapshotOf(
+		["p1", "p2", "p3"].map((id) => ({ id, status: "exceeded", windows: [windowOf(100)] }))
+	);
+	const h = harness({ config: { ...BASE, failoverProactive: true }, snapshot: exhausted });
+	const chunks = await h.run(requestOf(), {
+		chunks: [{ type: "text-delta", text: "partial answer" }],
+		noFinish: true
+	});
+	assert.deepEqual(chunks.map((chunk) => chunk.type), ["text-delta", "finish"], "the partial answer gets an error finish");
+	assert.equal(chunks.at(-1).reason.kind, "error");
+	assert.equal(chunks.at(-1).reason.failure.code, "TRANSPORT");
+	assert.equal(h.failover.getStatus().health[0].code, "TRANSPORT");
+});
+
 test("edge: requests without a session id keep no sticky route", async () => {
 	const h = harness({ config: { ...BASE, failoverCooldownMs: 60_000 } });
 	await h.run({ provider: "p1", model: "m1", messages: [] }, { throw: quotaError() });

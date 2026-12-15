@@ -72,6 +72,8 @@ const CREDENTIAL_PROVIDERS = {
  * e.g. the China plan's `MINIMAX_CN_API_KEY` reads as configured, not missing.
  */
 const CREDENTIAL_FALLBACK_REFS = {
+	// The OpenCode GO reader accepts the legacy generic name too.
+	"opencode-go": ["OPENCODE_API_KEY"],
 	glm: GLM_KNOWN_REFS,
 	kimi: KIMI_KNOWN_REFS,
 	minimax: MINIMAX_KNOWN_REFS

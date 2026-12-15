@@ -181,8 +181,8 @@ extension AppDelegate {
 			))
 		} else {
 			showErrorPage(localized(
-				"本地服务无法启动（退出码 \(status)）。\n\(details.isEmpty ? "" : details + "\n")请重新运行 npm run desktop:install。",
-				"The local service failed to start (exit code \(status)).\n\(details.isEmpty ? "" : details + "\n")Re-run npm run desktop:install."
+				"本地服务无法启动（退出码 \(status)）。\n\(details.isEmpty ? "" : details + "\n")请重新运行 npx dsh-multi-provider-usage install。",
+				"The local service failed to start (exit code \(status)).\n\(details.isEmpty ? "" : details + "\n")Re-run npx dsh-multi-provider-usage install."
 			))
 		}
 	}

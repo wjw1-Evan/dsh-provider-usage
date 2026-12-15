@@ -238,6 +238,15 @@ test("an answer without any quota is an error, not three empty windows", () => {
 	assert.throws(() => providers.normalizeKimiUsage({}), (thrown) => thrown.code === "invalid-response");
 });
 
+test("a lone weekly counter is the weekly window, never a five-hour one", () => {
+	const windows = providers.normalizeKimiUsage({
+		limits: [
+			{ window: { duration: 7, timeUnit: "TIME_UNIT_DAY" }, detail: { limit: "1000", used: "250" } }
+		]
+	});
+	assert.deepEqual(windows.map((window) => [window.key, window.percent]), [["weekly", 25]]);
+});
+
 test("readKimi asks the China host first for the plain key and returns the canonical shape", async () => {
 	const wire = installWire({ kimi: { cn: kimiFixture(), intl: null } });
 	const result = await providers.readKimi({
@@ -352,13 +361,36 @@ test("a key both hosts refuse is an actionable error that names both", async () 
 		resolveCredential: resolver({ KIMI_API_KEY: "sk-kimi" })
 	}), (error) => {
 		assert.equal(error.code, "http-error");
-		assert.equal(error.transient, undefined, "a wrong key is never covered by stale numbers");
+		assert.equal(error.transient, false, "a wrong key is never covered by stale numbers");
 		assert.equal(error.message, 'Kimi Code: both api.kimi.com and api.kimi.ai answered "401: unauthorized"');
 		assert.deepEqual(error.account, { ref: "KIMI_API_KEY", id: null, name: "" });
 		assert.deepEqual(error.meta.attempts.map((attempt) => attempt.base), ["https://api.kimi.com", "https://api.kimi.ai"]);
 		return true;
 	});
 	assert.equal(kimiCalls(wire).length, 2);
+});
+
+test("a refused key is not hidden by a wire failure on the second host", async () => {
+	const urls = [];
+	const fetchImpl = async (url) => {
+		urls.push(String(url));
+		if (String(url).includes("api.kimi.com")) return jsonResponse({ error: "unauthorized" }, 401);
+		throw new TypeError("fetch failed");
+	};
+	await assert.rejects(providers.readKimi({
+		config: { apiKeyEnv: "KIMI_API_KEY", region: "auto" },
+		resolveCredential: resolver({ KIMI_API_KEY: "sk-kimi" }),
+		fetchImpl
+	}), (error) => {
+		assert.equal(error.transient, false, "one refusal makes the read final, whatever the last probe returned");
+		assert.match(error.message, /api\.kimi\.com/);
+		assert.match(error.message, /api\.kimi\.ai/);
+		return true;
+	});
+	assert.deepEqual(urls, [
+		"https://api.kimi.com/coding/v1/usages",
+		"https://api.kimi.ai/coding/v1/usages"
+	]);
 });
 
 test("an answer without quota on the hinted host is final, not a reason to try the other", async () => {
@@ -368,7 +400,7 @@ test("an answer without quota on the hinted host is final, not a reason to try t
 		resolveCredential: resolver({ KIMI_API_KEY: "sk-kimi" })
 	}), (error) => {
 		assert.equal(error.code, "invalid-response");
-		assert.equal(error.transient, undefined);
+		assert.equal(error.transient, false);
 		return true;
 	});
 	assert.equal(kimiCalls(wire).length, 1, "the host accepted the key; the other plan is not this key's");

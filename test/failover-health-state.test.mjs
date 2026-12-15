@@ -489,6 +489,22 @@ test("an aborted probe releases the half-open lease", async () => {
 	assert.equal(thrown.healthFor("p1").strikes, 1);
 });
 
+test("a half-open probe that fails with a code failover ignores releases the lease", async () => {
+	const h = harness({ config: { ...ENGINE, failoverProbeTtlMs: MINUTE } });
+	const request = { provider: "p1", model: "m1", sessionId: "unmatched", messages: [] };
+	await primaryFailure(h, "unmatched");
+	h.state.clock = T0 + MINUTE;
+	await h.run(request, {
+		finish: { type: "finish", reason: { kind: "error", failure: { code: "INVALID_REQUEST", message: "bad request" } } }
+	});
+	assert.equal(h.healthFor("p1").halfOpen, false, "the unmatched failure releases the probe lease");
+	const next = await h.run(
+		{ ...request, sessionId: "unmatched-next" },
+		{ chunks: [{ type: "text-delta", text: "primary-ok" }] }
+	);
+	assert.match(JSON.stringify(next), /primary-ok/, "the provider is tried again instead of being skipped for the lease");
+});
+
 // ── F-M4: request errors are attributed by identity, not by a time window ────
 
 test("concurrent requests on one provider are attributed by identity, not by a time window", async () => {
