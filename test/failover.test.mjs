@@ -379,7 +379,7 @@ test("visible output, aborted streams and unrelated failures never switch", asyn
 
 test("transient provider failures switch routes and cool down briefly", async () => {
 	const config = { ...BASE, failoverCooldownMs: 30 * 60_000 };
-	for (const code of ["RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"]) {
+	for (const code of ["RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT", "MODEL_BACKEND_ERROR"]) {
 		const h = harness({ config });
 		await h.run({ provider: "p1", model: "m1" }, { throw: codedError(code) });
 		assert.deepEqual(h.calls.map((call) => call.provider), ["p2"], code + " switches to the next route");
@@ -404,6 +404,33 @@ test("transient provider failures switch routes and cool down briefly", async ()
 		new Date(T0 + 5 * 60_000).toISOString(),
 		"an explicit retry-after wins over the short cooldown"
 	);
+});
+
+test("a model backend error from the gateway switches to another model and retries", async () => {
+	// The provider answers in the stream: "model_backend_error: The model is
+	// temporarily unavailable. Please try again later." — lowercase code, the
+	// way the gateway reports it. It is a transient backend error, not a dead
+	// subscription: switch and cool down briefly.
+	const config = { ...BASE, failoverCooldownMs: 30 * 60_000 };
+	const h = harness({ config });
+	const chunks = await h.run(
+		{ provider: "p1", model: "m1", sessionId: "backend-error", messages: [] },
+		{ finish: { type: "finish", reason: { kind: "error", failure: { code: "model_backend_error", message: "model_backend_error: The model is temporarily unavailable. Please try again later." } } } }
+	);
+	assert.deepEqual(h.calls.map((call) => `${call.provider}/${call.model}`), ["p2/m2"], "the request is replayed on the next candidate");
+	assert.match(JSON.stringify(chunks), /fallback:p2\/m2/);
+	const status = h.failover.getStatus();
+	assert.equal(status.lastDecision.reason, "model-backend-error");
+	assert.equal(status.health[0].provider, "p1");
+	assert.equal(status.health[0].blockedUntil, new Date(T0 + 60_000).toISOString(), "the transient short cooldown, not the quota one");
+
+	// The adapter may also throw before a stream exists (code still lowercase).
+	const thrown = harness({ config });
+	await thrown.run(
+		{ provider: "p1", model: "m1", sessionId: "backend-error-thrown", messages: [] },
+		{ throw: codedError("model_backend_error", "The model is temporarily unavailable. Please try again later.") }
+	);
+	assert.deepEqual(thrown.calls.map((call) => `${call.provider}/${call.model}`), ["p2/m2"]);
 });
 
 test("an empty response switches without blocking the provider", async () => {

@@ -103,7 +103,7 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   Command Code 的悬停提示会拆成「购买 + 免费」；credits 响应没有这两个池时显示
   灰色「无充值额度」。
 - **零设置自动切换** — 订阅窗口已耗尽，或服务商在任何可见输出之前返回额度/凭据
-  错误、限流、5xx、超时、断流、空响应、上下文超限时，插件会从已安装的 LLM 适配器
+  错误、限流、5xx、超时、断流、模型后端暂不可用（`model_backend_error`）、空响应、上下文超限时，插件会从已安装的 LLM 适配器
   自动发现另一个服务商/模型并重试；优先免费模型（`:free`），排除同一
   订阅，优先另一家的同名模型，每个请求冻结候选顺序。切换前还会对候选做一次极小
   请求探测，并读到 finish 才算通过（每个候选一次、3 秒超时、结果缓存）；探测失败就跳过该线路并继续探测下一个。同一个订阅里，免费模型自己的用量限制只阻断该模型：收费模型照常可用，免费额度恢复后免费模型重新优先。候选链在截断名额之前就会跳过
@@ -603,7 +603,7 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `updateCheck` | `true` | npm 新版本提示（24 小时） |
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |
 | `providerOrder` | 全部服务商 id | 组件中的显示顺序；在插件设置里拖动卡片调整 |
-| `failoverEnabled` | `true` | 额度、凭据、限流、5xx、超时、断流、空响应或上下文超限时切换到其他服务商/模型 |
+| `failoverEnabled` | `true` | 额度、凭据、限流、5xx、超时、断流、模型后端暂不可用（`MODEL_BACKEND_ERROR`）、空响应或上下文超限时切换到其他服务商/模型 |
 | `failoverAllowedProviders` | `[]` | 允许接管的服务商：用量 id（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`）或该订阅的模型线路（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、`minimax`、`minimax-cn`）；空 = 所有发现的服务商 |
 | `failoverSyncSelection` | `true` | 自动切换后，会话的模型选择跟随切换到备用线路（主线路恢复时切回）；手动选择的模型始终优先。关闭后保持模型选择器不变 |
 
@@ -789,7 +789,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 735 个测试（其中 188 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
+调用 macOS API。共 736 个测试（其中 189 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

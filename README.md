@@ -150,7 +150,8 @@ the DSH sidebar:
   response without either pool renders a muted **No top-up** badge.
 - **Zero-config failover** — when a subscription window is already exhausted, or a
   provider returns a quota, credential, rate-limit, 5xx, timeout, transport,
-  empty-response or context-overflow error before any visible output, the
+  a model-backend-unavailable error (`model_backend_error`), empty-response or
+  context-overflow error before any visible output, the
   plugin retries on another provider/model discovered from the installed LLM
   adapters. It excludes the same subscription, prefers free models
   (`:free`), then the same model name on
@@ -796,7 +797,7 @@ the settings page and the auto-generated form hot-apply.
 | `updateCheck` | `true` | npm newer-version hint (24 h) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | every provider id | Provider display order in the widget; drag the cards in the plugin settings to reorder |
-| `failoverEnabled` | `true` | Switch to another provider/model on quota, credential, rate-limit, 5xx, timeout, transport, empty-response or context-overflow failure |
+| `failoverEnabled` | `true` | Switch to another provider/model on quota, credential, rate-limit, 5xx, timeout, transport, model-backend-unavailable (`MODEL_BACKEND_ERROR`), empty-response or context-overflow failure |
 | `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`, `kimi`, `minimax`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`, `kimi-coding`, `minimax`, `minimax-cn`); empty = every discovered provider |
 | `failoverSyncSelection` | `true` | After an automatic switch the session's model picker follows the fallback (and recovers with the primary); a model picked by hand always wins. Turn off to leave the picker untouched |
 
@@ -1012,7 +1013,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 735 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 736 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the
