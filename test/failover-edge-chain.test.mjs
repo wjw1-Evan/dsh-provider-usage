@@ -688,10 +688,10 @@ test("edge: an exhausted subscription is not a candidate and leaves the publishe
 	assert.deepEqual(h.failover.getStatus().chain.map(path), ["command-code/deepseek-v4.1-flash"]);
 });
 
-test("edge: chain quota filtering needs a fresh snapshot and proactive switching", async () => {
-	const exceeded = (at) => snapshotOf([
+test("edge: chain quota filtering uses proactive switching and trusts stale exhaustion only before its reset", async () => {
+	const exceeded = (at, reset = T0 + 86_400_000) => snapshotOf([
 		{ id: "opencode-go", status: "ok", windows: [windowOf(10)] },
-		{ id: "glm", status: "ok", windows: [{ key: "weekly", status: "exceeded", percent: 100, resetsAt: new Date(T0 + 86_400_000).toISOString() }] }
+		{ id: "glm", status: "ok", windows: [{ key: "weekly", status: "exceeded", percent: 100, resetsAt: new Date(reset).toISOString() }] }
 	], at);
 	const providers = ["opencode-go", "zai-coding-cn"];
 	const models = {
@@ -704,7 +704,17 @@ test("edge: chain quota filtering needs a fresh snapshot and proactive switching
 	const stale = harness({ config: { failoverEnabled: true }, providers, models, snapshot: exceeded(T0) });
 	stale.state.clock = T0 + 11 * 60_000;
 	await stale.run(request, { chunks: [{ type: "text-delta", text: "primary" }] });
-	assert.equal(hasGlm(stale), true, "a stale snapshot cannot exclude a subscription");
+	assert.equal(hasGlm(stale), false, "a stale exhausted window with a future reset is still excluded");
+
+	const resetPassed = harness({
+		config: { failoverEnabled: true },
+		providers,
+		models,
+		snapshot: exceeded(T0, T0 + 60_000)
+	});
+	resetPassed.state.clock = T0 + 11 * 60_000;
+	await resetPassed.run(request, { chunks: [{ type: "text-delta", text: "primary" }] });
+	assert.equal(hasGlm(resetPassed), true, "a stale window whose reset already passed is history, not a block");
 
 	const passive = harness({
 		config: { failoverEnabled: true, failoverProactive: false },
