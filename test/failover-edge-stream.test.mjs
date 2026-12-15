@@ -391,7 +391,7 @@ test("edge: a throwing downstream request-error listener does not lose the healt
 
 test("edge: an unhandled fallback error surfaces the primary's original failure", async () => {
 	const plans = new Map();
-	plans.set("p2::m2", { throw: codedError("ECONNRESET", "fallback socket hang up") });
+	plans.set("p2::m2", { throw: codedError("UNSUPPORTED_CONTENT", "fallback unsupported") });
 	const h = harness({ config: { ...BASE, failoverChain: [P2], failoverMaxAttempts: 1 }, plans });
 	const chunks = await h.run(requestOf(), { throw: codedError("QUOTA", "primary quota") });
 	assert.deepEqual(routes(h), ["p1/m1", "p2/m2"].slice(1));

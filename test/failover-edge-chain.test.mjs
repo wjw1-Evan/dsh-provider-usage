@@ -533,6 +533,7 @@ test("edge: a candidate is probed before switching and a cached answer is reused
 	await h.run(requestOf(), { throw: quotaError() });
 	assert.deepEqual(probeCalls().map((call) => call.provider), ["p2"], "the candidate is probed once before it is used");
 	assert.equal(probeCalls()[0].request.purpose, "failover-probe");
+	assert.equal(probeCalls()[0].request.maxTokens, 1, "the probe asks for one token");
 	assert.equal(probeCalls()[0].request[INTERNAL], true, "the probe is marked internal so failover does not recurse");
 	assert.equal(probeCalls()[0].request.sessionId, undefined, "the probe carries no session id");
 	assert.deepEqual(realCalls().map((call) => call.provider), ["p2"], "the probed candidate then serves the request");
@@ -559,15 +560,15 @@ test("edge: a failed probe skips the candidate and records its health", async ()
 	const h = harness({
 		config: BASE,
 		install: { probeCandidates: true },
-		planFor: (request) => request.purpose === "failover-probe"
+		planFor: (request) => request.purpose === "failover-probe" && request.provider === "p2"
 			? { finish: failureFinish("QUOTA", "probe quota") }
 			: undefined
 	});
 	const chunks = await h.run(requestOf(), { throw: quotaError() });
 	assert.deepEqual(
 		h.calls.filter((call) => call.request?.purpose === "failover-probe").map((call) => call.provider),
-		["p2"],
-		"the first candidate is probed"
+		["p2", "p3"],
+		"after the first probe fails, the next candidate is probed too"
 	);
 	assert.deepEqual(
 		h.calls.filter((call) => call.request?.purpose !== "failover-probe").map((call) => call.provider),
@@ -616,12 +617,14 @@ test("edge: probe verdicts across several models stay conservative", async () =>
 		const h = harness({
 			config: { ...BASE, failoverChain: [{ provider: "commandcode", model: entry.model }, P3] },
 			install: { probeCandidates: true },
-			planFor: (request) => request.purpose === "failover-probe" ? entry.probe : undefined
+			planFor: (request) => request.purpose === "failover-probe" && request.provider === "commandcode"
+				? entry.probe
+				: undefined
 		});
 		await h.run(requestOf(), { throw: quotaError() });
 		const probes = h.calls.filter((call) => call.request?.purpose === "failover-probe");
 		const real = h.calls.filter((call) => call.request?.purpose !== "failover-probe");
-		assert.deepEqual(probes.map((call) => call.model), [entry.model], entry.model + " is probed once");
+		assert.equal(probes[0]?.model, entry.model, entry.model + " is probed first");
 		assert.equal(real[0]?.provider, entry.real, entry.model + " uses the expected route");
 		assert.equal(
 			h.failover.getStatus().health.some((record) => record.provider === "command-code"),
@@ -636,6 +639,199 @@ test("edge: probe verdicts across several models stay conservative", async () =>
 		off.calls.filter((call) => call.request?.purpose === "failover-probe").length,
 		0,
 		"probing is opt-in"
+	);
+});
+
+test("edge: a probe passes only after a terminal answer, not after the first chunk", async () => {
+	const h = harness({
+		config: BASE,
+		install: { probeCandidates: true },
+		planFor: (request) => request.purpose === "failover-probe" && request.provider === "p2"
+			? {
+				chunks: [{ type: "text-delta", text: "partial" }],
+				finish: failureFinish("SERVER", "probe died mid-stream")
+			}
+			: undefined
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(
+		h.calls.filter((call) => call.request?.purpose === "failover-probe").map((call) => call.provider),
+		["p2", "p3"],
+		"a probe that errors after its first chunk still fails"
+	);
+	assert.equal(
+		h.calls.filter((call) => call.request?.purpose !== "failover-probe")[0]?.provider,
+		"p3",
+		"the route whose probe never finished is not used"
+	);
+});
+
+test("edge: a probe stream without a finish is inconclusive, not a provider failure", async () => {
+	const h = harness({
+		config: BASE,
+		install: { probeCandidates: true },
+		planFor: (request) => request.purpose === "failover-probe" && request.provider === "p2"
+			? { chunks: [{ type: "text-delta", text: "partial" }], noFinish: true }
+			: undefined
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.equal(
+		h.calls.filter((call) => call.request?.purpose !== "failover-probe")[0]?.provider,
+		"p2",
+		"an inconclusive probe does not block the route"
+	);
+	assert.deepEqual(
+		h.failover.getStatus().health.map((entry) => entry.provider),
+		["p1"],
+		"only the primary's quota is recorded; the inconclusive probe writes no health"
+	);
+});
+
+test("edge: when every candidate probe fails, no untested route serves the request", async () => {
+	const h = harness({
+		config: BASE,
+		install: { probeCandidates: true },
+		planFor: (request) => request.purpose === "failover-probe"
+			? { finish: failureFinish("QUOTA", "probe quota") }
+			: undefined
+	});
+	const chunks = await h.run(requestOf(), { throw: quotaError() });
+	assert.deepEqual(
+		h.calls.filter((call) => call.request?.purpose === "failover-probe").map((call) => call.provider),
+		["p2", "p3"],
+		"every candidate is probed"
+	);
+	assert.equal(
+		h.calls.filter((call) => call.request?.purpose !== "failover-probe").length,
+		0,
+		"no candidate is dispatched without a passing probe"
+	);
+	assert.equal(chunks.at(-1)?.type, "finish", "the request ends with the last real failure");
+});
+
+test("edge: resetting health forgets negative probe verdicts", async () => {
+	let failP2Probe = true;
+	const h = harness({
+		config: BASE,
+		install: { probeCandidates: true },
+		planFor: (request) => request.purpose === "failover-probe" && request.provider === "p2" && failP2Probe
+			? { finish: failureFinish("QUOTA", "probe quota") }
+			: undefined
+	});
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.equal(
+		h.calls.filter((call) => call.request?.purpose !== "failover-probe").at(-1)?.provider,
+		"p3",
+		"the failed probe sends the first request to the next candidate"
+	);
+
+	failP2Probe = false;
+	h.failover.resetHealth();
+	const before = h.calls.length;
+	await h.run(requestOf("p1", "m1", { sessionId: "probe-reset" }), { throw: quotaError() });
+	assert.deepEqual(
+		h.calls.slice(before).filter((call) => call.request?.purpose === "failover-probe").map((call) => call.provider),
+		["p2"],
+		"a reset health retests the route instead of trusting the negative probe cache"
+	);
+	assert.equal(
+		h.calls.slice(before).filter((call) => call.request?.purpose !== "failover-probe")[0]?.provider,
+		"p2",
+		"the retested route serves the request"
+	);
+});
+
+test("edge: a free model's usage limit blocks the route, not the subscription", async () => {
+	for (const code of ["RATE_LIMIT", "QUOTA"]) {
+		const h = harness({
+			config: { failoverEnabled: true, failoverProactive: false },
+			providers: ["p2"],
+			models: { p2: ["m-free:free", "m-paid"] },
+			planFor: (request) => request.model === "m-free:free"
+				? { finish: failureFinish(code, "free limit") }
+				: undefined
+		});
+		await h.run(requestOf("p1", "m1", { sessionId: `free-${code}` }), { throw: quotaError() });
+		assert.deepEqual(
+			h.calls.map((call) => call.provider + "/" + call.model),
+			["p2/m-free:free", "p2/m-paid"],
+			`${code}: the free route fails, the paid sibling of the same subscription takes over`
+		);
+		const status = h.failover.getStatus();
+		assert.equal(
+			status.health.some((entry) => entry.provider === "p2"),
+			false,
+			`${code}: the subscription is not blocked`
+		);
+		assert.deepEqual(
+			status.routeHealth.map((entry) => entry.provider + "/" + entry.model + ":" + entry.blocked),
+			["p2/m-free:free:true"],
+			`${code}: only the free route is blocked`
+		);
+		h.failover.resetHealth();
+		assert.deepEqual(h.failover.getStatus().routeHealth, [], `${code}: a reset clears the route block`);
+	}
+});
+
+test("edge: a free model is preferred again after its limit resets", async () => {
+	let failures = 1;
+	const h = harness({
+		config: { failoverEnabled: true, failoverProactive: false },
+		providers: ["p2"],
+		models: { p2: ["m-free:free", "m-paid"] },
+		planFor: (request) => request.model === "m-free:free" && failures-- > 0
+			? { finish: failureFinish("RATE_LIMIT", "free limit") }
+			: undefined
+	});
+	await h.run(requestOf("p1", "m1", { sessionId: "free-recover-1" }), { throw: quotaError() });
+	assert.deepEqual(h.calls.map((call) => call.model), ["m-free:free", "m-paid"]);
+
+	h.state.clock += 60_001;
+	const before = h.calls.length;
+	await h.run(requestOf("p1", "m1", { sessionId: "free-recover-2" }), { throw: quotaError() });
+	assert.deepEqual(
+		h.calls.slice(before).map((call) => call.model),
+		["m-free:free"],
+		"once the route cooldown expires the free model is tried first again (and now answers)"
+	);
+});
+
+test("edge: a paid model's quota still blocks the subscription", async () => {
+	const h = harness({
+		config: { failoverEnabled: true, failoverProactive: false },
+		providers: ["p2"],
+		models: { p2: ["m-paid"] },
+		planFor: (request) => request.model === "m-paid"
+			? { finish: failureFinish("QUOTA", "account quota") }
+			: undefined
+	});
+	await h.run(requestOf("p1", "m1", { sessionId: "paid-quota" }), { throw: quotaError() });
+	assert.ok(
+		h.failover.getStatus().health.some((entry) => entry.provider === "p2"),
+		"a paid model's quota is a subscription fact"
+	);
+	assert.deepEqual(h.failover.getStatus().routeHealth, [], "no route-level block is written");
+});
+
+test("edge: a free primary model may fall back to the paid model of its own subscription", async () => {
+	const h = harness({
+		config: { failoverEnabled: true, failoverProactive: false },
+		providers: ["p2"],
+		models: { p2: ["m-free:free", "m-paid"] }
+	});
+	await h.run(
+		requestOf("p2", "m-free:free", { sessionId: "free-primary" }),
+		{ throw: codedError("RATE_LIMIT", "free limit") }
+	);
+	assert.deepEqual(
+		h.calls.map((call) => call.provider + "/" + call.model),
+		["p2/m-paid"],
+		"the same-provider exclusion yields to the paid sibling of a free primary"
+	);
+	assert.equal(
+		h.failover.getStatus().health.some((entry) => entry.provider === "p2"),
+		false,
+		"the subscription stays healthy"
 	);
 });
 

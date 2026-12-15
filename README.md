@@ -155,8 +155,11 @@ the DSH sidebar:
   adapters. It excludes the same subscription, prefers free models
   (`:free`), then the same model name on
   another provider, and freezes the candidate order per request. Before a switch
-  it probes the candidate with one tiny request (at most once, 3 s timeout,
-  cached); a failed probe skips that route. Before the four
+  it probes each candidate with one tiny request, reading to the finish chunk
+  (once per candidate, 3 s timeout, cached); a failed probe skips that route and
+  the next candidate is probed too. Within one subscription, a free model's own
+  usage limit blocks only that model: its paid sibling stays usable, and the
+  free model is preferred again once the limit resets. Before the four
   slots are filled it also drops any subscription whose quota is currently spent
   (unless a top-up balance keeps it usable), so later subscriptions backfill the
   chain and every listed candidate can actually take over. The provider in use
@@ -1007,7 +1010,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 704 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 713 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

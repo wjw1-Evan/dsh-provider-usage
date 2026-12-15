@@ -211,8 +211,11 @@ test("automatic chains put free models first, even within one subscription", () 
 	], resolved);
 	assert.deepEqual(
 		gateway,
-		[{ provider: "gateway", model: "experimental:free" }],
-		"one subscription contributes its free model"
+		[
+			{ provider: "gateway", model: "experimental:free" },
+			{ provider: "gateway", model: "deepseek-v4.1-flash" }
+		],
+		"a subscription contributes its free model first and keeps its paid sibling as the fallback"
 	);
 
 	assert.equal(isFreeModel("stealth/crux-alpha:free"), true);
@@ -383,6 +386,25 @@ test("an empty response switches without blocking the provider", async () => {
 	);
 	assert.deepEqual(h.calls.map((call) => call.provider), ["p2"], "the empty attempt is replayed elsewhere");
 	assert.deepEqual(h.failover.getStatus().health, [], "a degenerate answer is not a provider outage");
+});
+
+test("an unclassified connect timeout becomes a transport failure and switches", async () => {
+	const message = "Request timed out.: Connect Timeout Error (attempted address: opencode.ai:443, timeout: 10000ms) (UND_ERR_CONNECT_TIMEOUT)";
+	const unknown = harness({ config: BASE });
+	await unknown.run(
+		{ provider: "p1", model: "m1" },
+		{ throw: Object.assign(new Error(message), { code: "UNKNOWN" }) }
+	);
+	assert.deepEqual(unknown.calls.map((call) => call.provider), ["p2"], "the timeout is retried elsewhere");
+	assert.equal(unknown.failover.getStatus().health[0].code, "TRANSPORT");
+	assert.equal(unknown.failover.getStatus().lastDecision.reason, "transport");
+
+	const undici = harness({ config: BASE });
+	await undici.run(
+		{ provider: "p1", model: "m1" },
+		{ throw: Object.assign(new Error(message), { code: "UND_ERR_CONNECT_TIMEOUT" }) }
+	);
+	assert.deepEqual(undici.calls.map((call) => call.provider), ["p2"], "the raw undici code is normalized too");
 });
 
 test("a context overflow switches to a candidate that fits, without blocking anyone", async () => {

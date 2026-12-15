@@ -270,6 +270,13 @@ test("the failover detail lists the chain, health, current route and last decisi
 	assert.equal(lines[9], "cfg.failover.activeNow{\"to\":\"p3/m3\"}");
 	assert.equal(lines[10], "cfg.failover.lastDecision{\"from\":\"p2/m2\",\"to\":\"p3/m3\",\"reason\":\"quota\"}", "an untranslated reason falls back to the machine value");
 	assert.equal(lines[11], "cfg.failover.lastError{\"error\":\"boom\"}");
+	// A usage id equal to the provider adds nothing; only a shared subscription is named.
+	const sameUsage = exports.failoverDetail(tt, {
+		enabled: true,
+		chain: [{ provider: "p1", model: "m1", usage: "p1" }],
+		health: []
+	}).split("\n");
+	assert.equal(sameUsage[1], "1. p1/m1");
 	// Ready states still explain themselves, and disabled/reduced snapshots stay quiet.
 	assert.match(exports.failoverDetail(tt, { enabled: true, chain, health: [] }), /widget\.failover\.detail\.healthy/);
 	assert.equal(exports.failoverDetail(tt, { enabled: false, chain }), "");
