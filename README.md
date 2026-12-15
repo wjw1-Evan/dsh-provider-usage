@@ -1007,7 +1007,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 703 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 704 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

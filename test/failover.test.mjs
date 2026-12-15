@@ -93,7 +93,8 @@ function harness(options = {}) {
 		refreshUsage: options.refreshUsage ?? null,
 		accountGate: options.accountGate ?? null,
 		logger: ctx.logger,
-		now: () => state.clock
+		now: () => state.clock,
+		...(options.install ?? {})
 	});
 	const open = (request, primaryPlan = {}) => {
 		const list = listeners.get("llm/stream") ?? [];
@@ -134,6 +135,8 @@ test("normalization is zero-config by default and still accepts explicit routes"
 	assert.equal(custom.maxAttempts, 5);
 	assert.equal(custom.balancePolicy, "never");
 	assert.equal(usageProviderFor("zai-coding-cn"), "glm");
+	assert.equal(usageProviderFor("commandcode"), "command-code", "the installed Command Code key maps to its usage card");
+	assert.equal(usageProviderFor("deepseek-official"), "deepseek-account", "the DeepSeek adapter route maps to the account");
 	assert.equal(routeKey({ provider: "a", model: "m" }), "a::m");
 });
 
@@ -545,6 +548,25 @@ test("auto discovery never offers a DeepSeek account with an empty wallet", asyn
 	assert.match(JSON.stringify(chunks), /QUOTA/, "the primary error is surfaced when no fallback can pay");
 	assert.deepEqual(h.failover.getStatus().chain, [], "the published chain omits the empty account");
 	assert.ok(refreshes >= 1, "the request path refreshes the wallet");
+
+	const renamed = harness({
+		config: { failoverEnabled: true },
+		providers: ["opencode-go", "my-deepseek"],
+		models: {
+			"opencode-go": ["deepseek/deepseek-v4.1-flash"],
+			"my-deepseek": ["deepseek-v4.1-flash"]
+		},
+		accountGate: {
+			blocked: (provider) => provider === "deepseek-account",
+			refresh: async () => {}
+		},
+		install: { usageAliases: { "my-deepseek": "deepseek-account" } }
+	});
+	await renamed.run(
+		{ provider: "opencode-go", model: "deepseek/deepseek-v4.1-flash", sessionId: "renamed-wallet", messages: [] },
+		{ throw: quotaError() }
+	);
+	assert.deepEqual(renamed.calls, [], "a renamed DeepSeek route is gated by its endpoint-derived usage id");
 });
 
 test("an explicit chain still skips a known-empty DeepSeek account when selecting", async () => {

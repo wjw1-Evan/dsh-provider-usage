@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boot, callRoute } from "./support/harness.mjs";
+import { usageAliasesFromRoutes } from "../lib/host/probe.js";
 
 async function booted() {
 	return boot();
@@ -90,4 +91,33 @@ test("the command reports and resets failover state", async () => {
 	const reset = await command.handler({ rawInput: "failover   reset" });
 	assert.equal(reset.kind, "success");
 	assert.equal(reset.text, "自动切换健康状态已重置。");
+});
+
+test("pi-ai provider ids map to usage subscriptions by their fixed endpoint", () => {
+	assert.deepEqual(usageAliasesFromRoutes([
+		{ id: "my-command-code", baseURL: "https://api.commandcode.ai/provider/v1" },
+		{ id: "go", baseURL: "https://opencode.ai/zen/go" },
+		{ id: "my-deepseek", baseURL: "https://api.deepseek.com/v1" },
+		{ id: "glm-intl", baseURL: "https://api.z.ai/api/coding/paas/v4" },
+		{ id: "glm-cn", baseURL: "https://open.bigmodel.cn/api/coding/paas/v4" },
+		{ id: "kimi", baseURL: "https://api.kimi.com/coding/v1" },
+		{ id: "mm", baseURL: "https://api.minimax.io/v1" },
+		{ id: "same", baseURL: "https://api.z.ai/api/coding/paas/v4" },
+		{ id: "same", baseURL: "https://open.bigmodel.cn/api/coding/paas/v4" },
+		{ id: "conflict", baseURL: "https://api.commandcode.ai/provider/v1" },
+		{ id: "conflict", baseURL: "https://api.z.ai/api/coding/paas/v4" },
+		{ id: "unknown", baseURL: "https://example.com/v1" },
+		{ id: "no-url" },
+		{ id: "", baseURL: "https://api.commandcode.ai" },
+		{ id: "bad", baseURL: "not a url" }
+	]), {
+		"my-command-code": "command-code",
+		go: "opencode-go",
+		"my-deepseek": "deepseek-account",
+		"glm-intl": "glm",
+		"glm-cn": "glm",
+		kimi: "kimi",
+		mm: "minimax",
+		same: "glm"
+	});
 });

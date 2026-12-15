@@ -167,6 +167,7 @@ llm/stream(request)
 
 - 空数组 = 不限制，与历史行为一致；
 - 条目写**用量服务商**（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`）或该订阅下的**模型线路**（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、`minimax`、`minimax-cn`）都算命中：额度与凭据按订阅计算，所以 `glm` 与 `zai-coding-cn` 是同一个订阅的两种写法，任写其一即放行同一订阅的所有线路；
+- provider id 只是用户自选的路由键：插件会按固定 endpoint 把已知网关映射到对应订阅（`api.commandcode.ai` → `command-code`，`opencode.ai` → `opencode-go`，`api.z.ai` / `open.bigmodel.cn` → `glm`，DeepSeek 官方域名 → `deepseek-account`，Kimi / MiniMax 域名同理），改名不影响额度、健康、白名单、账户门控和同分优先级；endpoint 映射优先，`commandcode` 这类静态别名只在读不到 endpoint 时兜底；同一个 id 指向两个不同订阅时视为歧义，不猜，直接以 provider id 作为身份；
 - 用户自己在「模型」页选中的路由不受白名单限制（否则关掉白名单反而连主路由都用不了）；
 - 两个命名空间都不认识的 id 会被丢弃；全被丢弃时列表为空，退回“不限制”，避免一个拼写错误让整个功能失效；
 - 归一化在 `readConfig` 和 `installFailover` 内部各做一次，两次都必须保留模型线路 id，否则白名单会在生产链路上被清空而失效（见 `test/failover-route.test.mjs` 的回归用例）。
@@ -175,7 +176,7 @@ llm/stream(request)
 
 构建候选链时会读一次用量快照，在截断到 4 条**之前**剔除当前额度不够用的订阅：
 
-- 快照新鲜（默认 10 分钟）且 `proactive` 开启时，任何窗口 `status = "exceeded"` 或 `percent >= switchAtPercent`（默认 100）的订阅直接剔除，即使它某条线路的相似度排名很靠前；
+- 快照新鲜（默认 10 分钟）且 `proactive` 开启时，任何窗口 `status = "exceeded"` 或 `percent >= switchAtPercent`（默认 100）的订阅直接剔除，即使它某条线路的相似度排名很靠前；窗口的 `resetsAt` 已过去时视为历史读数（可能只是快照尚未刷新），不据此剔除；
 - 被剔除的名额由后面的订阅补位，因此链里列出的都是“现在真能接管”的线路；
 - `when-all-blocked` 余额兜底且该订阅仍有可用余额时例外（GLM 按订阅计费，永不因余额放行）；
 - 快照过期时只信任“已超限且重置时间仍在未来”的窗口：这种订阅仍剔除；重置时间已过或未知则放行，避免旧读数误删已恢复的订阅。快照缺失时不做判断；此时派发阶段仍会按 R3 跳过。
@@ -205,7 +206,7 @@ DeepSeek 是充值制账户：实际模型线路是 `deepseek-official`，账户
 | 30 | 同家族 | 同系列但档位不同 |
 | 40 | 其他 | 最后的合法候选 |
 
-排序键依次是：**免费**（模型 id 带 `free` 词元，例如 `:free`、`free-model`）→ 相似度分数 → 服务商优先级（`opencode-go` → `command-code` → `glm` → `zai-coding-cn` → `zai` → `bigmodel` → `kimi-coding` → `minimax` → `minimax-cn`）→ 路由键。免费只是排序偏好，不绕过额度、健康、能力或白名单过滤；一个订阅只有一条线路时，该订阅会优先贡献它的免费模型。
+排序键依次是：**免费**（模型 id 带 `free` 词元，例如 `:free`、`free-model`）→ 相似度分数 → 服务商优先级（`opencode-go` → `command-code` → `commandcode` → `glm` → `zai-coding-cn` → `zai` → `bigmodel` → `kimi-coding` → `minimax` → `minimax-cn`）→ 路由键。免费只是排序偏好，不绕过额度、健康、能力或白名单过滤；一个订阅只有一条线路时，该订阅会优先贡献它的免费模型。
 
 一个订阅只保留排名最高的一条线路：比较的是该订阅下的所有模型，而不是适配器目录里的第一条，因此长目录不会把同名或同档位模型藏在后面。排序后先剔除额度或钱包不足的订阅（§4.2.2、§4.2.3），再保留最多 4 条；空出的名额由后面的订阅补位。
 
@@ -514,7 +515,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**703 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 新增 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例；测试文件按主题拆分后用例数不变，新增的还有各生成文件的「是否最新」校验、同订阅取最佳模型、免费模型优先以及瞬时错误/空响应/上下文超限切换的回归用例）。
+`node test/run.mjs`：**704 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 新增 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例；测试文件按主题拆分后用例数不变，新增的还有各生成文件的「是否最新」校验、同订阅取最佳模型、免费模型优先以及瞬时错误/空响应/上下文超限切换的回归用例）。
 
 覆盖：
 
@@ -543,7 +544,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
-在原有 272 个用例之上新增两个独立套件（共 69 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 359 个；当前完整套件为 703 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例与 Kimi Code / MiniMax）：
+在原有 272 个用例之上新增两个独立套件（共 69 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 359 个；当前完整套件为 704 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例与 Kimi Code / MiniMax）：
 
 - `test/failover-edge-{chain,health,stream}.test.mjs`（60 个：chain 29 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因。
 - `test/failover-health-{backoff,state}.test.mjs`（27 个：backoff 15 / state 12）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
@@ -708,7 +709,7 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
 - [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
 - [x] 多对话并发：路由与选型按会话隔离，健康按订阅共享，在途手选不会被晚到的切换覆盖；多会话使用不同模型时标记改为「使用中」并列出各自路由；
-- [x] 703 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax）；
+- [x] 704 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

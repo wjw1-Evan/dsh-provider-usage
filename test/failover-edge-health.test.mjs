@@ -302,6 +302,11 @@ test("edge: synchronous throws from the caller and the fallback dispatcher are r
 	});
 	const syncDispatchChunks = await syncDispatch.run(requestOf(), { throw: codedError("QUOTA", "first") });
 	assert.deepEqual(routes(syncDispatch), ["p2/m2", "p3/m3"]);
+	assert.deepEqual(
+		syncDispatch.failover.getStatus().chain.map((route) => route.provider),
+		["p3"],
+		"a route that just entered cooldown leaves the published candidate chain"
+	);
 	assert.match(JSON.stringify(syncDispatchChunks), /fallback:p3\/m3/);
 });
 
@@ -468,7 +473,7 @@ test("edge: a transient model-info failure is retried after the retry TTL", asyn
 	let resolutions = 0;
 	const h = harness({
 		config: { ...BASE, failoverProactive: true, failoverChain: [P2, P3] },
-		snapshot: snapshotOf([{ id: "p1", status: "ok", windows: [windowOf(100)] }]),
+		snapshot: snapshotOf([{ id: "p1", status: "ok", windows: [windowOf(100, T0 + 3_600_000)] }]),
 		resolveModelInfo(provider) {
 			resolutions += 1;
 			if (provider === "p2" && available) return { inputModalities: ["text"] };

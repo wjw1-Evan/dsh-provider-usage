@@ -624,7 +624,7 @@ test("edge: probe verdicts across several models stay conservative", async () =>
 		assert.deepEqual(probes.map((call) => call.model), [entry.model], entry.model + " is probed once");
 		assert.equal(real[0]?.provider, entry.real, entry.model + " uses the expected route");
 		assert.equal(
-			h.failover.getStatus().health.some((record) => record.provider === "commandcode"),
+			h.failover.getStatus().health.some((record) => record.provider === "command-code"),
 			entry.health,
 			entry.model + " health verdict"
 		);
@@ -715,6 +715,15 @@ test("edge: chain quota filtering uses proactive switching and trusts stale exha
 	resetPassed.state.clock = T0 + 11 * 60_000;
 	await resetPassed.run(request, { chunks: [{ type: "text-delta", text: "primary" }] });
 	assert.equal(hasGlm(resetPassed), true, "a stale window whose reset already passed is history, not a block");
+
+	const freshPastReset = harness({
+		config: { failoverEnabled: true },
+		providers,
+		models,
+		snapshot: exceeded(T0, T0 - 1_000)
+	});
+	await freshPastReset.run(request, { chunks: [{ type: "text-delta", text: "primary" }] });
+	assert.equal(hasGlm(freshPastReset), true, "a fresh snapshot whose window reset already passed does not block either");
 
 	const passive = harness({
 		config: { failoverEnabled: true, failoverProactive: false },
