@@ -48,8 +48,9 @@ test("apply registers the sidebar widget and the Plugins-panel config page", () 
 	assert.ok(locales[0].tables.zh["cfg.invite.copy"]);
 	assert.ok(locales[0].tables.en["cfg.invite.copy"]);
 	assert.ok(locales[0].tables.zh["widget.current"] && locales[0].tables.en["widget.current"], "the current-provider badge is localized");
-	assert.ok(locales[0].tables.zh["cfg.failover.currentNow"] && locales[0].tables.en["cfg.failover.currentNow"]);
-	assert.ok(locales[0].tables.zh["cfg.failover.chainEmpty"] && locales[0].tables.en["cfg.failover.chainEmpty"], "the empty-chain hint is localized");
+	assert.ok(locales[0].tables.zh["cfg.failover.next"] && locales[0].tables.en["cfg.failover.next"], "the next-target label is localized");
+	assert.ok(locales[0].tables.zh["widget.failover.next"] && locales[0].tables.en["widget.failover.next"], "the widget's next-target line is localized");
+	assert.ok(locales[0].tables.zh["widget.failover.current"] && locales[0].tables.en["widget.failover.current"], "the widget's current-model line is localized");
 	assert.ok(locales[0].tables.zh["cfg.failover.partial"] && locales[0].tables.en["cfg.failover.partial"], "the stale-runtime hint is localized");
 	assert.ok(locales[0].tables.zh["cfg.failover.statusUnavailable"] && locales[0].tables.en["cfg.failover.statusUnavailable"], "the status-unavailable hint is localized");
 

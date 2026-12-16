@@ -167,6 +167,7 @@ test("the master switch off passes requests through without switching or recordi
 test("model description and automatic chain rank affinity, exclude the same subscription, and cap the list", () => {
 	assert.deepEqual(describeModel("deepseek/deepseek-v4.1-flash"), {
 		base: "deepseek-v4.1-flash",
+		identity: "deepseek-v4.1-flash",
 		tier: "flash",
 		family: "deepseek"
 	});
@@ -193,7 +194,7 @@ test("model description and automatic chain rank affinity, exclude the same subs
 	assert.deepEqual(glm, [{ provider: "p2", model: "x-flash" }], "all GLM aliases share one subscription");
 });
 
-test("automatic chains put free models first, even within one subscription", () => {
+test("automatic chains prefer an exact model match, then free models", () => {
 	const resolved = { provider: "opencode-go", model: "deepseek-v4.1-flash" };
 	const chain = autoChainFor([
 		{ provider: "paid", model: "deepseek-v4.1-flash" },
@@ -202,8 +203,8 @@ test("automatic chains put free models first, even within one subscription", () 
 	], resolved);
 	assert.deepEqual(
 		chain.map((route) => route.provider),
-		["free", "paid", "other"],
-		"a free route beats a closer paid one"
+		["paid", "free", "other"],
+		"the same model name wins, then the free route before an unrelated paid one"
 	);
 
 	const gateway = autoChainFor([
@@ -213,10 +214,10 @@ test("automatic chains put free models first, even within one subscription", () 
 	assert.deepEqual(
 		gateway,
 		[
-			{ provider: "gateway", model: "experimental:free" },
-			{ provider: "gateway", model: "deepseek-v4.1-flash" }
+			{ provider: "gateway", model: "deepseek-v4.1-flash" },
+			{ provider: "gateway", model: "experimental:free" }
 		],
-		"a subscription contributes its free model first and keeps its paid sibling as the fallback"
+		"a subscription keeps its exact match first and its free model as the fallback"
 	);
 
 	assert.equal(isFreeModel("stealth/crux-alpha:free"), true);

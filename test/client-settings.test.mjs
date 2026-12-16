@@ -62,13 +62,8 @@ test("the settings page renders failover status with its master switch", () => {
 	};
 	const status = {
 		enabled: true,
-		auto: true,
+		next: { provider: "p2", model: "m2" },
 		chain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3", usage: "glm" }],
-		balancePolicy: "never",
-		current: { provider: "p3", model: "m3", usage: "glm", at: "2026-12-03T10:00:00.000Z" },
-		health: [{ provider: "glm", code: "QUOTA", source: "error", strikes: 1, blocked: true, halfOpen: false, blockedUntil: "2026-12-04T00:00:00.000Z", probeUntil: null, lastFailureAt: "2026-12-03T10:00:00.000Z", message: "quota" }],
-		active: [],
-		lastDecision: null,
 		lastError: null
 	};
 	// Slots: state, form, busy, message, draggingId, usage, failover.
@@ -86,14 +81,11 @@ test("the settings page renders failover status with its master switch", () => {
 	assert.match(tree, /cfg\.failover\.autoBadge/);
 	assert.match(tree, /cfg\.failover\.turnOff/, "the switch can turn failover off");
 	assert.doesNotMatch(tree, /cfg\.failover\.runtimeOff/, "an enabled switch does not claim the runtime is missing");
-	assert.match(tree, /cfg\.failover\.chain/);
-	assert.match(tree, /1\. p2\/m2/, "automatic candidates are listed as text");
-	assert.match(tree, /2\. p3\/m3/);
-	assert.match(tree, /cfg\.failover\.currentNow/, "the provider currently in use is shown");
-	assert.match(tree, /p3\/m3/, "the current route names the provider and model");
-	assert.doesNotMatch(tree, /"value":"p2"/, "the chain is not an editable input");
-	assert.match(tree, /QUOTA/, "live health is shown next to the chain");
-	assert.match(tree, /cfg\.failover\.reset/, "the health reset control is available");
+	assert.match(tree, /cfg\.failover\.next/, "the single next target is labelled");
+	assert.match(tree, /p2\/m2/, "the next target names the provider and model");
+	assert.doesNotMatch(tree, /p3\/m3/, "the rest of the ranked routes are not listed");
+	assert.doesNotMatch(tree, /cfg\.failover\.chain|cfg\.failover\.health|cfg\.failover\.reset/, "the chain, health and reset controls are gone");
+	assert.doesNotMatch(tree, /QUOTA/, "provider health details are no longer rendered");
 
 	// Turning the switch off persists in the descriptor value and renders the
 	// off badge plus the explanation, not the misleading "runtime missing" line.
@@ -104,7 +96,7 @@ test("the settings page renders failover status with its master switch", () => {
 	react.seed(3, null);
 	react.seed(4, null);
 	react.seed(5, { phase: "idle", data: null, error: null });
-	react.seed(6, { phase: "ready", data: { ...status, enabled: false, current: null }, error: null, at: Date.now() });
+	react.seed(6, { phase: "ready", data: { ...status, enabled: false, next: null }, error: null, at: Date.now() });
 	const offTree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
 	assert.match(offTree, /cfg\.failover\.offBadge/, "the card shows the off state");
 	assert.match(offTree, /cfg\.failover\.turnOn/, "the switch can turn failover back on");
@@ -112,7 +104,7 @@ test("the settings page renders failover status with its master switch", () => {
 	assert.doesNotMatch(offTree, /cfg\.failover\.runtimeOff/, "a user-off state is not reported as a missing runtime");
 });
 
-test("the settings page counts every conversation that is on a fallback", () => {
+test("the settings page shows one next target even when several conversations are live", () => {
 	const exports = loadExports();
 	const value = {
 		failoverEnabled: true,
@@ -126,17 +118,18 @@ test("the settings page counts every conversation that is on a fallback", () => 
 	};
 	const status = {
 		enabled: true,
-		auto: true,
+		next: { provider: "p2", model: "m2", usage: "glm" },
 		chain: [{ provider: "p2", model: "m2" }],
-		balancePolicy: "never",
 		current: { provider: "p2", model: "m2" },
-		health: [],
+		currentSessions: [
+			{ sessionId: "chat-a", provider: "p2", model: "m2", usage: "glm", running: true, at: "2026-12-11T07:00:00.000Z" },
+			{ sessionId: "chat-b", provider: "p2", model: "m2", usage: "glm", running: false, at: "2026-12-11T06:59:00.000Z" }
+		],
 		active: [
 			{ sessionId: "chat-a", primary: { provider: "p1", model: "m1" }, active: { provider: "p2", model: "m2" }, reason: "quota", synced: true },
-			{ sessionId: "chat-b", primary: { provider: "p3", model: "m3" }, active: { provider: "p2", model: "m2" }, reason: "auth", synced: true },
-			{ sessionId: "chat-c", primary: { provider: "p1", model: "m1" }, active: null, reason: "recovered", synced: false }
+			{ sessionId: "chat-b", primary: { provider: "p3", model: "m3" }, active: { provider: "p2", model: "m2" }, reason: "auth", synced: true }
 		],
-		lastDecision: null,
+		lastDecision: { from: { provider: "p1", model: "m1" }, to: { provider: "p2", model: "m2" }, reason: "quota" },
 		lastError: null
 	};
 	react.reset();
@@ -148,12 +141,13 @@ test("the settings page counts every conversation that is on a fallback", () => 
 	react.seed(5, { phase: "idle", data: null, error: null });
 	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
 	const tree = JSON.stringify(exports.SettingsPage({ t: (key, params) => (params ? key + JSON.stringify(params) : key) }));
-	assert.match(tree, /cfg\.failover\.activeManyNow/, "every conversation on a fallback is reported together");
-	assert.match(tree, /p2\/m2, p2\/m2/, "only the two conversations on a fallback are listed");
-	assert.doesNotMatch(tree, /cfg\.failover\.activeNow/, "a single-session line would hide the second conversation");
+	assert.match(tree, /cfg\.failover\.next/, "the single next target is shown");
+	assert.match(tree, /p2\/m2/, "the target names the provider and model");
+	assert.match(tree, /cfg\.failover\.current/, "the model in use right now is shown too");
+	assert.doesNotMatch(tree, /cfg\.failover\.active/, "per-session fallback routes are no longer reported");
 });
 
-test("the settings page lists every live model instead of one current route", () => {
+test("the settings page derives the next target from an older host's chain", () => {
 	const exports = loadExports();
 	const value = {
 		failoverEnabled: true,
@@ -167,17 +161,7 @@ test("the settings page lists every live model instead of one current route", ()
 	};
 	const status = {
 		enabled: true,
-		auto: true,
-		chain: [],
-		balancePolicy: "never",
-		current: { provider: "p1", model: "m1" },
-		currentSessions: [
-			{ sessionId: "chat-a", provider: "p1", model: "m1", usage: "p1", running: true, at: "2026-12-11T07:00:00.000Z" },
-			{ sessionId: "chat-b", provider: "p3", model: "m3", usage: "p3", running: false, at: "2026-12-11T06:59:00.000Z" }
-		],
-		health: [],
-		active: [],
-		lastDecision: null,
+		chain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }],
 		lastError: null
 	};
 	react.reset();
@@ -189,9 +173,9 @@ test("the settings page lists every live model instead of one current route", ()
 	react.seed(5, { phase: "idle", data: null, error: null });
 	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
 	const tree = JSON.stringify(exports.SettingsPage({ t: (key, params) => (params ? key + JSON.stringify(params) : key) }));
-	assert.match(tree, /cfg\.failover\.currentManyNow/, "both conversations are reported");
-	assert.match(tree, /p1\/m1, p3\/m3/, "every live route is named");
-	assert.doesNotMatch(tree, /cfg\.failover\.currentNow/, "the single-current line would hide the second conversation");
+	assert.match(tree, /cfg\.failover\.next/, "an older host's chain still yields a next target");
+	assert.match(tree, /p2\/m2/, "the first chain entry is the target");
+	assert.doesNotMatch(tree, /p3\/m3/, "the rest of the chain stays hidden");
 });
 
 test("the settings page degrades gracefully when the host status route fails", () => {
@@ -224,21 +208,20 @@ test("the settings page degrades gracefully when the host status route fails", (
 
 	// A new client talking to an older host half only receives the reduced
 	// usage snapshot. It must not surface the raw internal error, and it must
-	// not pretend the candidate chain is empty.
+	// not pretend the next target is known.
 	const staleTree = render({ enabled: false });
 	assert.match(staleTree, /cfg\.failover\.partial/, "a reduced snapshot asks for a restart");
 	assert.match(staleTree, /cfg\.failover\.turnOff/, "the master switch remains usable");
 	assert.doesNotMatch(staleTree, /cfg\.failover\.runtimeOff/, "a reduced snapshot is not misreported as off");
 	assert.doesNotMatch(staleTree, /cfg\.failover\.statusUnavailable/, "the fallback answers without the unavailable notice");
 	assert.doesNotMatch(staleTree, /cannot get property/, "no internal error text leaks into the UI");
-	assert.doesNotMatch(staleTree, /cfg\.failover\.chain/, "an incomplete snapshot does not render a misleading empty chain");
-	assert.doesNotMatch(staleTree, /cfg\.failover\.health/, "an incomplete snapshot does not render empty health");
+	assert.doesNotMatch(staleTree, /cfg\.failover\.next/, "an incomplete snapshot does not name a target it cannot know");
 
 	const partialTree = render({ enabled: true });
 	assert.match(partialTree, /cfg\.failover\.partial/, "an incomplete but enabled snapshot asks for a restart");
 	assert.doesNotMatch(partialTree, /cfg\.failover\.runtimeOff/, "an enabled snapshot is not reported as off");
 	assert.doesNotMatch(partialTree, /cfg\.failover\.statusUnavailable/, "the fallback answers without the unavailable notice");
-	assert.doesNotMatch(partialTree, /cfg\.failover\.chain/, "the chain stays hidden until the full snapshot arrives");
+	assert.doesNotMatch(partialTree, /cfg\.failover\.next/, "the target stays hidden until the full snapshot arrives");
 
 	// With no fallback either, the card still must not echo the host's internal
 	// inject error anywhere in the rendered tree.

@@ -197,6 +197,11 @@ test("edge: auto discovery is cached, skips failed model lists and accepts objec
 	assert.equal(h.counters.listModels, 3);
 	assert.equal(h.failover.getStatus().auto, true);
 	assert.deepEqual(h.failover.getStatus().chain.map((route) => route.provider + "/" + route.model), ["a/ma", "c/mc"]);
+	assert.deepEqual(
+		[h.failover.getStatus().next.provider, h.failover.getStatus().next.model],
+		["c", "mc"],
+		"the next target skips the route the live conversation is already on"
+	);
 
 	await h.run(requestOf("p1", "m1", { sessionId: "discover-2" }), { throw: quotaError() });
 	assert.equal(h.counters.listProviders, 1, "discovery is cached for 30 seconds");

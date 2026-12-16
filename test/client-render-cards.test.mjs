@@ -181,9 +181,8 @@ test("an unavailable provider greys out its logo while usable providers keep the
 	assert.match(logos[3].props.className, /dpu-logo-muted/, "a disabled provider is greyed out");
 });
 
-test("the widget header line reports blocked, active and recovered failover states", () => {
+test("the widget header line names the next switch target", () => {
 	const exports = loadExports();
-	const health = [{ provider: "glm", code: "QUOTA", blocked: true, blockedUntil: "2026-12-04T00:00:00.000Z", strikes: 1, message: "quota" }];
 	const render = (failover) => {
 		react.reset();
 		react.seed(0, { providers: [], defaultProvider: "auto", failover });
@@ -204,84 +203,52 @@ test("the widget header line reports blocked, active and recovered failover stat
 		return footer;
 	};
 
-	const chain = [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }];
-	const blocked = render({ enabled: true, chain, health, active: [], lastDecision: null });
-	assert.match(JSON.stringify(blocked), /widget\.failover\.blocked/);
-	assert.match(blocked.props.text, /widget\.failover\.blocked/, "the one-line status stays on the header");
-	assert.match(blocked.props.detail, /glm · QUOTA/, "the popover explains the blocked candidate");
-	assert.match(blocked.props.detail, /widget\.failover\.detail\.chain\{"n":2\}/, "every candidate is listed");
+	const direct = render({ enabled: true, next: { provider: "p2", model: "m2" } });
+	assert.equal(direct.props.text, "widget.failover.next{\"to\":\"p2/m2\"}", "the one-line status names one target");
+	assert.equal(direct.props.detail, "widget.failover.nextDetail{\"to\":\"p2/m2\"}", "the popover explains that one target");
 
-	// A live fallback wins over the block count: this session is already on it.
-	const active = render({
-		enabled: true,
-		chain,
-		health,
-		active: [{ sessionId: "s1", primary: chain[0], active: chain[1], reason: "quota", attempts: 1 }],
-		lastDecision: { from: chain[0], to: chain[1], reason: "quota" }
-	});
-	assert.match(JSON.stringify(active), /widget\.failover\.active/);
-	assert.match(JSON.stringify(active), /p3\/m3/);
+	// An older host half only publishes the ordered chain; its first entry is
+	// the same answer, and the rest of the chain is never shown.
+	const legacy = render({ enabled: true, chain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }] });
+	assert.equal(legacy.props.text, "widget.failover.next{\"to\":\"p2/m2\"}");
 
-	// Recovery clears the live fallback; the header must not keep saying "switched".
-	const recovered = render({
+	// The model in use is named first, then the next target.
+	const live = render({
 		enabled: true,
-		chain,
-		health: [],
-		active: [],
-		lastDecision: { from: chain[1], to: chain[0], reason: "recovered" }
+		next: { provider: "p3", model: "m3" },
+		currentSessions: [
+			{ provider: "p1", model: "m1", running: true },
+			{ provider: "p2", model: "m2", running: false }
+		]
 	});
-	assert.match(JSON.stringify(recovered), /widget\.failover\.recovered/);
-	assert.match(JSON.stringify(recovered), /p2\/m2/);
+	assert.equal(
+		live.props.text,
+		"widget.failover.currentMany{\"n\":2,\"routes\":\"p1/m1, p2/m2\"} · widget.failover.next{\"to\":\"p3/m3\"}",
+		"every live model is named before the next target"
+	);
+
+	const none = render({ enabled: true, chain: [] });
+	assert.equal(none.props.text, "widget.failover.none", "an exhausted set says so instead of naming a route");
+	const pending = render({ enabled: true });
+	assert.equal(pending.props.text, "widget.failover.pending", "a reduced snapshot does not claim there is no fallback");
 });
 
-test("the failover detail lists the chain, health, current route and last decision", () => {
+test("the failover detail explains only the next target", () => {
 	const exports = loadExports();
 	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
-	const chain = [
-		{ provider: "p1", model: "m1", usage: "opus" },
-		{ provider: "p2", model: "m2" },
-		{ provider: "p3", model: "m3" },
-		{ provider: "p4", model: "m4" }
-	];
-	const failover = {
-		enabled: true,
-		chain,
-		health: [
-			{ provider: "p2", code: "QUOTA", blocked: true, blockedUntil: "2026-12-05T00:00:00.000Z", strikes: 2 },
-			{ provider: "p3", code: "AUTH", halfOpen: true, strikes: 1 }
-		],
-		current: { provider: "p1", model: "m1", usage: "opus" },
-		active: [{ sessionId: "s1", primary: chain[1], active: chain[2], reason: "quota", attempts: 1 }],
-		lastDecision: { from: chain[1], to: chain[2], reason: "quota", at: "2026-12-04T00:00:00.000Z" },
-		lastError: { provider: "p2", code: "QUOTA", message: "boom" }
-	};
-	const detail = exports.failoverDetail(tt, failover);
-	const lines = detail.split("\n");
-	assert.equal(lines.length, 12, "chain, health, current, active, decision and error lines");
-	assert.equal(lines[0], "widget.failover.detail.chain{\"n\":4}");
-	assert.equal(lines[1], "1. p1/m1widget.failover.detail.usage{\"usage\":\"opus\"}");
-	assert.equal(lines[2], "2. p2/m2");
-	assert.equal(lines[4], "4. p4/m4");
-	assert.equal(lines[5], "widget.failover.detail.health");
-	assert.match(lines[6], /^  p2 · QUOTA · cfg\.failover\.blockedUntil\{/);
-	assert.match(lines[6], /cfg\.failover\.strikes\{"n":2\}$/);
-	assert.match(lines[7], /^  p3 · AUTH · cfg\.failover\.halfOpen/);
-	assert.equal(lines[8], "cfg.failover.currentNow{\"to\":\"p1/m1\"}");
-	assert.equal(lines[9], "cfg.failover.activeNow{\"to\":\"p3/m3\"}");
-	assert.equal(lines[10], "cfg.failover.lastDecision{\"from\":\"p2/m2\",\"to\":\"p3/m3\",\"reason\":\"quota\"}", "an untranslated reason falls back to the machine value");
-	assert.equal(lines[11], "cfg.failover.lastError{\"error\":\"boom\"}");
-	// A usage id equal to the provider adds nothing; only a shared subscription is named.
-	const sameUsage = exports.failoverDetail(tt, {
-		enabled: true,
-		chain: [{ provider: "p1", model: "m1", usage: "p1" }],
-		health: []
-	}).split("\n");
-	assert.equal(sameUsage[1], "1. p1/m1");
-	// Ready states still explain themselves, and disabled/reduced snapshots stay quiet.
-	assert.match(exports.failoverDetail(tt, { enabled: true, chain, health: [] }), /widget\.failover\.detail\.healthy/);
-	assert.equal(exports.failoverDetail(tt, { enabled: false, chain }), "");
-	assert.equal(exports.failoverDetail(tt, { enabled: true }), "widget.failover.detail.unavailable");
-	assert.equal(exports.failoverReasonLabel(tt, "weird"), "weird", "unknown reasons stay readable");
+	assert.equal(
+		exports.failoverDetail(tt, { enabled: true, next: { provider: "p2", model: "m2", usage: "opus" } }),
+		"widget.failover.nextDetail{\"to\":\"p2/m2\"}widget.failover.detail.usage{\"usage\":\"opus\"}",
+		"a shared subscription is named after the target"
+	);
+	assert.equal(
+		exports.failoverDetail(tt, { enabled: true, next: { provider: "p2", model: "m2", usage: "p2" } }),
+		"widget.failover.nextDetail{\"to\":\"p2/m2\"}",
+		"a usage id equal to the provider adds nothing"
+	);
+	assert.equal(exports.failoverDetail(tt, { enabled: true, chain: [] }), "widget.failover.detail.none");
+	assert.equal(exports.failoverDetail(tt, { enabled: true }), "widget.failover.detail.pending");
+	assert.equal(exports.failoverDetail(tt, { enabled: false, next: { provider: "p1", model: "m1" } }), "");
 });
 
 test("the failover badge opens its detail on hover and pins on click", () => {
@@ -355,29 +322,21 @@ test("a tiny non-zero window renders a sliver and a <0.1% label", () => {
 	assert.match(json, /"width":"0%"/, "a 0% window still gets an empty track");
 });
 
-test("the widget header counts several conversations on fallbacks and lists them", () => {
+test("the widget header shows the next target instead of per-session fallback routes", () => {
 	const exports = loadExports();
 	const chain = [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }];
 	const failover = {
 		enabled: true,
-		chain,
-		health: [],
+		next: chain[1],
 		active: [
 			{ sessionId: "session-alpha", primary: chain[0], active: chain[1], reason: "quota", attempts: 1 },
 			{ sessionId: "session-beta", primary: chain[0], active: chain[0], reason: "auth", attempts: 1 }
 		],
-		lastDecision: null
+		lastDecision: { from: chain[0], to: chain[1], reason: "quota" }
 	};
 	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
-	assert.equal(exports.failoverNotice(tt, failover), "widget.failover.activeMany{\"n\":2}");
-	const lines = exports.failoverDetail(tt, failover).split("\n");
-	assert.equal(lines[4], "widget.failover.detail.active{\"n\":2}");
-	assert.equal(lines[5], "  p3/m3 · widget.failover.detail.session{\"id\":\"session-\"}");
-	assert.equal(lines[6], "  p2/m2 · widget.failover.detail.session{\"id\":\"session-\"}");
-
-	// A single conversation keeps the specific route wording.
-	const single = exports.failoverNotice(tt, { ...failover, active: failover.active.slice(0, 1) });
-	assert.equal(single, "widget.failover.active{\"to\":\"p3/m3\"}");
+	assert.equal(exports.failoverNotice(tt, failover), "widget.failover.next{\"to\":\"p3/m3\"}", "one target regardless of how many sessions moved");
+	assert.equal(exports.failoverDetail(tt, failover), "widget.failover.nextDetail{\"to\":\"p3/m3\"}");
 });
 
 test("several live conversations mark every provider in use, not one current", () => {

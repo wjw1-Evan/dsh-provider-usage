@@ -17,7 +17,8 @@ test("GET /provider-usage/failover exposes automatic zero-config status", async 
 	assert.equal(res.body.available, true);
 	assert.equal(res.body.status.enabled, true);
 	assert.equal(res.body.status.auto, true, "failover runs without a configured chain");
-	assert.deepEqual(res.body.status.chain, [], "no candidate is frozen before the first request");
+	assert.deepEqual(res.body.status.chain, [], "no route is frozen before the first request");
+	assert.equal(res.body.status.next, null, "no next target before the first request");
 	assert.equal(res.body.status.current, null, "no foreground request has run yet");
 	assert.deepEqual(res.body.status.health, []);
 	assert.equal(Object.hasOwn(res.body, "catalog"), false, "the route no longer serves an editable catalog");
@@ -91,13 +92,14 @@ test("the command reports and resets failover state", async () => {
 	const details = await command.handler({ rawInput: " failover " });
 	assert.equal(details.kind, "success");
 	assert.match(details.text, /自动切换: 已启用/);
-	assert.match(details.text, /余额回退策略: 从不使用余额/, "the policy is named in the user's language, not as a machine value");
-	assert.match(details.text, /候选链:/);
-	assert.match(details.text, /（首次请求时自动发现）/, "the automatic chain is announced before the first request");
+	assert.match(details.text, /余额策略: 从不使用余额/, "the policy is named in the user's language, not as a machine value");
+	assert.match(details.text, /下一个切换目标:/);
+	assert.match(details.text, /暂无可用线路（首次请求后确定）/, "the target is announced as pending before the first request");
+	assert.doesNotMatch(details.text, /候选|备用路由|健康状态/, "only the next target is reported");
 
 	const reset = await command.handler({ rawInput: "failover   reset" });
 	assert.equal(reset.kind, "success");
-	assert.equal(reset.text, "自动切换健康状态已重置。");
+	assert.equal(reset.text, "自动切换状态已重置。");
 });
 
 test("pi-ai provider ids map to usage subscriptions by their fixed endpoint", () => {

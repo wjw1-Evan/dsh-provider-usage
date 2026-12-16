@@ -400,21 +400,33 @@ test("malformed failover records never crash the widget notices", () => {
 	};
 	const clean = exports.normalizeFailover(dirty);
 	assert.equal(clean.enabled, true);
-	assert.deepEqual(clean.chain, [{ provider: "glm", model: "glm-5" }]);
-	assert.deepEqual(clean.health.map((record) => record.provider), ["glm"]);
-	assert.deepEqual(clean.active, [{ sessionId: "", primary: null, active: { provider: "glm", model: "glm-5" }, reason: "", attempts: 0 }]);
+	assert.deepEqual(clean.next, { provider: "glm", model: "glm-5" }, "the first usable chain entry becomes the next target");
+	assert.equal(clean.complete, true);
+	assert.equal("chain" in clean, false, "the ranked chain does not leak into the UI state");
+	assert.equal("health" in clean, false);
+	assert.equal("active" in clean, false);
+	assert.equal("lastDecision" in clean, false);
 	assert.equal(clean.current.model, "glm-5");
-	assert.equal(clean.lastDecision.to, null);
 	assert.equal(clean.lastError.message, "boom");
 	assert.equal(exports.normalizeFailover(null), null);
 	assert.equal(exports.normalizeFailover([]), null);
 	assert.equal(exports.normalizeFailover({ enabled: "yes" }).enabled, false);
-	// Reduced snapshots (older host) stay partial: no chain/health arrays appear.
+	// Reduced snapshots (older host) stay partial instead of claiming there is
+	// no fallback.
 	const partial = exports.normalizeFailover({ enabled: true, current: { provider: "a", model: "b" } });
-	assert.equal("chain" in partial, false);
-	assert.equal("health" in partial, false);
-	assert.match(exports.failoverNotice(tt, dirty), /^widget\.failover\./);
-	assert.match(exports.failoverDetail(tt, dirty), /glm · QUOTA/);
+	assert.equal(partial.complete, false);
+	assert.equal(partial.next, null);
+	assert.match(exports.failoverNotice(tt, partial), /widget\.failover\.pending$/);
+	assert.equal(
+		exports.failoverNotice(tt, dirty),
+		"widget.failover.current{\"to\":\"glm/glm-5\"} · widget.failover.next{\"to\":\"glm/glm-5\"}",
+		"the line names the model in use and the next target"
+	);
+	assert.match(
+		exports.failoverDetail(tt, dirty),
+		/^widget\.failover\.current\{"to":"glm\/glm-5"\}\nwidget\.failover\.nextDetail/,
+		"the popover explains the current model and the next target"
+	);
 	assert.equal(exports.failoverDetail(tt, null), "");
 	assert.equal(exports.failoverNotice(tt, null), "");
 	// The widget itself renders such a document without throwing.
