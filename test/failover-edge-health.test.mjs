@@ -11,6 +11,7 @@ import {
 	AUTH_FAILURE_CODES,
 	FAILOVER_DEFAULTS,
 	MAX_AUTH_COOLDOWN_MS,
+	MAX_SAME_ROUTE_RETRIES,
 	MODEL_INFO_RETRY_MS,
 	MODEL_INFO_TTL_MS,
 	installFailover,
@@ -25,6 +26,7 @@ const P2 = { provider: "p2", model: "m2" };
 const P3 = { provider: "p3", model: "m3" };
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [P2, P3],
 	failoverProactive: false,
 	failoverCooldownMs: 60_000
@@ -172,6 +174,10 @@ test("edge: normalization clamps every numeric range and dedupes codes", () => {
 		failoverProbeTtlMs: 60 * 60_000,
 		failoverStrikeResetMs: -1,
 		failoverUsageMaxAgeMs: 99 * 24 * 60 * 60_000,
+		failoverRetrySameRoute: 9,
+		failoverRetryDelayMs: -1,
+		failoverRetryMaxDelayMs: 99 * 60_000,
+		failoverUsageAliases: { "My-GW": "GLM" },
 		failoverOnCodes: [" quota ", "quota", "Account_Quota", 42, ""],
 		failoverChain: [{ provider: " a ", model: " m ", usage: " acct " }, { provider: "a", model: "m" }],
 		failoverBalancePolicy: "when-all-blocked"
@@ -186,6 +192,11 @@ test("edge: normalization clamps every numeric range and dedupes codes", () => {
 	assert.equal(config.probeTtlMs, 30 * 60_000);
 	assert.equal(config.strikeResetMs, 0);
 	assert.equal(config.usageMaxAgeMs, 24 * 60 * 60_000);
+	assert.equal(config.retrySameRoute, MAX_SAME_ROUTE_RETRIES);
+	assert.equal(MAX_SAME_ROUTE_RETRIES, 3);
+	assert.equal(config.retryDelayMs, 0);
+	assert.equal(config.retryMaxDelayMs, 5 * 60_000);
+	assert.equal(config.usageAliases["my-gw"], "glm", "alias keys and values share the lower-case identity namespace");
 	assert.deepEqual(config.onCodes, ["QUOTA", "ACCOUNT_QUOTA"]);
 	assert.deepEqual(config.chain, [{ provider: "a", model: "m", usage: "acct" }]);
 	assert.equal(config.balancePolicy, "when-all-blocked");

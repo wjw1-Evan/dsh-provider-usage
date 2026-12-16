@@ -84,6 +84,7 @@ function harness(options = {}) {
 		getUsageSnapshot: () => options.snapshot ?? null,
 		refreshUsage: options.refreshUsage ?? null,
 		healthStore: options.healthStore ?? null,
+		accountGate: options.accountGate ?? null,
 		logger: ctx.logger,
 		now: () => state.clock
 	});
@@ -103,6 +104,7 @@ function harness(options = {}) {
 
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [{ provider: "command-code", model: "cc" }],
 	failoverProactive: true,
 	failoverCooldownMs: 60_000
@@ -249,4 +251,36 @@ test("a first-party balance block survives a restart through the health store", 
 	});
 	assert.deepEqual(h.calls, [{ provider: "p2", model: "m2" }], "the restored block routes around the account right away");
 	assert.equal(JSON.stringify(chunks).includes("BAD"), false);
+});
+
+test("a balance route still obeys the account wallet gate", async () => {
+	let blocked = false;
+	const h = harness({
+		config: { ...BASE, failoverBalancePolicy: "when-all-blocked", failoverChain: [{ provider: "p2", model: "m2" }] },
+		snapshot: snapshotOf([{ id: "p2", status: "ok", windows: [windowOf(100)], balance: { amount: 10 } }]),
+		accountGate: { blocked: () => blocked, refresh: () => Promise.resolve() }
+	});
+	const request = { provider: "p1", model: "m1", sessionId: "balance-gate", messages: [] };
+	await h.run(request, { throw: Object.assign(new Error("p1 quota"), { code: "QUOTA" }) });
+	assert.deepEqual(h.calls, [{ provider: "p2", model: "m2" }], "the balance route is used while the wallet is usable");
+	assert.equal(h.failover.getStatus().active[0].active.provider, "p2");
+
+	blocked = true;
+	const before = h.calls.length;
+	const chunks = await h.run(request, { chunks: [{ type: "text-delta", text: "primary-only" }] });
+	assert.equal(h.calls.length, before, "an empty wallet is not dispatched as a balance route");
+	assert.match(JSON.stringify(chunks), /primary-only/);
+});
+
+test("the balance pass does not replay a route that already failed normally", async () => {
+	const h = harness({
+		config: { ...BASE, failoverBalancePolicy: "when-all-blocked", failoverChain: [{ provider: "p2", model: "m2" }] },
+		snapshot: snapshotOf([{ id: "p2", status: "ok", windows: [windowOf(10)], balance: { amount: 10 } }]),
+		plans: new Map([["p2::m2", { throw: Object.assign(new Error("p2 quota"), { code: "QUOTA" }) }]])
+	});
+	await h.run(
+		{ provider: "p1", model: "m1", sessionId: "balance-replay", messages: [] },
+		{ throw: Object.assign(new Error("p1 quota"), { code: "QUOTA" }) }
+	);
+	assert.deepEqual(h.calls, [{ provider: "p2", model: "m2" }], "the failed route is not dispatched twice");
 });

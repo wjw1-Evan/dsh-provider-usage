@@ -120,6 +120,7 @@ function harness(options = {}) {
 
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }],
 	failoverProactive: false,
 	failoverCooldownMs: 0
@@ -234,6 +235,23 @@ test("turning failoverSyncSelection off restores the old silent behavior", async
 	assert.ok(json(chunks).includes("fallback:p2/m2"));
 	assert.equal(h.selections("silent").length, 0);
 	assert.equal(h.failover.getStatus().active[0].synced, false);
+});
+
+test("a synced fallback does not bypass the provider allowlist", async () => {
+	const config = { ...BASE };
+	const h = harness({ config });
+	await h.run(quotaRequest("allow"), { throw: quotaError() });
+	assert.deepEqual(h.selections("allow").map((entry) => entry.data), [{ provider: "p2", model: "m2" }]);
+
+	// Narrow the allowlist while the next step resolves on the engine's own
+	// synced fallback: it is automatic, so it must not be exempt like a user pick.
+	config.failoverAllowedProviders = ["p3"];
+	const chunks = await h.run(quotaRequest("allow", { provider: "p2", model: "m2" }));
+	assert.ok(json(chunks).includes("fallback:p3/m3"), "the disallowed synced route is skipped");
+	assert.deepEqual(
+		h.selections("allow").map((entry) => entry.data).at(-1),
+		{ provider: "p3", model: "m3" }
+	);
 });
 
 test("a failing write-back never breaks the request", async () => {

@@ -13,7 +13,7 @@
 
 - 请求发出前，如果当前订阅的 5 小时 / 周 / 月窗口已耗尽，插件直接换一个可用服务商；
 - 请求已经发出，但服务商返回 `QUOTA` / `ACCOUNT_QUOTA` / 鉴权失败（`AUTH`、`MISSING_CREDENTIAL`、`INVALID_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`），且这一次尝试还没有产生任何可见输出，插件记录该订阅不可用，换下一个候选并重放请求；
-- 同一条件（还没有可见输出）下遇到可重试的异常也会换候选：限流 `RATE_LIMIT`、5xx `SERVER`、`TIMEOUT`、断流 `TRANSPORT`、模型后端暂不可用 `MODEL_BACKEND_ERROR`（`model_backend_error: The model is temporarily unavailable`）、空响应 `EMPTY_RESPONSE`、上下文超限 `CONTEXT_WINDOW_EXCEEDED`，以及路由本身不可用（`NO_ADAPTER`、`UNKNOWN_MODEL`）。瞬时错误只冷却 60 秒；空响应、上下文超限和路由不可用只换线路，不写健康记录；
+- 同一条件（还没有可见输出）下遇到可重试的异常时，先在**原线路**上做有限重试（默认 1 次，见 §5.4），仍失败才换候选：限流 `RATE_LIMIT`、5xx `SERVER`、`TIMEOUT`、断流 `TRANSPORT`、模型后端暂不可用 `MODEL_BACKEND_ERROR`（`model_backend_error: The model is temporarily unavailable`）、空响应 `EMPTY_RESPONSE`、上下文超限 `CONTEXT_WINDOW_EXCEEDED`，以及路由本身不可用（`NO_ADAPTER`、`UNKNOWN_MODEL`）。同线路重试保留上游提示缓存；切换后的瞬时错误只冷却 60 秒，空响应、上下文超限和路由不可用只换线路，不写健康记录；
 - 候选不是写死的：插件从已安装的 LLM adapter 枚举服务商和模型，按“与主模型最接近”自动排序，每个请求冻结一次顺序；
 - 失败的服务商进入冷却，冷却期内不再尝试；冷却结束后半开放行一个请求探测，成功即恢复；
 - 不弹出任何配置向导。设置页有一枚总开关和只读状态，可选的 `failoverAllowedProviders` 配置字段限定哪些服务商可以接管；诊断接口只支持重置健康和刷新用量；
@@ -29,7 +29,7 @@
 | 开关 | `failoverEnabled`，默认 `false` | 默认开启；设置页可关闭；另有可选的 `failoverAllowedProviders` 白名单 |
 | 候选链 | 用户在设置页编辑固定链 | 自动发现、自动排序，每个请求冻结 |
 | 设置页 | 开关、链编辑器、阈值、别名、冷却 | 总开关 + 只读状态卡，无链编辑器 |
-| 插件配置 | 16 个 `failover*` 字段 | 插件 Config 暴露 `failoverEnabled`、`failoverAllowedProviders` 与 `failoverSyncSelection`；其余 13 个调优字段（含 `failoverChain`）只在直接调用 `installFailover` 的程序化/测试路径生效，生产配置读不到 |
+| 插件配置 | 16 个 `failover*` 字段 | 插件 Config 暴露 `failoverEnabled`、`failoverAllowedProviders` 与 `failoverSyncSelection`；其余 16 个调优字段（含 `failoverChain`、`failoverRetrySameRoute`）只在直接调用 `installFailover` 的程序化/测试路径生效，生产配置读不到 |
 | 切换层 | `agent/request`（旧方案） | `llm/stream` 传输层 |
 | 状态接口 | 返回候选目录，支持改配置 | 只返回状态，支持 reset / refresh |
 
@@ -172,7 +172,7 @@ llm/stream(request)
 - 空数组 = 不限制，与历史行为一致；
 - 条目写**用量服务商**（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`）或该订阅下的**模型线路**（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、`minimax`、`minimax-cn`）都算命中：额度与凭据按订阅计算，所以 `glm` 与 `zai-coding-cn` 是同一个订阅的两种写法，任写其一即放行同一订阅的所有线路；
 - provider id 只是用户自选的路由键：插件会按固定 endpoint 把已知网关映射到对应订阅（`api.commandcode.ai` → `command-code`，`opencode.ai` → `opencode-go`，`api.z.ai` / `open.bigmodel.cn` → `glm`，DeepSeek 官方域名 → `deepseek-account`，Kimi / MiniMax 域名同理），改名不影响额度、健康、白名单、账户门控和同分优先级；endpoint 映射优先，`commandcode` 这类静态别名只在读不到 endpoint 时兜底；同一个 id 指向两个不同订阅时视为歧义，不猜，直接以 provider id 作为身份；
-- 用户自己在「模型」页选中的路由不受白名单限制（否则关掉白名单反而连主路由都用不了）；
+- 用户自己在「模型」页选中的路由不受白名单限制（否则关掉白名单反而连主路由都用不了）；插件自动切换后写回的线路仍属自动选择，不享受这个例外；
 - 两个命名空间都不认识的 id 会被丢弃；全被丢弃时列表为空，退回“不限制”，避免一个拼写错误让整个功能失效；
 - 归一化在 `readConfig` 和 `installFailover` 内部各做一次，两次都必须保留模型线路 id，否则白名单会在生产链路上被清空而失效（见 `test/failover-route.test.mjs` 的回归用例）。
 
@@ -225,7 +225,7 @@ DeepSeek 是充值制账户：实际模型线路是 `deepseek-official`，账户
 - 请求里有 `tool-addition` / `tool-removal` 块（延迟加载的工具变化）→ 候选必须声明对应的 `toolUpdate`：`addition-only` 能读新增，只有 `in-history` 能读移除。没有声明意味着适配器要求每个请求都带完整工具列表。
 - 以上两条只约束回退候选：主模型是 DSH 按它自己的能力组装请求的那条线路，不因元数据缺失被跳过。
 - 估算 token 超过候选上下文窗口 → 跳过；
-  估算公式：`ceil(字符数 / 4) + 图片数 × 1600 + 4096`；
+  估算公式：`ceil(ASCII 字符数 / 4) + 非 ASCII 字符数 + 图片数 × 1600 + 4096`；中文等 CJK 文本约每字符一个 token，只按 ASCII 的 4 字符/token 估算会低估 2–4 倍，让放不下的候选进入压缩阶段；
 - 有效输出预留（请求的 `maxTokens`，缺省用适配器的 `defaultMaxTokens`）占满整个上下文窗口（`contextWindow - maxTokens <= 0`）→ 跳过；否则切换后会在上下文压缩时报 `leaving no message budget`，也就是 “Cannot switch to … context compaction failed” 的来源；
 - `defaultMaxTokens` 是适配器在请求未给上限时采用的默认值，不是可证明的硬上限：请求显式要求更大的输出时不做过滤，因为元数据无法区分“适配器会截断”和“适配器会接受”；
 - `resolveModelInfo()` 解析失败 → **主模型仍允许**（DSH 已经准备好了），回退候选跳过，避免盲发；
@@ -307,9 +307,22 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 - 每次健康变化（失败、half-open 探测租约、恢复清空、手动重置）立即写入；先写同目录临时文件再 `rename` 原子替换，权限 0600，崩溃不会留下半截 JSON；
 - 启动时在注册 `llm/stream` 监听器之前恢复，所以重启后的第一个请求就会跳过仍在冷却的服务商，而不是先撞一次墙；
 - 恢复时校验 provider 非空、时间戳有限、`strikes` 为 1–10、未来时间不超过 30 天；损坏或手改的条目直接忽略，过期且不在 strike 窗口内的记录按历史丢弃；最多保留 64 条（按 `lastFailureAt` 取最新）；
+- 同一 provider 的重复条目只保留最新一条；半开探测租约最多钳到 `probeTtlMs`，不会因为损坏或时钟偏移的文件把服务商钉在探测状态一周；
 - 读取/写入失败只记一次 warn，绝不阻断请求路由；重置时如果本来没有记录，不创建空文件；
 - 没有 profile 目录（测试、嵌入场景）时行为与之前完全一致，只有进程内冷却。
 - 路由级限制与订阅健康写在同一个文件：记录带 `scope: "route"` 标记，启动时一并恢复。旧版本读到这些条目只会把它们当作未知 provider id，不影响路由。
+
+### 5.4 同线路重试（保缓存）
+
+切换 provider/model 会让上游的提示缓存失效，下一次请求要为整个提示重新计费。因此遇到**可重试的空失败**时，引擎先在原线路上再试一次，而不是立刻换候选：
+
+- 适用错误码：`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`、`MODEL_BACKEND_ERROR`、`EMPTY_RESPONSE`；额度、凭据、上下文超限、路由不可用不在此列（重试不会改变结果）；
+- 默认重试 1 次，退避 400 ms 后翻倍；错误带 `providerRetryAfterMs` 时至少等到该时间，但超过 `retryMaxDelayMs`（默认 5 秒）就不等了，直接切换——让请求阻塞几十秒比一次切换更糟，切换时写入的健康记录仍会尊重该头部；
+- 重试**不消耗** `maxAttempts` 切换预算，也不写健康记录、不更新 `attempts`、不记录切换决策；重试成功就清空健康并正常返回；
+- 重试仍失败才进入原有的切换流程：写健康、把该线路加入 `tried`、选下一个候选；
+- 重试次数由 `failoverRetrySameRoute` 控制（默认 1，上限 3），延迟由 `failoverRetryDelayMs` / `failoverRetryMaxDelayMs` 控制；这三个字段属于内部调优配置，插件 Config 不暴露；
+- `failoverMaxAttempts` 为 0（关闭切换）时也不重试：这个预算表达的是「不要再自动多发请求」，重试同样是多发的请求；
+- 请求被取消或插件被卸载时等待立即结束，不会把请求挂在退避上。
 
 ## 6. 决策规则
 
@@ -372,7 +385,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### R6：预算
 
-默认 `maxAttempts = 3`。预算按请求计，不按会话计。session-title 与主步骤并发时各用各的预算，不会互相消耗。
+默认 `maxAttempts = 3`。预算按请求计，不按会话计。session-title 与主步骤并发时各用各的预算，不会互相消耗。同线路重试（§5.4）不占这个预算，另有独立的小上限。
 
 ### R7：余额兜底
 
@@ -489,8 +502,8 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 | 已经产生工具调用 | 视为非空，不切换 |
 | 用户取消 / signal aborted | 不切换，不记健康 |
 | `CONTEXT_WINDOW_EXCEEDED` | 空尝试时切换到上下文更大的候选（能力过滤先跳过窗口不足的候选），不写健康；所有候选都放不下时返回最后一个失败 |
-| `RATE_LIMIT` / 5xx / `TIMEOUT` / `TRANSPORT` / `MODEL_BACKEND_ERROR` | 空尝试时切换；健康只冷却 60 秒（`retry-after` 更长时按它），不按额度冷却 |
-| 空响应 `EMPTY_RESPONSE` | 空尝试时切换；不写健康，避免把模型质量问题误判成服务商故障 |
+| `RATE_LIMIT` / 5xx / `TIMEOUT` / `TRANSPORT` / `MODEL_BACKEND_ERROR` | 空尝试时先同线路重试（默认 1 次），仍失败才切换；切换后的健康只冷却 60 秒（`retry-after` 更长时按它），不按额度冷却 |
+| 空响应 `EMPTY_RESPONSE` | 空尝试时先同线路重试（默认 1 次），仍失败才换线路；不写健康，避免把模型质量问题误判成服务商故障 |
 | `NO_ADAPTER` / `UNKNOWN_MODEL` | 空尝试时换下一条线路并继续候选；不写健康 |
 | 候选探测失败 | 本次请求跳过并继续探测下一个候选；只有失败码在切换集合内时才写健康并缓存。`EMPTY_RESPONSE`、未识别的失败不缓存、不写健康 |
 | 候选探测超时 / 用户取消 / 流未到 finish 就结束 | 视为未知（不等于通过），直接重放，不阻塞请求 |
@@ -536,7 +549,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### 10.1 单元/集成测试
 
-`node test/run.mjs`：**736 个用例**（选型写回新增 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包新增 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 新增 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例；测试文件按主题拆分后用例数不变，新增的还有各生成文件的「是否最新」校验、同订阅取最佳模型、免费模型优先以及瞬时错误/空响应/上下文超限切换的回归用例）。
+`node test/run.mjs`：**758 个用例**（本批新增 17 个：同线路重试成功不切换、重试耗尽后切换并记健康、额度/凭据不重试、`retry-after` 超上限直接切换、空响应也会重试、零切换预算不加试、重试与半开租约、可见失败归因到真正失败的线路、主线路终态错误、后台请求不写会话状态、无候选成功后的恢复、探测租约不误判订阅、白名单下同步线路不放行、余额线路仍受账户门控且不重复派发、别名为小写身份、CJK 上下文估算、慢速元数据按完成时间缓存、持久化重复记录/探测租约钳位/错误码大小写；此前的用例包括选型写回 `test/failover-sync.test.mjs` 11 个，DeepSeek 账户钱包 `test/deepseek-account.test.mjs` 5 个，Kimi Code 与 MiniMax 的 `test/providers-kimi.test.mjs` 22 个、`test/providers-minimax.test.mjs` 23 个以及宿主路由、两端界面与切换引擎里对应的用例，还有各生成文件的「是否最新」校验、同订阅取最佳模型、免费模型优先以及瞬时错误/空响应/上下文超限切换的回归用例）。
 
 覆盖：
 
@@ -544,6 +557,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 - `describeModel` / `autoChainFor`：完全同名优先、同档位、同家族、排除同服务商和同用量别名、上限 4；
 - 事前窗口耗尽：请求发出前换候选；
 - 空 `QUOTA`：沿显式链 p2 → p3，每条只试一次；
+- 瞬时失败：先在同线路重试一次，成功则不切换、不写健康、不占切换预算；重试耗尽才切换并记健康；`QUOTA` / `AUTH` 不重试；`retry-after` 超过上限时不等待直接切换；`EMPTY_RESPONSE` 同样重试；
 - 可见文本 / aborted / `INVALID_REQUEST` / 未知码：不切换；
 - 预算 1：p2 失败后停，返回 p2 的真实错误；
 - 冷却 0：恢复 primary 并清 active；
@@ -565,7 +579,7 @@ opencode-go / command-code / glm / kimi / minimax / <自定义 usage>
 
 ### 10.1.1 2026-12 补充的边界/健康测试
 
-在原有 272 个用例之上新增两个独立套件（共 69 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 359 个；当前完整套件为 736 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例、Kimi Code / MiniMax 与真实探测覆盖）：
+在原有 272 个用例之上新增两个独立套件（共 69 个用例，均登记进 `test/run.mjs`），加上 §10.1.3 的持久化套件 17 个与 1 个客户端服务商图标用例，该批之后总计 359 个；当前完整套件为 758 个（后续新增健康持久化、并发隔离、当前路由、桌面构建/面板用例、Kimi Code / MiniMax、真实探测、同线路重试与设计复审修复覆盖）：
 
 - `test/failover-edge-{chain,health,stream}.test.mjs`（72 个：chain 41 / health 20 / stream 11）：阈值钳位与脏配置回退；99/100 阈值与 MCP 窗口排除；provider 级 `exceeded`、过期快照、无 `at` 快照；`ACCOUNT_QUOTA` / 自定义 `onCodes` / 未知码；真实鉴权族（`AUTH`、`MISSING_CREDENTIAL`、`ACCOUNT_SIGN_IN_REQUIRED`、`ACCOUNT_TOKEN_INVALID`）的默认切换、30 分钟冷却（上限 1 小时）与可见输出保护；`next()` 与 `llm.stream()` 同步抛错；预算用尽仍记录最后一条失败；零预算；每请求重置 `attempts` 且 sticky replay 不覆盖 `reason`；synthetic 的 `resolved === active` 不产生新决策；不可见 chunk 的缓冲与丢弃顺序；可见失败后保留输出并截断健康消息；aborted / 无 finish；无 sessionId 不粘；internal / 畸形请求透传；重放请求的副本、abort signal、推理档位删除；链冻结；发现缓存 30 秒、单 provider 模型列表失败跳过、对象 id；默认兜底链；usage alias；余额路由的选择、逐请求复验、GLM / OpenCode GO 排除与金额合法性、QUOTA 可绕过而凭证不可；刷新节流与错误记录；坏配置读取器；当前标记的 usage alias 与后台请求隔离；显式链顺序与主路由去重；热更新开关；`agent/request-error` 不会把 fallback 终态失败记到 primary 名下，且下游监听器抛错时健康仍写入；模型元数据正/负缓存 TTL 与过期重试；无候选时强制透传流的成功清健康、失败归因；每个候选在接管前都要通过真实探测（读到 finish 才算通过，失败后继续探测下一个，全部失败时不派发未测试线路）。
 - `test/failover-health-{backoff,state}.test.mjs`（27 个：backoff 15 / state 12）：指数退避与 6 小时封顶、`strikeResetMs` 重置、鉴权冷却取最大、快照重置时间延长；半开探测的租约、并发单放行、失败加倍、成功清零、TTL 过期重领；`agent/request-error` 的 retry/abort/无 provider/禁用/2 秒去重；`resetHealth` 保留 active；`refresh()` 透传；`dispose` 解绑、会话销毁清理、500 会话 LRU 淘汰；冷却窗口内并发失败（含 `agent/request-error`）不叠加 `strikes`，鉴权冷却不因并发失败漂移、额度冷却期间出现鉴权失败则升级；`getStatus()` 形状与 ISO 时间。
@@ -758,7 +772,7 @@ SCENARIOS=s1,s4 node run-matrix.mjs   # 子集
 - [x] 健康状态持久化：profile 原子写、启动恢复校验、64 条上限、读写失败不影响路由；
 - [x] 自动切换写回会话选型：输入框模型跟随实际路由，手选优先，`failoverSyncSelection` 可关闭；
 - [x] 多对话并发：路由与选型按会话隔离，健康按订阅共享，在途手选不会被晚到的切换覆盖；多会话使用不同模型时标记改为「使用中」并列出各自路由；
-- [x] 736 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax）；
+- [x] 758 个用例通过（含边界、健康状态、持久化、选型写回、多对话并发、按会话当前路由、DeepSeek 账户钱包、桌面构建与面板用例、Kimi Code 与 MiniMax、同线路重试与设计复审修复）；
 - [x] 零配置 E2E 通过；
 - [ ] 真实订阅 profile 的破坏性验收（需要真实撞额度，未做）。
 

@@ -79,6 +79,7 @@ function gatedProbeFailure(message = "probe failed") {
 
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }],
 	failoverProactive: false,
 	failoverCooldownMs: MINUTE
@@ -86,6 +87,7 @@ const BASE = {
 
 const ENGINE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [{ provider: "p2", model: "m2" }],
 	failoverProactive: false,
 	failoverCooldownMs: MINUTE,

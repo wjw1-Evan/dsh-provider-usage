@@ -20,6 +20,7 @@ const P2 = { provider: "p2", model: "m2" };
 const P3 = { provider: "p3", model: "m3" };
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [P2, P3],
 	failoverProactive: false,
 	failoverCooldownMs: 60_000
@@ -245,6 +246,179 @@ test("edge: an unfinished stream still reports a transport error when no candida
 	assert.equal(chunks.at(-1).reason.kind, "error");
 	assert.equal(chunks.at(-1).reason.failure.code, "TRANSPORT");
 	assert.equal(h.failover.getStatus().health[0].code, "TRANSPORT");
+});
+
+test("edge: a transient empty failure retries the same route before switching", async () => {
+	const h = harness({ config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0 } });
+	const chunks = await h.run(requestOf(), { throw: codedError("RATE_LIMIT", "429") });
+	assert.deepEqual(routes(h), ["p1/m1"], "the retry stays on the same provider/model");
+	assert.match(JSON.stringify(chunks), /fallback:p1\/m1/, "the recovered answer is returned");
+	assert.deepEqual(h.failover.getStatus().health, [], "a recovered blip leaves no block behind");
+	assert.equal(h.failover.getStatus().lastDecision, null, "a retry is not a switch");
+	assert.equal(h.failover.getStatus().active[0].attempts, 0, "a retry spends no switch budget");
+});
+
+test("edge: same-route retries are bounded, then the route switches and is blocked", async () => {
+	const h = harness({
+		config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0 },
+		planFor: (request) => request.provider === "p1"
+			? { throw: codedError("SERVER", "500") }
+			: undefined
+	});
+	await h.run(requestOf(), { throw: codedError("SERVER", "500") });
+	assert.deepEqual(routes(h), ["p1/m1", "p2/m2"], "one retry, then the next candidate");
+	const health = h.failover.getStatus().health;
+	assert.equal(health.length, 1);
+	assert.equal(health[0].provider, "p1");
+	assert.equal(health[0].code, "SERVER");
+});
+
+test("edge: quota and credential failures switch without a same-route retry", async () => {
+	for (const code of ["QUOTA", "AUTH"]) {
+		const h = harness({ config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0 } });
+		await h.run(requestOf(), { throw: codedError(code, code) });
+		assert.deepEqual(routes(h), ["p2/m2"], `${code}: no retry on the failing route`);
+	}
+});
+
+test("edge: a retry-after longer than the retry cap switches instead of stalling", async () => {
+	const h = harness({
+		config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0, failoverRetryMaxDelayMs: 1_000 }
+	});
+	const error = Object.assign(new Error("429 with a long retry-after"), {
+		code: "RATE_LIMIT",
+		providerRetryAfterMs: 5_000
+	});
+	await h.run(requestOf(), { throw: error });
+	assert.deepEqual(routes(h), ["p2/m2"], "waiting five seconds is worse than one switch");
+});
+
+test("edge: an empty answer is retried on the same route too", async () => {
+	const h = harness({ config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0 } });
+	await h.run(requestOf(), { finish: failureFinish("EMPTY_RESPONSE", "no content") });
+	assert.deepEqual(routes(h), ["p1/m1"], "the retry can turn an empty answer into a real one");
+	assert.deepEqual(h.failover.getStatus().health, [], "an empty answer still writes no health record");
+});
+
+test("edge: a same-route retry keeps the half-open probe lease and releases it", async () => {
+	let p1Calls = 0;
+	const h = harness({
+		config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0, failoverCooldownMs: 60_000 },
+		planFor: (request) => {
+			if (request.provider !== "p1") return undefined;
+			p1Calls += 1;
+			return p1Calls === 1
+				? { throw: codedError("SERVER", "still down") }
+				: { throw: codedError("INVALID_REQUEST", "bad request shape") };
+		}
+	});
+	await h.run(requestOf(), { throw: codedError("SERVER", "down") });
+	assert.equal(h.failover.getStatus().health[0].provider, "p1");
+
+	h.state.clock += 60_001;
+	// The primary is half-open: the first attempt claims the lease, the retry
+	// keeps it, and a failure that is not switchable hands it back.
+	await h.run(requestOf(), { throw: codedError("SERVER", "down again") });
+	const record = h.failover.getStatus().health.find((entry) => entry.provider === "p1");
+	assert.equal(record.halfOpen, false, "the retry released the lease instead of leaking it");
+	assert.equal(record.probeUntil, null);
+});
+
+test("edge: a non-blocking failure hands back the half-open probe before switching", async () => {
+	const h = harness({ config: { ...BASE, failoverCooldownMs: 60_000 } });
+	await h.run(requestOf(), { throw: codedError("SERVER", "down") });
+	assert.equal(h.failover.getStatus().health[0].provider, "p1");
+
+	h.state.clock += 60_001;
+	await h.run(requestOf(), { finish: failureFinish("EMPTY_RESPONSE", "empty") });
+	const record = h.failover.getStatus().health.find((entry) => entry.provider === "p1");
+	assert.equal(record.halfOpen, false, "the probe lease does not outlive the switch");
+	assert.equal(record.probeUntil, null);
+});
+
+test("edge: a visible thrown failure is attributed to the route that broke", async () => {
+	const h = harness({
+		config: BASE,
+		plans: new Map([["p2::m2", {
+			chunks: [{ type: "text-delta", text: "partial" }],
+			throwAfter: codedError("SERVER", "p2 broke")
+		}]])
+	});
+	await assert.rejects(() => h.run(requestOf(), { throw: quotaError("p1 down") }), /p2 broke/);
+	const health = h.failover.getStatus().health;
+	assert.equal(health.find((entry) => entry.provider === "p1").code, "QUOTA");
+	assert.equal(health.find((entry) => entry.provider === "p2").code, "SERVER");
+});
+
+test("edge: a zero switch budget disables same-route retries too", async () => {
+	const h = harness({
+		config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0, failoverMaxAttempts: 0 }
+	});
+	await h.run(requestOf(), { throw: codedError("RATE_LIMIT", "429") });
+	assert.deepEqual(routes(h), [], "no extra upstream request is made");
+	assert.equal(h.failover.getStatus().health[0].code, "RATE_LIMIT");
+});
+
+test("edge: the surfaced primary error is the terminal one after a retry", async () => {
+	const h = harness({
+		config: { ...BASE, failoverRetrySameRoute: 1, failoverRetryDelayMs: 0, failoverChain: [P2] },
+		planFor: (request) => request.provider === "p1"
+			? { throw: codedError("QUOTA", "latest primary failure") }
+			: { throw: codedError("INVALID_REQUEST", "fallback shape") }
+	});
+	const chunks = await h.run(requestOf(), { throw: codedError("SERVER", "first primary failure") });
+	const last = chunks.at(-1);
+	assert.equal(last.type, "finish");
+	assert.equal(last.reason.failure.code, "QUOTA");
+	assert.equal(last.reason.failure.message, "latest primary failure");
+});
+
+test("edge: a background request does not reset the foreground attempt count", async () => {
+	const h = harness({ config: BASE });
+	await h.run(requestOf(), { throw: quotaError() });
+	assert.equal(h.failover.getStatus().active[0].attempts, 1);
+
+	await h.run(
+		requestOf("p1", "m1", { purpose: "session-title" }),
+		{ chunks: [{ type: "text-delta", text: "title" }] }
+	);
+	assert.equal(h.failover.getStatus().active[0].attempts, 1, "a title request must not publish its own attempt count");
+});
+
+test("edge: a successful core stream clears a stale fallback when selection is empty", async () => {
+	const h = harness({ config: { ...BASE, failoverProactive: true, failoverChain: [P2] } });
+	await h.run(requestOf(), { throw: quotaError("primary quota") });
+	assert.equal(h.failover.getStatus().active[0].active.provider, "p2");
+
+	// p1 is still cooling and p2's subscription is now spent: selection is empty.
+	h.setSnapshot(snapshotOf([{ id: "p2", status: "exceeded", windows: [windowOf(100)] }]));
+	const chunks = await h.run(requestOf(), { chunks: [{ type: "text-delta", text: "primary works" }] });
+	assert.match(JSON.stringify(chunks), /primary works/);
+	const status = h.failover.getStatus();
+	assert.equal(status.active[0].active, null);
+	assert.equal(status.active[0].reason, "recovered");
+});
+
+test("edge: a request's own half-open lease does not force a model limit onto the subscription", async () => {
+	// The paid sibling of the same subscription is what may take over a free model's limit.
+	const h = harness({
+		config: { ...BASE, failoverCooldownMs: 60_000, failoverChain: [{ provider: "p1", model: "m2" }] },
+		// The sibling fails with a code failover does not handle, so it never
+		// succeeds and clears the subscription record we are inspecting.
+		planFor: (request) => request.model === "m2"
+			? { throw: codedError("INVALID_REQUEST", "sibling shape") }
+			: undefined
+	});
+	await h.run(requestOf(), { throw: codedError("SERVER", "down") });
+	assert.equal(h.failover.getStatus().health[0].strikes, 1);
+
+	h.state.clock += 60_001;
+	await h.run(requestOf(), { throw: codedError("RATE_LIMIT", "free tier limit") });
+	const status = h.failover.getStatus();
+	assert.equal(status.routeHealth.length, 1, "the limit belongs to the route");
+	assert.equal(status.routeHealth[0].provider, "p1");
+	assert.equal(status.routeHealth[0].model, "m1");
+	assert.equal(status.health.find((entry) => entry.provider === "p1").strikes, 1, "the subscription is not re-blocked");
 });
 
 test("edge: requests without a session id keep no sticky route", async () => {

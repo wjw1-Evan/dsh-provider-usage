@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import {
 	DEFAULT_FAILOVER_CHAIN,
 	DISCOVERY_CACHE_MS,
+	MODEL_INFO_TTL_MS,
 	autoChainFor,
 	installFailover,
 	normalizeFailoverConfig,
@@ -24,6 +25,7 @@ const P2 = { provider: "p2", model: "m2" };
 const P3 = { provider: "p3", model: "m3" };
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [P2, P3],
 	failoverProactive: false,
 	failoverCooldownMs: 60_000
@@ -247,6 +249,51 @@ test("edge: explicit routes can carry a usage alias and custom aliases gate proa
 	await aliased.run(requestOf(), { chunks: [{ type: "text-delta", text: "primary" }] });
 	assert.deepEqual(routes(aliased), ["p2/m2"], "a custom alias maps the model provider to its usage account");
 	assert.equal(aliased.failover.getStatus().lastDecision.reason, "proactive");
+});
+
+test("edge: an explicit usage id resolves through the alias table", async () => {
+	const h = harness({ config: { ...BASE, failoverChain: [{ provider: "p2", model: "m2", usage: "zai" }] } });
+	await h.run(requestOf(), { chunks: [{ type: "text-delta", text: "primary" }] });
+	assert.deepEqual(
+		h.failover.getStatus().chain,
+		[{ provider: "p2", model: "m2", usage: "glm" }],
+		"an explicit usage id uses the same namespace as provider ids"
+	);
+});
+
+test("edge: the context estimate counts CJK text near one token per character", async () => {
+	const h = harness({
+		config: { ...BASE, failoverChain: [P2] },
+		resolveModelInfo: (provider) => provider === "p2"
+			? { inputModalities: ["text"], context: { contextWindow: 6_000 } }
+			: { inputModalities: ["text"], context: { contextWindow: 200_000 } }
+	});
+	const request = requestOf("p1", "m1", {
+		messages: [{ role: "user", content: [{ type: "text", text: "中".repeat(4_000) }] }]
+	});
+	const chunks = await h.run(request, { throw: quotaError("primary down") });
+	assert.deepEqual(routes(h), [], "the 6000-token candidate cannot hold the CJK prompt plus output reserve");
+	assert.equal(chunks.at(-1).reason.failure.code, "QUOTA");
+});
+
+test("edge: slow model-info resolution is cached from its completion time", async () => {
+	let p2Resolutions = 0;
+	let h = null;
+	h = harness({
+		config: { ...BASE, failoverProactive: true, failoverChain: [P2] },
+		snapshot: snapshotOf([{ id: "p1", status: "ok", windows: [windowOf(100, T0 + 3_600_000)] }]),
+		resolveModelInfo(provider) {
+			if (provider !== "p2") return { inputModalities: ["text"], context: { contextWindow: 200_000 } };
+			p2Resolutions += 1;
+			// An adapter answer slower than the metadata TTL.
+			h.state.clock += MODEL_INFO_TTL_MS + 1;
+			return { inputModalities: ["text"], context: { contextWindow: 200_000 } };
+		}
+	});
+	await h.run(requestOf(), { chunks: [{ type: "text-delta", text: "primary" }] });
+	assert.equal(p2Resolutions, 1);
+	await h.run(requestOf(), { chunks: [{ type: "text-delta", text: "primary" }] });
+	assert.equal(p2Resolutions, 1, "the positive entry is fresh from the time it resolved");
 });
 
 test("edge: the balance policy selects a blocked route with credit", async () => {
@@ -752,7 +799,7 @@ test("edge: resetting health forgets negative probe verdicts", async () => {
 test("edge: a free model's usage limit blocks the route, not the subscription", async () => {
 	for (const code of ["RATE_LIMIT", "QUOTA"]) {
 		const h = harness({
-			config: { failoverEnabled: true, failoverProactive: false },
+			config: { failoverEnabled: true, failoverProactive: false, failoverRetrySameRoute: 0 },
 			providers: ["p2"],
 			models: { p2: ["m-free:free", "m-paid"] },
 			planFor: (request) => request.model === "m-free:free"
@@ -784,7 +831,7 @@ test("edge: a free model's usage limit blocks the route, not the subscription", 
 test("edge: a free model is preferred again after its limit resets", async () => {
 	let failures = 1;
 	const h = harness({
-		config: { failoverEnabled: true, failoverProactive: false },
+		config: { failoverEnabled: true, failoverProactive: false, failoverRetrySameRoute: 0 },
 		providers: ["p2"],
 		models: { p2: ["m-free:free", "m-paid"] },
 		planFor: (request) => request.model === "m-free:free" && failures-- > 0
@@ -823,7 +870,7 @@ test("edge: a paid model's quota still blocks the subscription", async () => {
 
 test("edge: a free primary model may fall back to the paid model of its own subscription", async () => {
 	const h = harness({
-		config: { failoverEnabled: true, failoverProactive: false },
+		config: { failoverEnabled: true, failoverProactive: false, failoverRetrySameRoute: 0 },
 		providers: ["p2"],
 		models: { p2: ["m-free:free", "m-paid"] }
 	});

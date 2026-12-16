@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_HEALTH_RECORDS, MAX_PERSISTED_BLOCK_MS, installFailover, redactSecrets } from "../lib/failover.js";
+import { FAILOVER_DEFAULTS, MAX_HEALTH_RECORDS, MAX_PERSISTED_BLOCK_MS, installFailover, redactSecrets } from "../lib/failover.js";
 import { FAILOVER_HEALTH_FILE, createFailoverHealthStore } from "../lib/failover-health-store.js";
 import { callRoute, loadHost, makeCtx } from "./support/harness.mjs";
 
@@ -14,6 +14,7 @@ const HOUR = 60 * 60_000;
 const P2 = { provider: "p2", model: "m2" };
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [P2],
 	failoverProactive: false,
 	failoverCooldownMs: 60_000
@@ -361,6 +362,31 @@ test("failover: a restored half-open probe blocks the route", async () => {
 	assert.equal(entry.halfOpen, true);
 	await h.run(requestOf());
 	assert.deepEqual(routes(h), ["p2/m2"]);
+});
+
+test("failover: duplicate persisted records keep the newest", () => {
+	const store = memoryStore([
+		healthRecord({ code: "QUOTA", blockedUntil: T0 + 60_000, lastFailureAt: T0 }),
+		healthRecord({ code: "AUTH", blockedUntil: T0 + 30 * 60_000, lastFailureAt: T0 - 1_000 })
+	]);
+	const h = harness({ healthStore: store, config: BASE });
+	const entries = h.failover.getStatus().health;
+	assert.equal(entries.length, 1);
+	assert.equal(entries[0].code, "QUOTA", "the older duplicate does not overwrite the newer record");
+});
+
+test("failover: a restored probe lease is clamped to the probe TTL", () => {
+	const store = memoryStore([
+		healthRecord({ blockedUntil: T0 - 1, probeUntil: T0 + 7 * 24 * HOUR, lastFailureAt: T0 - 1 })
+	]);
+	const h = harness({ healthStore: store, config: BASE });
+	const entry = h.failover.getStatus().health[0];
+	assert.equal(Date.parse(entry.probeUntil), T0 + FAILOVER_DEFAULTS.probeTtlMs);
+});
+
+test("failover: restored codes are normalized to upper case", () => {
+	const h = harness({ healthStore: memoryStore([healthRecord({ code: "quota" })]), config: BASE });
+	assert.equal(h.failover.getStatus().health[0].code, "QUOTA");
 });
 
 const quotaError = (message = "quota") => Object.assign(new Error(message), { code: "QUOTA" });

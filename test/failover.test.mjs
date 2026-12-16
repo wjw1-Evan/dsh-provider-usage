@@ -112,6 +112,7 @@ function harness(options = {}) {
 
 const BASE = {
 	failoverEnabled: true,
+	failoverRetrySameRoute: 0,
 	failoverChain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }],
 	failoverProactive: false,
 	failoverCooldownMs: 60_000
