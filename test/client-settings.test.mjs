@@ -1,6 +1,5 @@
-// Settings page: failover status and its master switch, the live usage
-// section, the console/balance guides, referral rows and the GLM Code Plan
-// credential and version reporting.
+// Settings page: the live usage section, the console/balance guides, referral
+// rows and the GLM Code Plan credential and version reporting.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -46,245 +45,6 @@ test("the GLM card on the settings page carries the referral link", () => {
 	assert.match(tree, /dpu-provider-logo/, "provider cards carry the colored mark");
 	assert.match(tree, /"children":"GLM"/, "the GLM mark uses the short label");
 	assert.match(tree, /"key":"invite"/, "the GLM card gets the invite row");
-});
-
-test("the settings page renders failover status with its master switch", () => {
-	const exports = loadExports();
-	const value = {
-		failoverEnabled: true,
-		opencodeGoEnabled: true,
-		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
-		commandCodeEnabled: true,
-		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
-		glmEnabled: true,
-		glmApiKeyEnv: "ZAI_API_KEY",
-		providerOrder: ["opencode-go", "command-code", "glm"]
-	};
-	const status = {
-		enabled: true,
-		next: { provider: "p2", model: "m2" },
-		chain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3", usage: "glm" }],
-		lastError: null
-	};
-	// Slots: state, form, busy, message, draggingId, usage, failover.
-	react.reset();
-	react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
-	react.seed(1, value);
-	react.seed(2, { save: false, reload: false, failover: false });
-	react.seed(3, null);
-	react.seed(4, null);
-	react.seed(5, { phase: "idle", data: null, error: null });
-	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
-
-	const tree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
-	assert.match(tree, /cfg\.failover\.title/);
-	assert.match(tree, /cfg\.failover\.autoBadge/);
-	assert.match(tree, /cfg\.failover\.turnOff/, "the switch can turn failover off");
-	assert.doesNotMatch(tree, /cfg\.failover\.runtimeOff/, "an enabled switch does not claim the runtime is missing");
-	assert.match(tree, /cfg\.failover\.next/, "the single next target is labelled");
-	assert.match(tree, /p2\/m2/, "the next target names the provider and model");
-	assert.doesNotMatch(tree, /p3\/m3/, "the rest of the ranked routes are not listed");
-	assert.doesNotMatch(tree, /cfg\.failover\.chain|cfg\.failover\.health|cfg\.failover\.reset/, "the chain, health and reset controls are gone");
-	assert.doesNotMatch(tree, /QUOTA/, "provider health details are no longer rendered");
-
-	// Turning the switch off persists in the descriptor value and renders the
-	// off badge plus the explanation, not the misleading "runtime missing" line.
-	react.reset();
-	react.seed(0, { phase: "ready", revision: 4, value: { ...value, failoverEnabled: false }, detection: null, error: null });
-	react.seed(1, { ...value, failoverEnabled: false });
-	react.seed(2, { save: false, reload: false, failover: false });
-	react.seed(3, null);
-	react.seed(4, null);
-	react.seed(5, { phase: "idle", data: null, error: null });
-	react.seed(6, { phase: "ready", data: { ...status, enabled: false, next: null }, error: null, at: Date.now() });
-	const offTree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
-	assert.match(offTree, /cfg\.failover\.offBadge/, "the card shows the off state");
-	assert.match(offTree, /cfg\.failover\.turnOn/, "the switch can turn failover back on");
-	assert.match(offTree, /cfg\.failover\.disabledHint/, "the off state explains that requests stay put");
-	assert.doesNotMatch(offTree, /cfg\.failover\.runtimeOff/, "a user-off state is not reported as a missing runtime");
-});
-
-test("the settings page shows one next target even when several conversations are live", () => {
-	const exports = loadExports();
-	const value = {
-		failoverEnabled: true,
-		opencodeGoEnabled: true,
-		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
-		commandCodeEnabled: true,
-		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
-		glmEnabled: true,
-		glmApiKeyEnv: "ZAI_API_KEY",
-		providerOrder: ["opencode-go", "command-code", "glm"]
-	};
-	const status = {
-		enabled: true,
-		next: { provider: "p2", model: "m2", usage: "glm" },
-		chain: [{ provider: "p2", model: "m2" }],
-		current: { provider: "p2", model: "m2" },
-		currentSessions: [
-			{ sessionId: "chat-a", provider: "p2", model: "m2", usage: "glm", running: true, at: "2026-12-11T07:00:00.000Z" },
-			{ sessionId: "chat-b", provider: "p2", model: "m2", usage: "glm", running: false, at: "2026-12-11T06:59:00.000Z" }
-		],
-		active: [
-			{ sessionId: "chat-a", primary: { provider: "p1", model: "m1" }, active: { provider: "p2", model: "m2" }, reason: "quota", synced: true },
-			{ sessionId: "chat-b", primary: { provider: "p3", model: "m3" }, active: { provider: "p2", model: "m2" }, reason: "auth", synced: true }
-		],
-		lastDecision: { from: { provider: "p1", model: "m1" }, to: { provider: "p2", model: "m2" }, reason: "quota" },
-		lastError: null
-	};
-	react.reset();
-	react.seed(0, { phase: "ready", revision: 5, value, detection: null, error: null });
-	react.seed(1, value);
-	react.seed(2, { save: false, reload: false, failover: false });
-	react.seed(3, null);
-	react.seed(4, null);
-	react.seed(5, { phase: "idle", data: null, error: null });
-	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
-	const tree = JSON.stringify(exports.SettingsPage({ t: (key, params) => (params ? key + JSON.stringify(params) : key) }));
-	assert.match(tree, /cfg\.failover\.next/, "the single next target is shown");
-	assert.match(tree, /p2\/m2/, "the target names the provider and model");
-	assert.match(tree, /cfg\.failover\.current/, "the model in use right now is shown too");
-	assert.doesNotMatch(tree, /cfg\.failover\.active/, "per-session fallback routes are no longer reported");
-});
-
-test("the settings page derives the next target from an older host's chain", () => {
-	const exports = loadExports();
-	const value = {
-		failoverEnabled: true,
-		opencodeGoEnabled: true,
-		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
-		commandCodeEnabled: true,
-		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
-		glmEnabled: true,
-		glmApiKeyEnv: "ZAI_API_KEY",
-		providerOrder: ["opencode-go", "command-code", "glm"]
-	};
-	const status = {
-		enabled: true,
-		chain: [{ provider: "p2", model: "m2" }, { provider: "p3", model: "m3" }],
-		lastError: null
-	};
-	react.reset();
-	react.seed(0, { phase: "ready", revision: 6, value, detection: null, error: null });
-	react.seed(1, value);
-	react.seed(2, { save: false, reload: false, failover: false });
-	react.seed(3, null);
-	react.seed(4, null);
-	react.seed(5, { phase: "idle", data: null, error: null });
-	react.seed(6, { phase: "ready", data: status, error: null, at: Date.now() });
-	const tree = JSON.stringify(exports.SettingsPage({ t: (key, params) => (params ? key + JSON.stringify(params) : key) }));
-	assert.match(tree, /cfg\.failover\.next/, "an older host's chain still yields a next target");
-	assert.match(tree, /p2\/m2/, "the first chain entry is the target");
-	assert.doesNotMatch(tree, /p3\/m3/, "the rest of the chain stays hidden");
-});
-
-test("the settings page degrades gracefully when the host status route fails", () => {
-	const exports = loadExports();
-	const value = {
-		failoverEnabled: true,
-		opencodeGoEnabled: true,
-		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
-		commandCodeEnabled: true,
-		commandCodeApiKeyEnv: "COMMANDCODE_API_KEY",
-		glmEnabled: true,
-		glmApiKeyEnv: "ZAI_API_KEY",
-		providerOrder: ["opencode-go", "command-code", "glm"]
-	};
-	const render = (fallback) => {
-		react.reset();
-		react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
-		react.seed(1, value);
-		react.seed(2, { save: false, reload: false, failover: false });
-		react.seed(3, null);
-		react.seed(4, null);
-		react.seed(5, {
-			phase: "ready",
-			data: { providers: [], enabled: [], providerOrder: [], failover: fallback },
-			error: null
-		});
-		react.seed(6, { phase: "error", data: null, error: "cannot get property \"llm\" without inject", at: null });
-		return JSON.stringify(exports.SettingsPage({ t: (key) => key }));
-	};
-
-	// A new client talking to an older host half only receives the reduced
-	// usage snapshot. It must not surface the raw internal error, and it must
-	// not pretend the next target is known.
-	const staleTree = render({ enabled: false });
-	assert.match(staleTree, /cfg\.failover\.partial/, "a reduced snapshot asks for a restart");
-	assert.match(staleTree, /cfg\.failover\.turnOff/, "the master switch remains usable");
-	assert.doesNotMatch(staleTree, /cfg\.failover\.runtimeOff/, "a reduced snapshot is not misreported as off");
-	assert.doesNotMatch(staleTree, /cfg\.failover\.statusUnavailable/, "the fallback answers without the unavailable notice");
-	assert.doesNotMatch(staleTree, /cannot get property/, "no internal error text leaks into the UI");
-	assert.doesNotMatch(staleTree, /cfg\.failover\.next/, "an incomplete snapshot does not name a target it cannot know");
-
-	const partialTree = render({ enabled: true });
-	assert.match(partialTree, /cfg\.failover\.partial/, "an incomplete but enabled snapshot asks for a restart");
-	assert.doesNotMatch(partialTree, /cfg\.failover\.runtimeOff/, "an enabled snapshot is not reported as off");
-	assert.doesNotMatch(partialTree, /cfg\.failover\.statusUnavailable/, "the fallback answers without the unavailable notice");
-	assert.doesNotMatch(partialTree, /cfg\.failover\.next/, "the target stays hidden until the full snapshot arrives");
-
-	// With no fallback either, the card still must not echo the host's internal
-	// inject error anywhere in the rendered tree.
-	const downTree = render(null);
-	assert.match(downTree, /cfg\.failover\.statusUnavailable/, "a total status failure shows the generic retry hint");
-	assert.doesNotMatch(downTree, /cannot get property/, "the internal error is never used as visible copy");
-	assert.doesNotMatch(downTree, /cfg\.failover\.partial/, "a missing fallback is not described as a partial snapshot");
-});
-
-test("the settings page toggles failover through the settings patch", async () => {
-	const engine = createHookEngine();
-	const exports = loadExportsWith(engine);
-	resetTimers();
-	const value = {
-		failoverEnabled: true,
-		opencodeGoEnabled: true,
-		commandCodeEnabled: true,
-		glmEnabled: true,
-		providerOrder: ["opencode-go", "command-code", "glm"]
-	};
-	const status = (enabled) => ({
-		enabled,
-		auto: true,
-		chain: [],
-		health: [],
-		active: [],
-		lastDecision: null,
-		lastError: null
-	});
-	const net = installFetch([
-		{ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision: 3, value, detection: null } },
-		{ status: 200, body: { ok: true, providers: [], enabled: [], providerOrder: [] } },
-		{ status: 200, body: { ok: true, available: true, status: status(true) } },
-		{ status: 200, body: { ok: true, revision: 4 } },
-		{ status: 200, body: { ok: true, available: true, status: status(false) } }
-	]);
-	try {
-		await engine.mount(exports.SettingsPage, { t: (key) => key });
-		const toggle = findType(engine.tree, "button")
-			.find((button) => button.props.children === "cfg.failover.turnOff");
-		assert.ok(toggle, "the enabled card offers a switch to turn failover off");
-
-		await toggle.props.onClick();
-		await engine.paint();
-
-		assert.equal(net.requests.length, 5, "the toggle writes settings and re-reads failover status");
-		assert.equal(net.requests[3].url, "/provider-usage/settings");
-		assert.equal(net.requests[3].init.method, "POST");
-		const body = JSON.parse(net.requests[3].init.body);
-		assert.deepEqual(body.patch, { failoverEnabled: false }, "only the master switch is written");
-		assert.equal(body.expectedRevision, 3, "the current settings revision is sent");
-		assert.equal(engine.peek(0).value.failoverEnabled, false, "the descriptor value follows the write");
-		assert.equal(engine.peek(0).revision, 4, "the returned revision replaces the stale one");
-		assert.equal(engine.peek(6).data.enabled, false, "the card re-reads the host status");
-		const tree = JSON.stringify(engine.tree);
-		assert.match(tree, /cfg\.failover\.turnOn/, "the switch now offers to turn failover back on");
-		assert.match(tree, /cfg\.failover\.offBadge/, "the badge shows the off state");
-		assert.match(tree, /cfg\.failover\.disabledDone/, "the save confirmation is shown");
-	} finally {
-		net.restore();
-		resetTimers();
-		engine.unmount();
-	}
 });
 
 test("the settings page explains how to enable the balance when it is missing", () => {
@@ -605,7 +365,7 @@ test("the settings button opens this bundle in the Plugins panel", () => {
 	};
 	exports.apply(ctx);
 	react.reset();
-	react.seed(0, { providers: [], defaultProvider: "auto" });
+	react.seed(0, { providers: [] });
 	react.seed(1, null);
 	react.seed(2, 0);
 	react.seed(3, new Set());
@@ -637,7 +397,6 @@ test("the GLM card names the Code Plan version that answered", () => {
 				windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12, status: "ok", resetsAt: null, windowMs: null }],
 				meta
 			}],
-			defaultProvider: "auto"
 		});
 		react.seed(1, null);
 		react.seed(2, 0);
@@ -914,7 +673,6 @@ test("the Kimi Code and MiniMax cards name the plan version that answered and ca
 				windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12, status: "ok", resetsAt: null, windowMs: null }],
 				meta
 			}],
-			defaultProvider: "auto"
 		});
 		react.seed(1, null);
 		react.seed(2, 0);
@@ -1095,11 +853,10 @@ test("saving the GLM card writes the reset-card switch and its lead", async () =
 	const saved = { ...value, glmResetAutoUse: false, glmResetAutoUseBefore: "1h" };
 	const settings = (revision, descriptor) => ({ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision, value: descriptor, detection: null } });
 	const usage = { status: 200, body: { ok: true, providers: [], enabled: [], providerOrder: [] } };
-	const failover = { status: 200, body: { ok: true, available: true, status: { enabled: true, auto: true, chain: [], health: [], active: [], lastDecision: null, lastError: null } } };
 	const net = installFetch([
-		settings(3, value), usage, failover,
+		settings(3, value), usage,
 		{ status: 200, body: { ok: true, revision: 4 } },
-		settings(4, saved), usage, failover
+		settings(4, saved), usage
 	]);
 	try {
 		await engine.mount(exports.SettingsPage, { t: (key) => key });
@@ -1121,7 +878,7 @@ test("saving the GLM card writes the reset-card switch and its lead", async () =
 			patch: { glmResetAutoUse: false, glmResetAutoUseBefore: "1h" },
 			expectedRevision: 3
 		}, "only the two reset-card fields are written, against the loaded revision");
-		assert.equal(net.requests.length, 7, "the page re-reads settings, usage and failover after saving");
+		assert.equal(net.requests.length, 5, "the page re-reads settings and usage after saving");
 		assert.equal(engine.peek(1).glmResetAutoUse, false, "the form follows the saved descriptor");
 		assert.equal(engine.peek(1).glmResetAutoUseBefore, "1h");
 	} finally {
@@ -1148,16 +905,13 @@ test("a failed reload after a successful save still reports the save", async () 
 		providerOrder: ["opencode-go", "command-code", "glm"]
 	};
 	const usage = { status: 200, body: { ok: true, providers: [], enabled: [], providerOrder: [] } };
-	const failover = { status: 200, body: { ok: true, available: true, status: { enabled: true, auto: true, chain: [], health: [], active: [], lastDecision: null, lastError: null } } };
 	const net = installFetch([
 		{ status: 200, body: { ok: true, namespace: "dsh-multi-provider-usage", revision: 3, value, detection: null } },
 		usage,
-		failover,
 		{ status: 200, body: { ok: true, revision: 4 } },
 		// The follow-up read fails: the write already succeeded.
 		{ status: 500, body: { ok: false, error: "boom" } },
-		usage,
-		failover
+		usage
 	]);
 	try {
 		await engine.mount(exports.SettingsPage, { t: (key) => key });
@@ -1220,7 +974,6 @@ test("a failed usage refresh keeps the stale numbers, the stamp and the error li
 	// to a blank card that hides the last known percentages.
 	const exports = loadExports();
 	const value = {
-		failoverEnabled: true,
 		opencodeGoEnabled: true,
 		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
 		commandCodeEnabled: true,
@@ -1248,14 +1001,12 @@ test("a failed usage refresh keeps the stale numbers, the stamp and the error li
 	react.reset();
 	react.seed(0, { phase: "ready", revision: 3, value, detection: null, error: null });
 	react.seed(1, value);
-	react.seed(2, { save: false, reload: false, failover: false });
+	react.seed(2, { save: false, reload: false });
 	react.seed(3, null);
 	react.seed(4, null);
 	react.seed(5, { phase: "error", data: usageBody(42), error: "network gone", at: 1234567890000 });
-	react.seed(6, { phase: "error", data: { enabled: true, chain: [], health: [] }, error: "HTTP 503", at: 9 });
 	const flat = JSON.stringify(exports.SettingsPage({ t }));
 	assert.match(flat, /cfg\.usage\.updatedAt/, "the updated stamp survives a failed refresh");
 	assert.match(flat, /"phase":"error","error":"network gone"/, "the cards receive the error phase with the stale snapshot");
 	assert.match(flat, /"percent":42/, "the stale snapshot travels into the cards");
-	assert.match(flat, /cfg\.failover\.statusUnavailable/, "a dead status route still shows the retry hint over a stale status");
 });

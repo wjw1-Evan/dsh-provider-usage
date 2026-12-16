@@ -793,7 +793,7 @@ test("no route answer or command report carries a Kimi Code or MiniMax key", asy
 	});
 	const command = commands.find((candidate) => candidate.name === "provider-usage");
 	const answers = [];
-	for (const path of ["/provider-usage/usage", "/provider-usage/settings", "/provider-usage/failover"]) {
+	for (const path of ["/provider-usage/usage", "/provider-usage/settings"]) {
 		answers.push(await callRoute(routes, path));
 	}
 	answers.push(await command.handler());

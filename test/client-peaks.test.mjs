@@ -56,7 +56,6 @@ test("the GLM card shows the peak window and flips with the Beijing clock", () =
 			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 12, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	const realNow = Date.now;
 	try {
@@ -89,7 +88,6 @@ test("the GLM card shows the peak window and flips with the Beijing clock", () =
 				windows: [{ key: "rolling", labelKey: "window.five-hour", percent: 20, status: "ok", resetsAt: null, windowMs: null }],
 				meta: {}
 			}],
-			defaultProvider: "auto"
 		};
 		Date.now = () => Date.parse("2026-11-26T15:30:00+08:00");
 		const goPeak = findClassName(renderWidgetData(opencodeGo, tt), "dpu-peak");
@@ -128,7 +126,6 @@ test("the GLM card lists available reset cards and hides an empty inventory", ()
 				}
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	const reset = findClassName(renderWidgetData(withCards, tt), "dpu-glm-stats");
 	assert.ok(reset !== null, "the reset inventory renders under the quota rows");
@@ -143,9 +140,9 @@ test("the GLM card lists available reset cards and hides an empty inventory", ()
 	assert.match(tip, /2027-01-03 23:59:59/, "the weekly card keeps its full timestamp");
 	assert.match(tip, /glm\.reset\.note/, "the popover explains what a card does");
 
-	const withoutCards = { providers: [{ ...base, meta: {} }], defaultProvider: "auto" };
+	const withoutCards = { providers: [{ ...base, meta: {} }] };
 	assert.equal(findClassName(renderWidgetData(withoutCards, tt), "dpu-glm-stats"), null, "no cards means no line");
-	const emptyCards = { providers: [{ ...base, meta: { resetCards: { fiveHour: [], week: [] } } }], defaultProvider: "auto" };
+	const emptyCards = { providers: [{ ...base, meta: { resetCards: { fiveHour: [], week: [] } } }] };
 	assert.equal(findClassName(renderWidgetData(emptyCards, tt), "dpu-glm-stats"), null, "an empty inventory is hidden too");
 });
 
@@ -169,7 +166,7 @@ test("the reset-card line names the waiting card, the day's uses and the rule", 
 		week: [{ recordId: 16, grantType: "GLOBAL", expireTime: "2027-02-01 23:59:59" }]
 	};
 	const line = (auto, inventory = cards) => findClassName(
-		renderWidgetData({ providers: [{ ...base, meta: { resetCards: { ...inventory, auto } } }], defaultProvider: "auto" }, tt),
+		renderWidgetData({ providers: [{ ...base, meta: { resetCards: { ...inventory, auto } } }] }, tt),
 		"dpu-glm-stats"
 	);
 	const realNow = Date.now;
@@ -320,7 +317,6 @@ test("the Command Code card shows the DeepSeek peak windows", () => {
 			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	const realNow = Date.now;
 	try {

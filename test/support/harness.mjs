@@ -13,10 +13,9 @@ import path from "node:path";
 
 register("./loader.mjs", import.meta.url);
 
-// The host prefers DSH_PROFILE_DIR over the context profile for durable state
-// (failover health). A developer shell may point that at the real
-// profile, so redirect it to a throwaway directory: the suite must never write
-// into the user's profile.
+// The host prefers DSH_PROFILE_DIR over the context profile for durable state.
+// A developer shell may point that at the real profile, so redirect it to a
+// throwaway directory: the suite must never write into the user's profile.
 const TEST_PROFILE_DIR = mkdtempSync(path.join(tmpdir(), "dsh-test-profile-"));
 process.env.DSH_PROFILE_DIR = TEST_PROFILE_DIR;
 process.on("exit", () => {

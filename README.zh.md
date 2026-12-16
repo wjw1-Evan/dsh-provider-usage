@@ -102,37 +102,6 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   设置页内为分步引导：可复制的登录命令、控制台网页链接与「重新检测」按钮。
   Command Code 的悬停提示会拆成「购买 + 免费」；credits 响应没有这两个池时显示
   灰色「无充值额度」。
-- **零设置自动切换** — 订阅窗口已耗尽，或服务商在任何可见输出之前返回额度/凭据
-  错误、限流、5xx、超时、断流、模型后端暂不可用（`model_backend_error`）、空响应、
-  上下文超限时，插件会自动切换到下一个可用服务商/模型并重试。瞬时失败（限流、
-  5xx、超时、断流、模型后端暂不可用、空响应）先在原线路上有限重试（默认 1 次、
-  短退避），仍失败才切换：一次抖动不该丢掉上游提示缓存、让整段提示重新计费。
-  插件在内部挑选下一个目标：先看同名模型，再优先免费模型（`:free`），排除同一
-  订阅，每个请求固定一次顺序；切换前先用一条极小请求确认目标可用，并读到
-  finish 才算通过（3 秒超时、结果缓存），不可用就跳到再下一个。同一个订阅里，
-  免费模型自己的用量限制只阻断该模型：收费模型照常可用，免费额度恢复后免费模型
-  重新优先。已超额或余额耗尽的订阅不会再被选中（启用余额兜底且仍有可用额度时
-  除外），空出的位置由后面的订阅补位，因此界面上的「下一个」都是此刻真能接管的
-  线路。当前使用的服务商会显示「当前」徽标；多个对话同时使用不同模型时，每个被
-  使用的服务商都显示「使用中」，不再假装只有一个「当前」。标题右侧只保留一行
-  自动切换状态，显示「当前：服务商/模型 · 下一个：服务商/模型」；悬停或键盘聚焦可看到目标与共用配额
-  说明，点击可固定。失败的
-  服务商进入冷却（凭据失效默认 30 分钟），冷却结束后只放一个探测请求；冷却状态
-  持久化到 profile，重启后不会重新撞已耗尽的服务商。余额不足同样在处理范围内：
-  第一方账号 `ACCOUNT_QUOTA` 额度耗尽会自动切换并记住，恢复前不再每个请求重复
-  撞墙；用量快照显示按量余额花光且无订阅窗口的服务商会在派发前直接跳过。
-  DeepSeek 充值账户（实际模型线路 `deepseek-official`，账户面 id
-  `deepseek-account`）通过桌面账户服务读取钱包：已知余额为 0 时不会被选中；
-  服务缺失、读取失败或数据过期都按未知处理，绝不会当成 0 余额误删。
-  设置页提供一枚默认开启的总开关，并只读展示当前使用的模型与「下一个切换目标」；可选的
-  `failoverAllowedProviders` 配置字段限定哪些服务商可以接管（留空 = 全部），
-  条目可以写用量服务商（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`），
-  也可以写它旗下的模型线路（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、
-  `minimax`、`minimax-cn`）：额度与凭据都按订阅算，两种写法等价。关闭后所有请求
-  留在「模型」页选中的模型上。可以同时开多个对话：路由状态和模型选择写回都按
-  会话隔离，一个对话切换不会改另一个对话的模型选择，也不改全局默认模型；额度
-  冷却按订阅共享，请求在途时手动选的模型不会被这次请求晚到的切换覆盖。
-  详见 [docs/failover.md](docs/failover.md)。
 - **数据新鲜度** — 宿主在后台刷新、先用上次成功数据应答时，组件标题栏显示小的
   「缓存」标签；刷新按钮的 tooltip 给出上次成功更新时间，避免把旧数字当成新读取。
 - **新版本提示与 DSH 更新** — npm registry 上出现更高版本时，组件标题栏显示
@@ -605,9 +574,6 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `updateCheck` | `true` | npm 新版本提示（24 小时） |
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |
 | `providerOrder` | 全部服务商 id | 组件中的显示顺序；在插件设置里拖动卡片调整 |
-| `failoverEnabled` | `true` | 额度、凭据、限流、5xx、超时、断流、模型后端暂不可用（`MODEL_BACKEND_ERROR`）、空响应或上下文超限时切换到其他服务商/模型；限流/5xx/超时/断流/后端暂不可用/空响应会先在原线路重试一次（保留提示缓存） |
-| `failoverAllowedProviders` | `[]` | 允许接管的服务商：用量 id（`glm`、`opencode-go`、`command-code`、`kimi`、`minimax`）或该订阅的模型线路（`zai`、`zai-coding-cn`、`bigmodel`、`kimi-coding`、`minimax`、`minimax-cn`）；空 = 所有发现的服务商 |
-| `failoverSyncSelection` | `true` | 自动切换后，会话的模型选择跟随切换到自动选中的线路（主线路恢复时切回）；手动选择的模型始终优先。关闭后保持模型选择器不变 |
 
 `glmRegion: "custom"` 必须提供 `glmBaseUrl`；`auto` 先探测 Models 中 GLM
 模型线路对应的版本（`zai-coding-cn` → `https://open.bigmodel.cn`，`zai` →
@@ -745,7 +711,6 @@ MiniMax 出现之前保存的顺序仍然包含全部服务商。
 |---|---|---|
 | 宿主（Node） | `lib/index.js` | 公开入口；再导出配置 schema 与服务商注册表，其余实现拆分到 `lib/host/*`（common、normalize、probe、registry、usage、render、routes、apply） |
 | 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 五个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、dual-host、registry、opencode-go、command-code、kimi、minimax）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants）。GLM、Kimi Code 与 MiniMax 共用的「双站点读取」在 `dual-host.js`：先问哪个站点，以及只有被拒绝的 Key 才会转到另一个站点 |
-| 切换引擎 | `lib/failover.js` | 零配置额度用尽切换；barrel，实体在 `lib/failover/*`（constants、routes、health、selection、model-info、stream、util，以及 `install/` 下的 state、session、health-writes、discovery、stream、listeners、status） |
 | 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status；barrel，实体在 `lib/opencode-console/*`（constants、http、url、numeric、store、credentials、status、balance、usage） |
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
 | 浏览器 | `lib/client.js`（生成） | 手写 `window.__ModuleLoader__.load({ id, factory })` bundle：组件、设置页、i18n；由 `scripts/build-client.mjs` 按 `lib/client/index.js` 清单拼接 `lib/client/parts/*.js` 片段生成 |
@@ -791,7 +756,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 758 个测试（其中 211 个是服务商自动切换的边界、健康状态、持久化、多对话并发与当前路由用例）。
+调用 macOS API。共 528 个测试。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

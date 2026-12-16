@@ -148,54 +148,6 @@ the DSH sidebar:
   step-by-step setup guide, instead of silently showing nothing. Command
   Code's tooltip breaks its amount into purchased + free credits; a credits
   response without either pool renders a muted **No top-up** badge.
-- **Zero-config failover** — when a subscription window is already exhausted, or a
-  provider returns a quota, credential, rate-limit, 5xx, timeout, transport,
-  a model-backend-unavailable error (`model_backend_error`), empty-response or
-  context-overflow error before any visible output, the plugin switches to the
-  next usable provider/model and retries. Transient failures (rate limit, 5xx,
-  timeout, transport, model backend unavailable, empty response) are first
-  retried once on the same route with a short backoff; only a repeated failure
-  switches, so one blip does not throw away the upstream prompt cache and
-  re-bill the whole prompt. Internally it picks the next target by preferring
-  the same model name on another provider, then free models (`:free`), while
-  excluding the same subscription, and fixing that order once per request. Before a switch
-  it confirms the target with one tiny request, reading to the finish chunk
-  (3 s timeout, cached); an unusable target is skipped for the one after it.
-  Within one subscription, a free model's own usage limit blocks only that
-  model: its paid sibling stays usable, and the free model is preferred again
-  once the limit resets. A subscription whose quota is currently spent is never
-  picked (unless a top-up balance keeps it usable), so later subscriptions fill
-  the gap and the **Next** target shown is always one that can take over right
-  now. The provider in use carries a **Current** badge; when several
-  conversations use different models at once, every provider in use carries an
-  **In use** badge instead of pretending there is one current model. A single
-  status line beside the header title reports **Current: provider/model · Next:
-  provider/model**; hovering or focusing it shows the same target with its
-  shared-quota note, and a
-  click pins it. Failed providers cool down and recover through a single probe
-  (credential failures for 30 minutes by default; rate limits, 5xx, timeouts and
-  transport errors for 60 seconds). Insufficient
-  balance is covered too: a first-party `ACCOUNT_QUOTA` exhaustion switches
-  automatically and is remembered instead of being retried on every request,
-  and a provider whose snapshot shows no subscription window and a spent
-  pay-as-you-go balance is skipped before dispatch. The DeepSeek pay-as-you-go
-  account (`deepseek-official`, account surface `deepseek-account`) is checked
-  through the desktop account service: while its wallets are known to be empty
-  it is never picked; unknown, failed, or stale reads are ignored rather than
-  treated as zero. The settings page offers a default-on master switch and
-  shows the model in use plus the **Next switch target** read-only. The optional
-  `failoverAllowedProviders` config field restricts which providers may take
-  over (empty = all). An entry may name either a usage provider (`glm`,
-  `opencode-go`, `command-code`, `kimi`, `minimax`) or one of its model-route
-  gateways (`zai`, `zai-coding-cn`, `bigmodel`, `kimi-coding`, `minimax`,
-  `minimax-cn`), because quota and credentials belong to the subscription either
-  way. Turning the switch off keeps every request on the model selected in
-  Models. Several conversations may run at once: routing state and the model
-  write-back stay per session, so a switch in one conversation never moves
-  another conversation's picker or the global default model; quota cooldowns
-  are shared by subscription, and a model picked while a request is still in
-  flight is never overwritten by that request's late switch.
-  See [docs/failover.md](docs/failover.md).
 - **Freshness indicator** — when the host answers with its last good document
   while a refresh is still in flight, the widget header shows a small **Cached**
   chip; the refresh button's tooltip names the last fresh update time, so stale
@@ -280,8 +232,8 @@ the DSH sidebar:
   low-balance-toned balance, absolute used/cap or token totals, projected
   run-out dates, GLM subscription-period stats and reset cards, live peak/off-peak chips,
   folding, and instant click-pinnable tooltips). The panel has its own app-only
-  updater; DSH failover status and the plugin's own update badge stay in the
-  plugin. See [macOS desktop companion](#macos-desktop-companion).
+  updater; the plugin's own update badge stays in the plugin. See
+  [macOS desktop companion](#macos-desktop-companion).
 
 ## Install
 
@@ -797,9 +749,6 @@ the settings page and the auto-generated form hot-apply.
 | `updateCheck` | `true` | npm newer-version hint (24 h) |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | every provider id | Provider display order in the widget; drag the cards in the plugin settings to reorder |
-| `failoverEnabled` | `true` | Switch to another provider/model on quota, credential, rate-limit, 5xx, timeout, transport, model-backend-unavailable (`MODEL_BACKEND_ERROR`), empty-response or context-overflow failure; rate-limit/5xx/timeout/transport/backend-unavailable/empty-response failures are retried once on the same route first (keeping the prompt cache) |
-| `failoverAllowedProviders` | `[]` | Providers that may take over: a usage id (`glm`, `opencode-go`, `command-code`, `kimi`, `minimax`) or a model-route gateway of that subscription (`zai`, `zai-coding-cn`, `bigmodel`, `kimi-coding`, `minimax`, `minimax-cn`); empty = every discovered provider |
-| `failoverSyncSelection` | `true` | After an automatic switch the session's model picker follows the automatic route (and recovers with the primary); a model picked by hand always wins. Turn off to leave the picker untouched |
 
 `glmRegion: "custom"` requires `glmBaseUrl`; `auto` probes the version the
 GLM model route configured under Models targets (`zai-coding-cn` →
@@ -958,7 +907,6 @@ Cross-origin writes are refused with `403`. The usage route is read-only.
 |---|---|---|
 | host (Node) | `lib/index.js` | Public entry; re-exports the config schema and registry, delegates to the modules in `lib/host/*` (common, normalize, probe, registry, usage, render, routes, apply) |
 | host adapters | `lib/providers.js` | Canonical window shape and the five vendor adapters; barrel over `lib/providers/*` (catalog, common, dual-host, registry, opencode-go, command-code, kimi, minimax) and `lib/providers/glm/*` (bases, regions, messages, limits, monitor, account, read, constants). `dual-host.js` owns the two-host read GLM, Kimi Code and MiniMax share: which host is asked first, and that only a refused key moves on to the other one |
-| failover engine | `lib/failover.js` | Zero-setting provider failover; barrel over `lib/failover/*` (constants, routes, health, selection, model-info, stream, util, and `install/` with state, session, health-writes, discovery, stream, listeners, status) |
 | console balance | `lib/opencode-console.js` | OpenCode console token discovery + billing status; barrel over `lib/opencode-console/*` (constants, http, url, numeric, store, credentials, status, balance, usage) |
 | session fix | `lib/opencode-session.js` | `globalThis.fetch` wrapper + `llm/stream` ALS context |
 | browser | `lib/client.js` (generated) | Hand-authored `window.__ModuleLoader__.load({ id, factory })` bundle: widget, settings page, locale dictionaries. Generated by `scripts/build-client.mjs` from the ordered fragments in `lib/client/parts/*.js` (manifest: `lib/client/index.js`) |
@@ -1013,7 +961,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 758 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 528 tests, all offline.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

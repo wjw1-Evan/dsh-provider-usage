@@ -3,14 +3,9 @@
 // Every test uses the hermetic wire from support/harness.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
-	glmFixture,
 	installWire,
-	jsonResponse,
 	loadProviders,
 	usagePayload,
 	usageService

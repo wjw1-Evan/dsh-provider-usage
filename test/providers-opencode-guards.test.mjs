@@ -11,9 +11,7 @@ import {
 	glmFixture,
 	installWire,
 	jsonResponse,
-	loadProviders,
-	usagePayload,
-	usageService
+	loadProviders
 } from "./support/harness.mjs";
 
 const providers = await loadProviders();

@@ -8,12 +8,9 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	glmFixture,
 	installWire,
 	jsonResponse,
-	loadProviders,
-	usagePayload,
-	usageService
+	loadProviders
 } from "./support/harness.mjs";
 
 const providers = await loadProviders();

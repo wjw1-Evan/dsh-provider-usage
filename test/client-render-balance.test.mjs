@@ -1,5 +1,5 @@
 // Widget rendering: provider cards, quota windows, balances and balance
-// breakdowns, GLM/OpenCode GO/Command Code tooltips, failover notices and the
+// breakdowns, GLM/OpenCode GO/Command Code tooltips and the
 // defensive rendering of malformed or missing payloads.
 
 import { test } from "node:test";
@@ -7,12 +7,9 @@ import assert from "node:assert/strict";
 import {
 	host,
 	pkg,
-	styleTags,
 	code,
 	react,
 	loadExports,
-	findClassName,
-	usageBody,
 	renderWidgetData,
 	firstProviderRows,
 	firstProviderTokenLine,
@@ -53,7 +50,6 @@ test("a missing console credential renders a clickable balance setup chip", () =
 			}),
 			provider("command-code", { balanceError: "Command Code 403: forbidden" })
 		],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -119,7 +115,6 @@ test("the host balanceSetup marker renders the setup chip for an API-key login",
 				balanceError: "OpenCode balance: the local OpenCode login is an API key, not an OpenCode Console session"
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -151,7 +146,6 @@ test("a credits response without top-up pools renders a no-top-up badge", () => 
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 51.9, status: "ok", resetsAt: null, windowMs: null }],
 			meta: { balanceMissing: true }
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -190,7 +184,6 @@ test("partial endpoint failures are named in the tooltip and the balance breakdo
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 51.9, status: "ok", resetsAt: null, windowMs: null }],
 			meta: { errors: ["Command Code /alpha/whoami 500: boom"] }
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -221,7 +214,6 @@ test("a low balance renders amber and a critical balance renders red", () => {
 			{ id: "b", name: "Low", status: "ok", account: null, plan: null, fallback: null, balance: { amount: 4.88, currency: "USD", source: "test" }, windows: [], meta: {} },
 			{ id: "c", name: "Critical", status: "ok", account: null, plan: null, fallback: null, balance: { amount: 0.5, currency: "CNY", source: "test" }, windows: [], meta: {} }
 		],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -271,7 +263,6 @@ test("the OpenCode GO monthly tooltip names cached tokens and the request count"
 				opencodeUsage: { ok: true, from: "2026-11-26", to: "2026-12-02", source: "opencode-db", orgName: "Default" }
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -359,7 +350,6 @@ test("the Command Code monthly tooltip adds the period and remaining credits", (
 				monthly: { remaining: 57.638408737, cap: 70 }
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	const widget = renderWidgetData(data, tt);
 	const rows = firstProviderRows(widget);
@@ -406,7 +396,6 @@ test("OpenCode GO shows per-window run-out projections", () => {
 				}
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	const widget = renderWidgetData(data, tt);
 	const rows = firstProviderRows(widget);
@@ -444,7 +433,6 @@ test("a servedStale payload shows the cached-data chip", () => {
 			meta: {}
 		}],
 		servedStale: true,
-		defaultProvider: "auto"
 	};
 	const widget = renderWidgetData(data, tt);
 	const head = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-head");
@@ -470,7 +458,6 @@ test("an error line is a keyboard-reachable retry control", () => {
 			windows: [],
 			meta: null
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -513,7 +500,6 @@ test("a missing OpenCode GO subscription renders guidance, not the raw entitleme
 			windows: [],
 			meta: null
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);

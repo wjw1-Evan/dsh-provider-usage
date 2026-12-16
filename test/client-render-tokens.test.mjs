@@ -1,12 +1,11 @@
 // Widget rendering: provider cards, quota windows, balances and balance
-// breakdowns, GLM/OpenCode GO/Command Code tooltips, failover notices and the
+// breakdowns, GLM/OpenCode GO/Command Code tooltips and the
 // defensive rendering of malformed or missing payloads.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
 	host,
-	pkg,
 	styleTags,
 	code,
 	react,
@@ -40,7 +39,6 @@ test("an exhausted window keeps its countdown and labels the status after the pe
 			],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -91,7 +89,6 @@ test("the monthly token total is a bottom summary line, not a row metric", () =>
 			],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -158,7 +155,6 @@ test("the monthly tooltip carries billing context and the mcp row shows its used
 				meta: {}
 			}
 		],
-		defaultProvider: "auto"
 	};
 	react.reset();
 	react.seed(0, data);
@@ -217,7 +213,6 @@ test("GLM credit windows show their pool and remaining, and MCP rows list tools"
 			],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	const rows = firstProviderRows(renderWidgetData(data, tt));
 
@@ -270,7 +265,6 @@ test("the GLM card shows only the subscription-period token total on its first l
 				}
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	const widget = renderWidgetData(data, tt);
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
@@ -304,7 +298,6 @@ test("the GLM card falls back to the seven-day wording without a subscription pe
 			windows: [{ key: "five-hour", labelKey: "window.five-hour", percent: 10, status: "ok", resetsAt: null, windowMs: null }],
 			meta: { usage: { rangeDays: 7, totalTokens: 1179706638 } }
 		}],
-		defaultProvider: "auto"
 	};
 	const stats = findClassName(renderWidgetData(data, tt), "dpu-glm-stats");
 	assert.ok(stats, "the summary line renders in the GLM card");
@@ -331,7 +324,6 @@ test("the GLM card keeps the summary and reset lines on one wrapping row", () =>
 				}
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	const row = findClassName(renderWidgetData(data, tt), "dpu-glm-meta");
 	assert.ok(row !== null, "both metric lines share one row container");
@@ -370,7 +362,6 @@ test("the GLM plan badge tooltip names the subscription and renewal", () => {
 				}
 			}
 		}],
-		defaultProvider: "auto"
 	};
 	const widget = renderWidgetData(data, tt);
 	const providers = widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers");
@@ -384,55 +375,6 @@ test("the GLM plan badge tooltip names the subscription and renewal", () => {
 		'GLM Coding Pro · plan.monthly · plan.renews:{"date":"2026-12-25"}',
 		"the tooltip names the product, cycle and next renewal"
 	);
-});
-
-test("malformed failover records never crash the widget notices", () => {
-	const exports = loadExports();
-	const tt = (key, params) => (params ? key + JSON.stringify(params) : key);
-	const dirty = {
-		enabled: true,
-		chain: [null, { provider: "glm" }, { provider: "glm", model: "glm-5" }, "text"],
-		health: [null, "x", { provider: "glm", code: "QUOTA", blocked: true, blockedUntil: "2026-12-05T00:00:00.000Z" }],
-		active: [null, { active: { provider: "glm", model: "glm-5" } }],
-		current: { provider: "glm", model: "glm-5", usage: "glm" },
-		lastDecision: { reason: "recovered", from: null, to: null },
-		lastError: { at: 1, message: "boom" }
-	};
-	const clean = exports.normalizeFailover(dirty);
-	assert.equal(clean.enabled, true);
-	assert.deepEqual(clean.next, { provider: "glm", model: "glm-5" }, "the first usable chain entry becomes the next target");
-	assert.equal(clean.complete, true);
-	assert.equal("chain" in clean, false, "the ranked chain does not leak into the UI state");
-	assert.equal("health" in clean, false);
-	assert.equal("active" in clean, false);
-	assert.equal("lastDecision" in clean, false);
-	assert.equal(clean.current.model, "glm-5");
-	assert.equal(clean.lastError.message, "boom");
-	assert.equal(exports.normalizeFailover(null), null);
-	assert.equal(exports.normalizeFailover([]), null);
-	assert.equal(exports.normalizeFailover({ enabled: "yes" }).enabled, false);
-	// Reduced snapshots (older host) stay partial instead of claiming there is
-	// no fallback.
-	const partial = exports.normalizeFailover({ enabled: true, current: { provider: "a", model: "b" } });
-	assert.equal(partial.complete, false);
-	assert.equal(partial.next, null);
-	assert.match(exports.failoverNotice(tt, partial), /widget\.failover\.pending$/);
-	assert.equal(
-		exports.failoverNotice(tt, dirty),
-		"widget.failover.current{\"to\":\"glm/glm-5\"} · widget.failover.next{\"to\":\"glm/glm-5\"}",
-		"the line names the model in use and the next target"
-	);
-	assert.match(
-		exports.failoverDetail(tt, dirty),
-		/^widget\.failover\.current\{"to":"glm\/glm-5"\}\nwidget\.failover\.nextDetail/,
-		"the popover explains the current model and the next target"
-	);
-	assert.equal(exports.failoverDetail(tt, null), "");
-	assert.equal(exports.failoverNotice(tt, null), "");
-	// The widget itself renders such a document without throwing.
-	const glm = { id: "glm", name: "GLM Code Plan", short: "GLM", status: "ok", account: null, plan: null, fallback: null, balance: null, windows: [], meta: {} };
-	const widget = renderWidgetData({ providers: [glm], providerOrder: ["glm"], failover: dirty }, tt);
-	assert.match(JSON.stringify(widget), /widget\.failover\./);
 });
 
 test("null provider rows and windows render without crashing", () => {

@@ -145,7 +145,7 @@ test("brand colours and the expected-remaining blue match on both sides", () => 
 		assert.equal(background[1].toLowerCase(), panel.get("--provider-" + id).toLowerCase(), "the " + id + " mark is the same colour as the panel's");
 	}
 	const fallbacks = [...css.matchAll(/var\(--dsw-static-deepseek-450, (#[0-9a-f]{6})\)/g)].map((match) => match[1].toLowerCase());
-	assert.ok(fallbacks.length >= 2, "the widget's expected-remaining blue names a fallback");
+	assert.ok(fallbacks.length >= 1, "the widget's expected-remaining blue names a fallback");
 	for (const fallback of fallbacks) assert.equal(fallback, panel.get("--expected").toLowerCase());
 });
 
@@ -173,7 +173,7 @@ test("the plugin settings page keeps its sizes in the PS constants", () => {
 	// One vertical padding per button size: a primary button is as tall as
 	// the secondary one beside it.
 	const padY = (key) => Number(block.match(new RegExp("\\b" + key + ": \\{[^}]*?padding: \"(\\d+)px "))[1]);
-	assert.deepEqual(["button", "buttonPrimary", "dangerButton"].map(padY), [6, 6, 6]);
+	assert.deepEqual(["button", "buttonPrimary"].map(padY), [6, 6]);
 	assert.equal(padY("buttonSmall"), 3);
 });
 
@@ -186,13 +186,13 @@ test("every settings-page control carries its hover and focus class", () => {
 		const expected = tag === "button" ? 'className: "dpu-cfg-' : 'className: "dpu-cfg-input"';
 		assert.ok(props.includes(expected), "a <" + tag + "> without its dpu-cfg class:\n" + props);
 	}
-	// 8 buttons (one of them the shared ▲/▼), 1 text field, 2 selects.
-	assert.equal(seen.length, 11, "buttons, text inputs and selects on the settings page");
+	// 7 buttons (one of them the shared ▲/▼), 1 text field, 2 selects.
+	assert.equal(seen.length, 10, "buttons, text inputs and selects on the settings page");
 	assert.equal([...SETTINGS_SOURCE.matchAll(/className: "dpu-cfg"/g)].length, 3, "each of the page's three roots resolves the scale variables");
 	assert.doesNotMatch(SETTINGS_SOURCE, /padding: "3px 10px"|padding: "4px 6px"/, "small controls read PS.buttonSmall / PS.selectSmall");
 
 	const css = widgetCss();
-	for (const selector of [".dpu-cfg-button:hover:not(:disabled)", ".dpu-cfg-primary:hover:not(:disabled)", ".dpu-cfg-danger:hover:not(:disabled)", ".dpu-cfg-ghost:hover:not(:disabled)", ".dpu-cfg-input:hover:not(:disabled)"]) {
+	for (const selector of [".dpu-cfg-button:hover:not(:disabled)", ".dpu-cfg-primary:hover:not(:disabled)", ".dpu-cfg-ghost:hover:not(:disabled)", ".dpu-cfg-input:hover:not(:disabled)"]) {
 		ruleFor(css, selector);
 	}
 });

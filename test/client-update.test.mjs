@@ -35,7 +35,6 @@ test("the update badge is a button that drives DSH's plugin manager", () => {
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 42, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {}
 		}],
-		defaultProvider: "auto",
 		update: { current: "0.15.0", available: true, latest: "0.16.0", managed: true }
 	};
 	const badge = findClassName(renderWidgetData(data, (key) => key), "dpu-update");
@@ -99,7 +98,6 @@ test("a linked checkout renders its chip instead of a plugin-manager button", ()
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 42, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	const restart = findClassName(renderWidgetData({
 		...base,
@@ -139,7 +137,6 @@ test("a copy whose install source the host did not name never gets the update bu
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 42, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {}
 		}],
-		defaultProvider: "auto"
 	};
 	const chip = (update) => findClassName(renderWidgetData({ ...base, update }, (key) => key), "dpu-update");
 	// `managed: null` is what a host that cannot read the profile install spec
@@ -257,7 +254,6 @@ test("an applied update stays hidden until the host reports it as current", () =
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 42, status: "ok", resetsAt: null, windowMs: null }],
 			meta: {}
 		}],
-		defaultProvider: "auto",
 		update: { current: "0.15.0", available: true, latest: "0.16.0", managed: true }
 	};
 	try {

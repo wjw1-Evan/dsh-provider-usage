@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { buildDesktopApp, PACKAGE_DIR, APP_BUNDLE_NAME, APP_EXECUTABLE_NAME } from "./build.mjs";
+import { buildDesktopApp, PACKAGE_DIR, APP_BUNDLE_NAME } from "./build.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
 import {
 	appExecutablePath,
