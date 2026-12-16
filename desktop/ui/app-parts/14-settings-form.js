@@ -7,6 +7,9 @@
 		{ provider: "kimi", labelKey: "credentials.kimi", refKey: "kimiApiKeyEnv" },
 		{ provider: "minimax", labelKey: "credentials.minimax", refKey: "minimaxApiKeyEnv" }
 	];
+	const CREDENTIAL_INPUT_PREFIX = "credential-input-";
+	/** Providers whose credential request is in flight; their rows stay disabled. */
+	const credentialBusy = new Set();
 
 	function selectValue(select, value) {
 		const text = String(value);
@@ -120,12 +123,49 @@
 		return t("credentials.fromEnv", { ref: status.ref || "" });
 	}
 
+	/** The credential row currently in the document for `provider`, if any. */
+	function credentialRow(provider) {
+		if (!CREDENTIAL_LIST || !CREDENTIAL_LIST.children) return null;
+		for (const row of Array.from(CREDENTIAL_LIST.children)) {
+			const controls = row && row.children ? row.children[1] : null;
+			const input = controls && controls.children ? controls.children[0] : null;
+			if (input && input.id === CREDENTIAL_INPUT_PREFIX + provider) return row;
+		}
+		return null;
+	}
+
+	/** Disable one row's input and both buttons while its request is in flight. */
+	function setCredentialRowBusy(provider, busy) {
+		const row = credentialRow(provider);
+		if (!row) return;
+		for (const node of Array.from(row.children[1].children)) {
+			if (node) node.disabled = busy;
+		}
+	}
+
+	/** Values typed into the rows that are about to be rebuilt, keyed by provider. */
+	function credentialDrafts() {
+		const drafts = new Map();
+		if (!CREDENTIAL_LIST || !CREDENTIAL_LIST.children) return drafts;
+		for (const row of Array.from(CREDENTIAL_LIST.children)) {
+			const controls = row && row.children ? row.children[1] : null;
+			const input = controls && controls.children ? controls.children[0] : null;
+			if (!input || typeof input.id !== "string" || input.id.indexOf(CREDENTIAL_INPUT_PREFIX) !== 0) continue;
+			drafts.set(input.id.slice(CREDENTIAL_INPUT_PREFIX.length), input.value);
+		}
+		return drafts;
+	}
+
 	/**
-	 * Rebuild the key rows. Inputs are always empty: a saved value is never
-	 * sent back to the page, so the row only shows its presence and source.
+	 * Rebuild the key rows. A saved value is never sent back to the page, so
+	 * the row only shows its presence and source; a draft typed into a row but
+	 * not yet submitted is carried across the rebuild.
 	 */
 	function renderCredentialRows() {
 		if (!CREDENTIAL_LIST || !state.config) return;
+		// The rows are rebuilt on every settings load/save: keep what was typed
+		// (and not yet sent) instead of silently dropping it.
+		const drafts = credentialDrafts();
 		CREDENTIAL_LIST.replaceChildren();
 		for (const field of CREDENTIAL_FIELDS) {
 			const status = credentialStatus(field.provider);
@@ -144,12 +184,20 @@
 			input.autocomplete = "new-password";
 			input.spellcheck = false;
 			input.placeholder = t("credentials.placeholder");
-			input.id = "credential-input-" + field.provider;
+			input.id = CREDENTIAL_INPUT_PREFIX + field.provider;
+			input.value = drafts.get(field.provider) || "";
 			label.setAttribute("for", input.id);
 			const save = el("button", "button button-ghost credential-save", t("credentials.save"));
 			save.type = "button";
+			save.setAttribute("aria-label", t("credentials.save") + " · " + t(field.labelKey));
 			const clear = el("button", "button button-ghost credential-clear", t("credentials.clear"));
 			clear.type = "button";
+			clear.setAttribute("aria-label", t("credentials.clear") + " · " + t(field.labelKey));
+			if (credentialBusy.has(field.provider)) {
+				input.disabled = true;
+				save.disabled = true;
+				clear.disabled = true;
+			}
 			controls.appendChild(input);
 			controls.appendChild(save);
 			controls.appendChild(clear);
@@ -176,9 +224,11 @@
 	 * carries presence/source only, never the value.
 	 */
 	async function saveCredential(field, input, note, clear) {
+		if (credentialBusy.has(field.provider)) return;
 		const value = clear ? "" : String(input.value || "").trim();
 		if (!clear && value === "") return;
-		input.disabled = true;
+		credentialBusy.add(field.provider);
+		setCredentialRowBusy(field.provider, true);
 		note.textContent = t("credentials.saving");
 		note.classList.remove("is-ok");
 		try {
@@ -186,20 +236,36 @@
 				method: "POST",
 				body: { provider: field.provider, value }
 			});
+			input.value = "";
 			if (state.settings && payload && payload.credentials) {
 				state.settings.credentials = payload.credentials;
 			}
 			const status = credentialStatus(field.provider);
-			note.textContent = credentialNoteText(status);
-			note.classList.toggle("is-ok", status.configured === true);
-			input.value = "";
+			// The row may have been rebuilt by a settings save while the request
+			// was in flight: update the row that is on screen now, never a
+			// detached one.
+			const row = credentialRow(field.provider);
+			if (row) {
+				const rowInput = row.children[1].children[0];
+				const rowNote = row.children[2];
+				if (rowInput) rowInput.value = "";
+				if (rowNote) {
+					rowNote.textContent = credentialNoteText(status);
+					rowNote.classList.toggle("is-ok", status.configured === true);
+				}
+			}
 			showToast(t(clear ? "credentials.cleared" : "credentials.saved"));
 			refreshUsage({ force: true });
 		} catch (error) {
-			note.textContent = t("credentials.saveFailed", { error: error.message });
-			note.classList.remove("is-ok");
+			const row = credentialRow(field.provider);
+			const rowNote = row ? row.children[2] : note;
+			if (rowNote) {
+				rowNote.textContent = t("credentials.saveFailed", { error: error.message });
+				rowNote.classList.remove("is-ok");
+			}
 		} finally {
-			input.disabled = false;
+			credentialBusy.delete(field.provider);
+			setCredentialRowBusy(field.provider, false);
 		}
 	}
 

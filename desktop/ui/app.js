@@ -2123,7 +2123,11 @@
 		const top = el("div", "provider-top");
 		// A provider that is not usable right now (error, disabled, unknown) is
 		// greyed out while keeping the same shape; partial failures still read ok.
-		const badge = el("div", "provider-badge", info.short);
+		// A real button, so the collapse control is reachable and operable from
+		// the keyboard as well as the pointer.
+		const badge = el("button", "provider-badge", info.short);
+		badge.type = "button";
+		badge.setAttribute("aria-label", String(info.name || provider.id || ""));
 		if (provider.status !== "ok") badge.classList.add("is-muted");
 		top.appendChild(badge);
 
@@ -2440,6 +2444,9 @@
 		{ provider: "kimi", labelKey: "credentials.kimi", refKey: "kimiApiKeyEnv" },
 		{ provider: "minimax", labelKey: "credentials.minimax", refKey: "minimaxApiKeyEnv" }
 	];
+	const CREDENTIAL_INPUT_PREFIX = "credential-input-";
+	/** Providers whose credential request is in flight; their rows stay disabled. */
+	const credentialBusy = new Set();
 
 	function selectValue(select, value) {
 		const text = String(value);
@@ -2553,12 +2560,49 @@
 		return t("credentials.fromEnv", { ref: status.ref || "" });
 	}
 
+	/** The credential row currently in the document for `provider`, if any. */
+	function credentialRow(provider) {
+		if (!CREDENTIAL_LIST || !CREDENTIAL_LIST.children) return null;
+		for (const row of Array.from(CREDENTIAL_LIST.children)) {
+			const controls = row && row.children ? row.children[1] : null;
+			const input = controls && controls.children ? controls.children[0] : null;
+			if (input && input.id === CREDENTIAL_INPUT_PREFIX + provider) return row;
+		}
+		return null;
+	}
+
+	/** Disable one row's input and both buttons while its request is in flight. */
+	function setCredentialRowBusy(provider, busy) {
+		const row = credentialRow(provider);
+		if (!row) return;
+		for (const node of Array.from(row.children[1].children)) {
+			if (node) node.disabled = busy;
+		}
+	}
+
+	/** Values typed into the rows that are about to be rebuilt, keyed by provider. */
+	function credentialDrafts() {
+		const drafts = new Map();
+		if (!CREDENTIAL_LIST || !CREDENTIAL_LIST.children) return drafts;
+		for (const row of Array.from(CREDENTIAL_LIST.children)) {
+			const controls = row && row.children ? row.children[1] : null;
+			const input = controls && controls.children ? controls.children[0] : null;
+			if (!input || typeof input.id !== "string" || input.id.indexOf(CREDENTIAL_INPUT_PREFIX) !== 0) continue;
+			drafts.set(input.id.slice(CREDENTIAL_INPUT_PREFIX.length), input.value);
+		}
+		return drafts;
+	}
+
 	/**
-	 * Rebuild the key rows. Inputs are always empty: a saved value is never
-	 * sent back to the page, so the row only shows its presence and source.
+	 * Rebuild the key rows. A saved value is never sent back to the page, so
+	 * the row only shows its presence and source; a draft typed into a row but
+	 * not yet submitted is carried across the rebuild.
 	 */
 	function renderCredentialRows() {
 		if (!CREDENTIAL_LIST || !state.config) return;
+		// The rows are rebuilt on every settings load/save: keep what was typed
+		// (and not yet sent) instead of silently dropping it.
+		const drafts = credentialDrafts();
 		CREDENTIAL_LIST.replaceChildren();
 		for (const field of CREDENTIAL_FIELDS) {
 			const status = credentialStatus(field.provider);
@@ -2577,12 +2621,20 @@
 			input.autocomplete = "new-password";
 			input.spellcheck = false;
 			input.placeholder = t("credentials.placeholder");
-			input.id = "credential-input-" + field.provider;
+			input.id = CREDENTIAL_INPUT_PREFIX + field.provider;
+			input.value = drafts.get(field.provider) || "";
 			label.setAttribute("for", input.id);
 			const save = el("button", "button button-ghost credential-save", t("credentials.save"));
 			save.type = "button";
+			save.setAttribute("aria-label", t("credentials.save") + " · " + t(field.labelKey));
 			const clear = el("button", "button button-ghost credential-clear", t("credentials.clear"));
 			clear.type = "button";
+			clear.setAttribute("aria-label", t("credentials.clear") + " · " + t(field.labelKey));
+			if (credentialBusy.has(field.provider)) {
+				input.disabled = true;
+				save.disabled = true;
+				clear.disabled = true;
+			}
 			controls.appendChild(input);
 			controls.appendChild(save);
 			controls.appendChild(clear);
@@ -2609,9 +2661,11 @@
 	 * carries presence/source only, never the value.
 	 */
 	async function saveCredential(field, input, note, clear) {
+		if (credentialBusy.has(field.provider)) return;
 		const value = clear ? "" : String(input.value || "").trim();
 		if (!clear && value === "") return;
-		input.disabled = true;
+		credentialBusy.add(field.provider);
+		setCredentialRowBusy(field.provider, true);
 		note.textContent = t("credentials.saving");
 		note.classList.remove("is-ok");
 		try {
@@ -2619,20 +2673,36 @@
 				method: "POST",
 				body: { provider: field.provider, value }
 			});
+			input.value = "";
 			if (state.settings && payload && payload.credentials) {
 				state.settings.credentials = payload.credentials;
 			}
 			const status = credentialStatus(field.provider);
-			note.textContent = credentialNoteText(status);
-			note.classList.toggle("is-ok", status.configured === true);
-			input.value = "";
+			// The row may have been rebuilt by a settings save while the request
+			// was in flight: update the row that is on screen now, never a
+			// detached one.
+			const row = credentialRow(field.provider);
+			if (row) {
+				const rowInput = row.children[1].children[0];
+				const rowNote = row.children[2];
+				if (rowInput) rowInput.value = "";
+				if (rowNote) {
+					rowNote.textContent = credentialNoteText(status);
+					rowNote.classList.toggle("is-ok", status.configured === true);
+				}
+			}
 			showToast(t(clear ? "credentials.cleared" : "credentials.saved"));
 			refreshUsage({ force: true });
 		} catch (error) {
-			note.textContent = t("credentials.saveFailed", { error: error.message });
-			note.classList.remove("is-ok");
+			const row = credentialRow(field.provider);
+			const rowNote = row ? row.children[2] : note;
+			if (rowNote) {
+				rowNote.textContent = t("credentials.saveFailed", { error: error.message });
+				rowNote.classList.remove("is-ok");
+			}
 		} finally {
-			input.disabled = false;
+			credentialBusy.delete(field.provider);
+			setCredentialRowBusy(field.provider, false);
 		}
 	}
 
@@ -2672,7 +2742,19 @@
 		segmented.parentElement.appendChild(note);
 	}
 
+	/** The element that had focus when the sheet opened; focus returns there. */
+	let settingsOpener = null;
+
 	async function openSettings() {
+		if (!SETTINGS_EL.hidden) {
+			populateSettings();
+			SETTINGS_TITLE.focus();
+			return;
+		}
+		// Captured before any await: by the time the sheet opens the click may
+		// already have moved focus.
+		const active = document.activeElement;
+		const opener = active && active !== document.body && active !== document.documentElement ? active : null;
 		if (!state.config) {
 			const loaded = await loadSettings();
 			if (!loaded) {
@@ -2680,6 +2762,7 @@
 				return;
 			}
 		}
+		settingsOpener = opener;
 		populateSettings();
 		SETTINGS_EL.hidden = false;
 		SETTINGS_EL.setAttribute("aria-hidden", "false");
@@ -2694,8 +2777,51 @@
 		SETTINGS_EL.hidden = true;
 		SETTINGS_EL.setAttribute("aria-hidden", "true");
 		nativePost({ type: "settings", open: false });
-		SETTINGS_BUTTON.focus();
+		const opener = settingsOpener;
+		settingsOpener = null;
+		if (opener && typeof opener.focus === "function" && opener.isConnected !== false) opener.focus();
+		else SETTINGS_BUTTON.focus();
 		nativePostHeight();
+	}
+
+	const SETTINGS_FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+	/** The visible controls of the open sheet, in document order. */
+	function settingsFocusables() {
+		if (!SETTINGS_EL || typeof SETTINGS_EL.querySelectorAll !== "function") return [];
+		return Array.from(SETTINGS_EL.querySelectorAll(SETTINGS_FOCUSABLE)).filter((node) => {
+			if (!node || node.hidden) return false;
+			return !(node.getAttribute && node.getAttribute("aria-hidden") === "true");
+		});
+	}
+
+	/**
+	 * Keep Tab inside the sheet: the panel behind it is covered but still in the
+	 * tab order, so without this the focus ring disappears under the overlay
+	 * after the last control.
+	 */
+	function trapSettingsFocus(event) {
+		if (!event || event.key !== "Tab" || SETTINGS_EL.hidden) return;
+		const items = settingsFocusables();
+		if (items.length === 0) {
+			if (typeof event.preventDefault === "function") event.preventDefault();
+			SETTINGS_TITLE.focus();
+			return;
+		}
+		const first = items[0];
+		const last = items[items.length - 1];
+		const active = document.activeElement;
+		const inside = active && typeof SETTINGS_EL.contains === "function" ? SETTINGS_EL.contains(active) : false;
+		if (event.shiftKey) {
+			// The title sits before the first control and is focused on open.
+			if (active === first || active === SETTINGS_TITLE || !inside) {
+				event.preventDefault();
+				last.focus();
+			}
+		} else if (active === last || !inside) {
+			event.preventDefault();
+			first.focus();
+		}
 	}
 
 	async function saveSettings(event) {
@@ -2783,6 +2909,7 @@
 		SETTINGS_EL.addEventListener("click", (event) => {
 			if (event.target === SETTINGS_EL) closeSettings();
 		});
+		SETTINGS_EL.addEventListener("keydown", trapSettingsFocus);
 		LAUNCH_TOGGLE.addEventListener("change", onLaunchToggle);
 		if (UPDATE_BADGE) UPDATE_BADGE.addEventListener("click", onUpdateBadgeClick);
 		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {
@@ -3067,12 +3194,14 @@
 				startUpdatePoll();
 			} catch (error) {
 				// The old server disappears while the installer replaces the app.
-				// Keep polling for a while; if nothing comes back, say so instead
-				// of leaving the badge on "Updating…" forever.
+				// Keep polling for a while; if nothing comes back, end in the
+				// failed phase (which keeps the retry path available) instead of
+				// leaving the badge on "Updating…" forever.
 				state.updatePollErrors = (state.updatePollErrors || 0) + 1;
 				if (state.updatePollErrors >= 15) {
-					state.updatePhase = "restart";
+					state.updatePhase = "failed";
 					state.updateError = error && error.message ? error.message : String(error);
+					showToast(t("update.failed.title", { error: state.updateError }));
 					renderUpdate();
 					return;
 				}

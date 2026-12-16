@@ -386,6 +386,24 @@ export function createUpdateService(options = {}) {
 					// The journal is best effort.
 				}
 			});
+			child.once("exit", (code, signal) => {
+				applying = false;
+				const state = readState();
+				// A runner that died before recording a result (killed, crashed)
+				// would otherwise keep its running phase blocking updates for
+				// UPDATE_STALE_JOB_MS. It is gone, so record the failure now.
+				if (state === null || runningState(state) === null) return;
+				try {
+					writeState({
+						...state,
+						phase: "failed",
+						finishedAt: new Date(now()).toISOString(),
+						message: `update runner exited (${code ?? signal ?? "unknown"})`
+					});
+				} catch {
+					// The journal is best effort.
+				}
+			});
 			child.unref();
 			applying = true;
 			return { ok: true, phase: "starting", version };

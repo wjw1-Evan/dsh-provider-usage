@@ -59,7 +59,7 @@
 			</span>
 		</footer>
 
-		<section class="settings" id="settings" hidden aria-hidden="true" aria-labelledby="settings-title">
+		<section class="settings" id="settings" role="dialog" aria-modal="true" hidden aria-hidden="true" aria-labelledby="settings-title">
 			<form class="settings-form" id="settings-form" novalidate>
 				<header class="settings-head">
 					<div>
@@ -125,7 +125,7 @@
 						<legend data-i18n="settings.appearance">Appearance</legend>
 						<div class="field-column">
 							<span class="field-label" data-i18n="settings.panelMode">Panel position</span>
-							<div class="segmented" role="radiogroup" aria-label="Panel position">
+							<div class="segmented" role="radiogroup" aria-label="Panel position" data-i18n-aria="settings.panelMode">
 								<label class="segment"><input type="radio" name="panelMode" value="floating"><span data-i18n="settings.mode.floating">Float above windows</span></label>
 								<label class="segment"><input type="radio" name="panelMode" value="desktop"><span data-i18n="settings.mode.desktop">On the desktop</span></label>
 							</div>

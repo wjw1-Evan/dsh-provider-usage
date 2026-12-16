@@ -1,5 +1,7 @@
 # dsh-multi-provider-usage v0.11.0 全量代码安全审计报告
 
+> **归档说明**：这是历史审计记录。报告涉及的插件自更新代码已于 0.16.0 交给 DSH 插件管理器，自动故障转移（failover）已于 0.36.0 移除；文中指向这些模块的链接与行号不再对应现存文件，结论仅作追溯保留。
+
 - 审计日期：2026-12-04
 - 审计对象：`dsh-multi-provider-usage` v0.11.0（工作目录 `/Users/Shared/Projects/dsh-provider-usage`）
 - 测试基线：`node test/run.mjs` → **353 通过 / 0 失败**

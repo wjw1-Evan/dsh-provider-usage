@@ -349,7 +349,12 @@ export function loadDesktopConfig(options = {}) {
 	try {
 		return { config: normalizeDesktopConfig(JSON.parse(text)), file, exists: true, error: null };
 	} catch (error) {
-		return { config: normalizeDesktopConfig({}), file, exists: true, error: `invalid JSON in ${file}: ${error?.message ?? error}` };
+		// V8's message quotes the text around the syntax error, which can be a
+		// credential value from desktop.json: keep only the location.
+		const message = error instanceof Error ? error.message : String(error);
+		const at = /\(line \d+ column \d+\)/.exec(message);
+		const where = at === null ? "" : ` (${at[0].slice(1, -1)})`;
+		return { config: normalizeDesktopConfig({}), file, exists: true, error: `invalid JSON in ${file}${where}` };
 	}
 }
 

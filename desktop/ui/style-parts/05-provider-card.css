@@ -54,6 +54,7 @@
 	place-items: center;
 	width: 27px;
 	height: 27px;
+	padding: 0;
 	flex: 0 0 auto;
 	border-radius: var(--r-md);
 	color: #fff;

@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 
 const MAIN_SWIFT = join(dirname(fileURLToPath(import.meta.url)), "..", "desktop", "macos", "main.swift");
 const APP_DELEGATE_SWIFT = join(dirname(fileURLToPath(import.meta.url)), "..", "desktop", "macos", "app-delegate.swift");
+const PANEL_WINDOW_SWIFT = join(dirname(fileURLToPath(import.meta.url)), "..", "desktop", "macos", "panel-window.swift");
+const WEB_VIEW_SWIFT = join(dirname(fileURLToPath(import.meta.url)), "..", "desktop", "macos", "web-view.swift");
 const TOKEN = "synthetic_Token-0123456789abcdefghijklmn";
 const INTERPOLATION = "\u0000INTERPOLATION\u0000";
 
@@ -112,4 +114,19 @@ test("the accessory shell installs an Edit menu so web text fields can paste", (
 		const pattern = new RegExp(`#selector\\(NSText\\.${selector}\\(_:\\)\\)[\\s\\S]{0,160}keyEquivalent: "${key}"`);
 		assert.match(source, pattern, `${selector} must keep the Cmd+${key.toUpperCase()} shortcut`);
 	}
+});
+
+test("the shell keeps its quit, navigation and geometry safeguards", () => {
+	// The Swift shell is only compiled on macOS with the Command Line Tools, so
+	// these intent checks run everywhere; desktop/build.mjs is the real compile.
+	const delegate = readFileSync(APP_DELEGATE_SWIFT, "utf8");
+	assert.match(delegate, /stopServer\(waitForExit: true\)/, "quitting waits for the child before the main queue stops");
+	assert.match(delegate, /removeScriptMessageHandler\(forName: "dshDesktop"\)/, "the script-message handler is removed on quit");
+
+	const webView = readFileSync(WEB_VIEW_SWIFT, "utf8");
+	assert.match(webView, /scheme == "http" \|\| scheme == "https"/, "https link clicks reach the browser hand-off");
+
+	const panel = readFileSync(PANEL_WINDOW_SWIFT, "utf8");
+	assert.match(panel, /targetSize\.width = min\(size\.width/, "the panel size is clamped before its position");
+	assert.match(panel, /max\(visible\.minX \+ 8, min\(origin\.x/, "the position clamp keeps its lower bound");
 });

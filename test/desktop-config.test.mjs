@@ -375,6 +375,11 @@ test("LaunchAgent plist contains the app executable and escapes XML", () => {
 	assert.match(plist, /A &amp; B/);
 	assert.match(plist, /DSHProviderUsage/);
 	assert.equal(plist.includes("A & B"), false);
+	// launchd's stdio goes to its own file: desktop.log is written and rotated
+	// by the shell, and sharing it duplicated every line and broke rotation.
+	assert.match(plist, /<key>StandardOutPath<\/key>\s*<string>[^<]*desktop-launchd\.log<\/string>/);
+	assert.match(plist, /<key>StandardErrorPath<\/key>\s*<string>[^<]*desktop-launchd\.log<\/string>/);
+	assert.equal(plist.includes("desktop.log<"), false, "launchd never owns the rotating log");
 
 	// A relocated settings directory (or pinned Node) must reach the login item:
 	// launchd does not inherit the shell environment.
@@ -405,4 +410,30 @@ test("the login item can be enabled, inspected and disabled without launchctl", 
 		assert.equal(existsSync(file), false);
 		assert.equal(launchAgentStatus({ home, appPath }).enabled, false);
 	});
+});
+
+test("a corrupt settings file never echoes the credential text around the error", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-config-leak-"));
+	try {
+		const dir = join(home, ".dsh-provider-usage");
+		mkdirSync(dir, { recursive: true });
+		const text = '{"credentials": {"ZAI_API_KEY": sk-super-secret-value}, "refreshMs": 60000}';
+		writeFileSync(join(dir, "desktop.json"), text, { mode: 0o600 });
+
+		let raw = "";
+		try {
+			JSON.parse(text);
+		} catch (error) {
+			raw = error.message;
+		}
+		assert.ok(raw.includes("sk-super"), "the raw V8 message quotes the credential text");
+
+		const loaded = loadDesktopConfig({ home, env: {} });
+		assert.equal(loaded.exists, true);
+		assert.match(loaded.error, /invalid JSON/);
+		assert.equal(loaded.error.includes("sk-super"), false, "the credential text is not echoed");
+		assert.equal(loaded.error.includes("ZAI_API_KEY"), false, "nor the key name from the file");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });

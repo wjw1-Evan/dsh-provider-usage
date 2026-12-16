@@ -187,7 +187,7 @@ extension AppDelegate {
 		}
 	}
 
-	func stopServer() {
+	func stopServer(waitForExit: Bool = false) {
 		serverGeneration += 1
 		startTimeout?.cancel()
 		startTimeout = nil
@@ -201,13 +201,25 @@ extension AppDelegate {
 			process.terminationHandler = nil
 			if process.isRunning {
 				process.terminate()
-				// Node exits on SIGTERM promptly, but a wedged child must not outlive
-				// the shell (it would keep the port and the lock). Escalate after a
-				// grace period.
-				let pid = process.processIdentifier
-				DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-					if kill(pid, 0) == 0 {
-						_ = kill(pid, SIGKILL)
+				if waitForExit {
+					// On the quit path the main queue stops right after this
+					// call, so an asyncAfter escalation would never run: wait
+					// briefly here and then kill. `process.isRunning` (not
+					// kill(pid, 0)) avoids racing a recycled PID.
+					let deadline = Date().addingTimeInterval(1.5)
+					while process.isRunning && Date() < deadline {
+						Thread.sleep(forTimeInterval: 0.05)
+					}
+					if process.isRunning {
+						_ = kill(process.processIdentifier, SIGKILL)
+					}
+				} else {
+					// Node exits on SIGTERM promptly, but a wedged child must not
+					// outlive the shell (it would keep the port and the lock).
+					DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+						if process.isRunning {
+							_ = kill(process.processIdentifier, SIGKILL)
+						}
 					}
 				}
 			}

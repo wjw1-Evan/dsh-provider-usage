@@ -216,12 +216,14 @@
 				startUpdatePoll();
 			} catch (error) {
 				// The old server disappears while the installer replaces the app.
-				// Keep polling for a while; if nothing comes back, say so instead
-				// of leaving the badge on "Updating…" forever.
+				// Keep polling for a while; if nothing comes back, end in the
+				// failed phase (which keeps the retry path available) instead of
+				// leaving the badge on "Updating…" forever.
 				state.updatePollErrors = (state.updatePollErrors || 0) + 1;
 				if (state.updatePollErrors >= 15) {
-					state.updatePhase = "restart";
+					state.updatePhase = "failed";
 					state.updateError = error && error.message ? error.message : String(error);
+					showToast(t("update.failed.title", { error: state.updateError }));
 					renderUpdate();
 					return;
 				}

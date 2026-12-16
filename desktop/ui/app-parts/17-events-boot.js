@@ -18,6 +18,7 @@
 		SETTINGS_EL.addEventListener("click", (event) => {
 			if (event.target === SETTINGS_EL) closeSettings();
 		});
+		SETTINGS_EL.addEventListener("keydown", trapSettingsFocus);
 		LAUNCH_TOGGLE.addEventListener("change", onLaunchToggle);
 		if (UPDATE_BADGE) UPDATE_BADGE.addEventListener("click", onUpdateBadgeClick);
 		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {

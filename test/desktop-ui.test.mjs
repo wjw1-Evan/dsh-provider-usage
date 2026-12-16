@@ -1676,6 +1676,183 @@ test("the panel stylesheet lets a long meta line give way at its plan before the
 	assert.match(STYLE_SOURCE, /\.provider-meta-sep\s*\{[^}]*white-space:\s*pre;/);
 });
 
+test("saving settings keeps a credential draft that was not sent yet", async () => {
+	const harness = createHarness({ token: "abc" });
+	await settle();
+	const row = harness.elements.get("credential-list").children[0];
+	const input = row.children[1].children[0];
+	input.value = "sk-unsent-draft";
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const rebuilt = harness.elements.get("credential-list").children[0];
+	assert.notEqual(rebuilt, row, "the settings save rebuilds the credential rows");
+	assert.equal(rebuilt.children[1].children[0].value, "sk-unsent-draft", "the typed key survives the rebuild");
+	assert.equal(harness.fetchCalls.filter((call) => call.path === "/api/credentials").length, 0, "the draft was never posted");
+});
+
+test("a credential row stays single-flight and reports the server's final state", async () => {
+	let releaseSave = null;
+	const statuses = {
+		"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null },
+		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
+		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
+		glm: { ref: "ZAI_API_KEY", configured: false, source: null },
+		kimi: { ref: "KIMI_API_KEY", configured: false, source: null },
+		minimax: { ref: "MINIMAX_API_KEY", configured: false, source: null }
+	};
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsPayload({}, statuses);
+			if (call.path === "/api/credentials") {
+				const body = JSON.parse(call.body);
+				if (body.value !== "") {
+					return new Promise((resolve) => {
+						releaseSave = () => resolve(ok({
+							credentials: {
+								...statuses,
+								"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: true, source: "override" }
+							}
+						}));
+					});
+				}
+				return ok({ credentials: { ...statuses, "opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null } } });
+			}
+			return defaultRespond(call);
+		}
+	});
+	await settle();
+	const row = harness.elements.get("credential-list").children[0];
+	const input = row.children[1].children[0];
+	const save = row.children[1].children[1];
+	const clear = row.children[1].children[2];
+	input.value = "sk-secret";
+	const pending = save.dispatch("click");
+	await settle();
+	assert.equal(input.disabled, true);
+	assert.equal(save.disabled, true, "Save is disabled while the request is in flight");
+	assert.equal(clear.disabled, true, "Clear is disabled while the request is in flight");
+	await clear.dispatch("click");
+	assert.equal(harness.fetchCalls.filter((call) => call.path === "/api/credentials").length, 1, "a click while busy is ignored");
+
+	// A settings save rebuilds the rows while the request is still pending: the
+	// new row keeps the draft and stays disabled.
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const rebuilt = harness.elements.get("credential-list").children[0];
+	assert.notEqual(rebuilt, row);
+	assert.equal(rebuilt.children[1].children[0].value, "sk-secret");
+	assert.equal(rebuilt.children[1].children[0].disabled, true);
+
+	assert.equal(typeof releaseSave, "function");
+	releaseSave();
+	await pending;
+	await settle();
+	assert.equal(rebuilt.children[1].children[0].value, "", "a successful save clears the draft");
+	assert.equal(rebuilt.children[2].textContent, "Saved in desktop.json.", "the visible row follows the server's final state");
+	assert.equal(rebuilt.children[1].children[1].disabled, false);
+});
+
+test("an exhausted update poll ends in the failed phase with a retry", async () => {
+	let updateReads = 0;
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings") return settingsWithApp();
+			if (call.path.startsWith("/api/usage")) return ok(usagePayload());
+			if (call.path === "/api/update" && call.method === "POST") return ok({ ok: true, phase: "starting", version: "0.18.0" });
+			if (call.path.startsWith("/api/update")) {
+				updateReads += 1;
+				if (updateReads === 1) return ok(updatePayload());
+				return { ok: false, status: 500, json: async () => ({ error: "installer-restart-failed" }) };
+			}
+			return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
+		}
+	});
+	await settle();
+	assert.equal(harness.elements.get("update-badge").getAttribute("data-phase"), "running");
+	for (let index = 0; index < 15; index += 1) {
+		const timer = harness.timers[harness.timers.length - 1];
+		timer();
+		await settle();
+	}
+	const badge = harness.elements.get("update-badge");
+	assert.equal(badge.getAttribute("data-phase"), "failed");
+	assert.equal(badge.textContent, "Update failed");
+	assert.match(badge.title, /installer-restart-failed/);
+	assert.equal(harness.elements.get("update-check").disabled, false, "the check button retries after a failed restart");
+});
+
+test("the provider mark is a keyboard-operable button", async () => {
+	const harness = createHarness({ token: "abc" });
+	await settle();
+	const card = providerCard(harness, "opencode-go");
+	const badge = findByClass(card, "provider-badge");
+	assert.equal(badge.tagName, "BUTTON");
+	assert.equal(badge.type, "button");
+	assert.equal(badge.getAttribute("aria-label"), "OpenCode GO");
+	await badge.dispatch("click");
+	assert.equal(card.classList.contains("is-collapsed"), true, "the button still collapses the card");
+});
+
+test("credential buttons name the provider they belong to", async () => {
+	const harness = createHarness({ token: "abc" });
+	await settle();
+	const rows = harness.elements.get("credential-list").children;
+	assert.match(rows[0].children[1].children[1].getAttribute("aria-label"), /OpenCode GO/);
+	assert.match(rows[0].children[1].children[2].getAttribute("aria-label"), /OpenCode GO/);
+	assert.match(rows[3].children[1].children[1].getAttribute("aria-label"), /GLM/);
+});
+
+test("the settings sheet is a modal dialog and gives focus back to its opener", async () => {
+	assert.match(INDEX_SOURCE, /id="settings"[^>]*role="dialog"/);
+	assert.match(INDEX_SOURCE, /id="settings"[^>]*aria-modal="true"/);
+	const harness = createHarness({ token: "abc" });
+	await settle();
+	const opener = harness.elements.get("update-badge");
+	let openerFocused = 0;
+	let settingsFocused = 0;
+	opener.focus = () => { openerFocused += 1; };
+	harness.elements.get("settings-button").focus = () => { settingsFocused += 1; };
+	harness.document.activeElement = opener;
+	harness.window.dshOpenSettings();
+	await settle();
+	assert.equal(harness.elements.get("settings").hidden, false);
+	await harness.elements.get("settings-cancel").dispatch("click");
+	assert.equal(openerFocused, 1, "focus returns to the opener");
+	assert.equal(settingsFocused, 0);
+});
+
+test("the settings dialog traps Tab at both ends", async () => {
+	const harness = createHarness({ token: "abc" });
+	await settle();
+	harness.window.dshOpenSettings();
+	await settle();
+	const settingsEl = harness.elements.get("settings");
+	const title = harness.elements.get("settings-title");
+	const first = fakeElement("button");
+	const last = fakeElement("button");
+	const focused = [];
+	first.focus = () => focused.push("first");
+	last.focus = () => focused.push("last");
+	settingsEl.querySelectorAll = () => [first, last];
+	settingsEl.contains = (node) => node === first || node === last || node === title;
+	let prevented = 0;
+	harness.document.activeElement = last;
+	await settingsEl.dispatch("keydown", { key: "Tab", preventDefault: () => { prevented += 1; } });
+	assert.deepEqual(focused, ["first"], "Tab from the last control wraps to the first");
+	assert.equal(prevented, 1);
+	harness.document.activeElement = first;
+	await settingsEl.dispatch("keydown", { key: "Tab", shiftKey: true, preventDefault: () => { prevented += 1; } });
+	assert.deepEqual(focused, ["first", "last"], "Shift+Tab from the first control wraps to the last");
+	assert.equal(prevented, 2);
+});
+
+test("the panel-position group is labelled through the i18n table", () => {
+	assert.match(INDEX_SOURCE, /role="radiogroup"[^>]*data-i18n-aria="settings\.panelMode"/);
+});
+
 test("desktop/ui/app.js is a fresh concatenation of desktop/ui/app-parts/*.js", () => {
 	// app.js is generated: a banner plus the ordered fragments from the manifest.
 	// It is committed and copied into the .app bundle, so the shipped script can go

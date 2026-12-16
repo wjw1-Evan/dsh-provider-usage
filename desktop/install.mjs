@@ -398,15 +398,36 @@ export function installDesktop(options = {}) {
  * @returns {string}
  */
 export function assertSafeRemoval(target, options) {
+	// Compare real paths: a symlink inside home must not smuggle a removal
+	// target outside it (the lexical resolve alone cannot see that).
+	const realLocation = (value) => {
+		// A target that does not exist yet still needs its existing ancestors
+		// resolved (/var is a symlink to /private/var on macOS), so walk up to
+		// the nearest existing directory and re-append the missing segments.
+		let current = resolve(value);
+		const missing = [];
+		while (true) {
+			try {
+				return join(realpathSync(current), ...missing.reverse());
+			} catch {
+				const parent = dirname(current);
+				if (parent === current) return resolve(value);
+				missing.push(basename(current));
+				current = parent;
+			}
+		}
+	};
 	const home = resolve(options.home ?? homedir());
+	const homeReal = realLocation(home);
 	const description = options.description ?? "path";
 	const resolvedTarget = resolve(target);
-	if (resolvedTarget === sep || resolvedTarget === home || home.startsWith(resolvedTarget + sep)) {
+	const targetReal = realLocation(resolvedTarget);
+	if (targetReal === sep || targetReal === homeReal || homeReal.startsWith(targetReal + sep)) {
 		throw new Error("refusing to remove " + description + " " + resolvedTarget + ": it is the home directory or one of its ancestors");
 	}
 	const allowed = (options.allowedParents ?? []).map((parent) => resolve(parent));
 	if (allowed.length === 0) throw new Error("refusing to remove " + description + " " + resolvedTarget + ": no allowed location is known");
-	const inside = allowed.some((parent) => resolvedTarget.startsWith(parent + sep));
+	const inside = allowed.some((parent) => targetReal.startsWith(realLocation(parent) + sep));
 	if (!inside) {
 		throw new Error("refusing to remove " + description + " " + resolvedTarget + ": it is not inside " + allowed.join(", "));
 	}
@@ -437,7 +458,16 @@ export function uninstallDesktop(options = {}) {
 		// The settings directory is ~/.dsh-provider-usage or the
 		// DSH_PROVIDER_USAGE_HOME override, which must live inside the home
 		// directory (or the recorded install location) to be purged.
-		settingsTarget = assertSafeRemoval(desktopHome({ home, env }), { home, description: "settings", allowedParents: [home, ...recordedDirs] });
+		const settingsDir = desktopHome({ home, env });
+		settingsTarget = assertSafeRemoval(settingsDir, { home, description: "settings", allowedParents: [home, ...recordedDirs] });
+		// Being inside home is not enough: `--purge` deletes recursively, so a
+		// DSH_PROVIDER_USAGE_HOME pointing at Documents (or any other real
+		// directory) must be refused unless it looks like this app's state.
+		const isDefault = resolve(settingsDir) === join(resolve(home), ".dsh-provider-usage");
+		const markers = ["desktop.json", "runtime.json", "update-state.json", "glm-auto-redeem.json", "settings.json", "desktop.log"];
+		if (!isDefault && !markers.some((name) => existsSync(join(settingsTarget, name)))) {
+			throw new Error("refusing to remove settings " + settingsTarget + ": it does not contain this app's files");
+		}
 	}
 
 	if (!quiet) console.log("[desktop] stopping app…");

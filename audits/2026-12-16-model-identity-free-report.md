@@ -1,5 +1,7 @@
 # 同名模型 / 免费模型判定复核报告
 
+> **归档说明**：本报告针对 0.36.0 之前的自动故障转移功能；该功能已在 0.36.0 移除，被测代码与复现脚本不再存在，结论仅作追溯保留。
+
 日期：2026-12-16  
 被测代码：[lib/failover/routes.js](../lib/failover/routes.js)（`describeModel`、`isFreeModel`、`autoChainFor`）  
 复核脚本：[audits/2026-12-16-model-identity-free.mjs](2026-12-16-model-identity-free.mjs)

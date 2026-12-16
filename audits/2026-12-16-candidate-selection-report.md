@@ -1,5 +1,7 @@
 # 候选模型选择测试报告
 
+> **归档说明**：本报告针对 0.36.0 之前的自动故障转移功能；该功能已在 0.36.0 移除，被测代码与复现脚本不再存在，结论仅作追溯保留。
+
 日期：2026-12-16  
 被测代码：[lib/failover/routes.js](../lib/failover/routes.js)（`autoChainFor` / `compareRanked`）、[lib/failover/selection.js](../lib/failover/selection.js)、[lib/failover/install/stream.js](../lib/failover/install/stream.js)  
 复现脚本：[audits/2026-12-16-candidate-selection.mjs](2026-12-16-candidate-selection.mjs)

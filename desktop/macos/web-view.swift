@@ -87,19 +87,21 @@ extension AppDelegate {
 			decisionHandler(.allow)
 			return
 		}
-		guard scheme == "http", let port = serverPort else {
-			decisionHandler(.cancel)
-			return
-		}
 		let host = (url.host ?? "").lowercased()
-		let isLocal = (host == "127.0.0.1" || host == "localhost" || host == "::1") && (url.port ?? 80) == port
-		if isLocal {
-			decisionHandler(.allow)
-			return
+		if scheme == "http", let port = serverPort {
+			let isLocal = (host == "127.0.0.1" || host == "localhost" || host == "::1") && (url.port ?? 80) == port
+			if isLocal {
+				decisionHandler(.allow)
+				return
+			}
 		}
-		logLine("blocked navigation to \(scheme)://\(host)")
-		if navigationAction.navigationType == .linkActivated {
-			NSWorkspace.shared.open(url)
+		// Plain http(s) link clicks leave for the default browser; everything
+		// else (remote pages, subframes, script navigations) is cancelled.
+		if scheme == "http" || scheme == "https" {
+			logLine("blocked navigation to \(scheme)://\(host)")
+			if navigationAction.navigationType == .linkActivated {
+				NSWorkspace.shared.open(url)
+			}
 		}
 		decisionHandler(.cancel)
 	}

@@ -1,4 +1,16 @@
+	/** The element that had focus when the sheet opened; focus returns there. */
+	let settingsOpener = null;
+
 	async function openSettings() {
+		if (!SETTINGS_EL.hidden) {
+			populateSettings();
+			SETTINGS_TITLE.focus();
+			return;
+		}
+		// Captured before any await: by the time the sheet opens the click may
+		// already have moved focus.
+		const active = document.activeElement;
+		const opener = active && active !== document.body && active !== document.documentElement ? active : null;
 		if (!state.config) {
 			const loaded = await loadSettings();
 			if (!loaded) {
@@ -6,6 +18,7 @@
 				return;
 			}
 		}
+		settingsOpener = opener;
 		populateSettings();
 		SETTINGS_EL.hidden = false;
 		SETTINGS_EL.setAttribute("aria-hidden", "false");
@@ -20,8 +33,51 @@
 		SETTINGS_EL.hidden = true;
 		SETTINGS_EL.setAttribute("aria-hidden", "true");
 		nativePost({ type: "settings", open: false });
-		SETTINGS_BUTTON.focus();
+		const opener = settingsOpener;
+		settingsOpener = null;
+		if (opener && typeof opener.focus === "function" && opener.isConnected !== false) opener.focus();
+		else SETTINGS_BUTTON.focus();
 		nativePostHeight();
+	}
+
+	const SETTINGS_FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+	/** The visible controls of the open sheet, in document order. */
+	function settingsFocusables() {
+		if (!SETTINGS_EL || typeof SETTINGS_EL.querySelectorAll !== "function") return [];
+		return Array.from(SETTINGS_EL.querySelectorAll(SETTINGS_FOCUSABLE)).filter((node) => {
+			if (!node || node.hidden) return false;
+			return !(node.getAttribute && node.getAttribute("aria-hidden") === "true");
+		});
+	}
+
+	/**
+	 * Keep Tab inside the sheet: the panel behind it is covered but still in the
+	 * tab order, so without this the focus ring disappears under the overlay
+	 * after the last control.
+	 */
+	function trapSettingsFocus(event) {
+		if (!event || event.key !== "Tab" || SETTINGS_EL.hidden) return;
+		const items = settingsFocusables();
+		if (items.length === 0) {
+			if (typeof event.preventDefault === "function") event.preventDefault();
+			SETTINGS_TITLE.focus();
+			return;
+		}
+		const first = items[0];
+		const last = items[items.length - 1];
+		const active = document.activeElement;
+		const inside = active && typeof SETTINGS_EL.contains === "function" ? SETTINGS_EL.contains(active) : false;
+		if (event.shiftKey) {
+			// The title sits before the first control and is focused on open.
+			if (active === first || active === SETTINGS_TITLE || !inside) {
+				event.preventDefault();
+				last.focus();
+			}
+		} else if (active === last || !inside) {
+			event.preventDefault();
+			first.focus();
+		}
 	}
 
 	async function saveSettings(event) {

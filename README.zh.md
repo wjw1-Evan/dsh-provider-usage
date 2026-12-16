@@ -153,7 +153,7 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
   不修改 DSH 安装文件。
 - **中英文 UI** — 通过 DSH locale 服务。
-- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。设置页输入的密钥保存在 `desktop.json`（0600），并以环境变量兜底（不依赖 DSH 凭据库），并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记（OpenCode GO 只针对其 DeepSeek 模型）、折叠、即时且可点击固定的提示）；故障转移状态和插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
+- **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。设置页输入的密钥保存在 `desktop.json`（0600），并以环境变量兜底（不依赖 DSH 凭据库），并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记（OpenCode GO 只针对其 DeepSeek 模型）、折叠、即时且可点击固定的提示）；插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
 
@@ -225,6 +225,7 @@ npx dsh-multi-provider-usage install
 | `~/.dsh-provider-usage/glm-auto-redeem.json` | 自动使用重置卡的记录（0600） |
 | `~/.dsh-provider-usage/runtime.json` | 安装器记录的 Node / 服务 / 应用路径（0600） |
 | `~/.dsh-provider-usage/desktop.log` | 应用与服务输出 |
+| `~/.dsh-provider-usage/desktop-launchd.log` | 登录项由 launchd 捕获的 stdio（与轮转的 `desktop.log` 分开） |
 | `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | 登录项 |
 
 **使用面板**
@@ -756,7 +757,8 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 528 个测试。
+调用 macOS API。共 563 个测试。
+测试套件本身需要 Node.js 22.5+（`node:sqlite`）；发布出去的插件仍支持 Node 18+。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

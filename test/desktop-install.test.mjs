@@ -2,7 +2,7 @@
 // UI, launchd, or network access. Hooks replace every process spawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -419,5 +419,41 @@ test("the installer records the owning bundle so the shell can trust exactly it"
 		assert.equal(readRuntime({ home, env: {} }).nodeBundle, "");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("uninstallDesktop --purge refuses a settings dir that is not the app's own", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-purge-"));
+	try {
+		const documents = join(home, "Documents");
+		mkdirSync(documents, { recursive: true });
+		writeFileSync(join(documents, "taxes.pdf"), "keep");
+		const hooks = { quiet: true, purge: true, stopApp: () => true, bootout: () => {}, disableLaunchAgent: () => {} };
+		assert.throws(
+			() => uninstallDesktop({ ...hooks, home, env: { DSH_PROVIDER_USAGE_HOME: documents } }),
+			/does not contain this app's files/
+		);
+		assert.equal(existsSync(join(documents, "taxes.pdf")), true, "an unrelated directory is left untouched");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("uninstallDesktop --purge refuses a symlinked settings path that leaves home", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-purge-link-"));
+	const outside = mkdtempSync(join(tmpdir(), "dsh-desktop-purge-outside-"));
+	try {
+		mkdirSync(join(outside, "data"), { recursive: true });
+		writeFileSync(join(outside, "data", "keep.txt"), "keep");
+		symlinkSync(outside, join(home, "link"));
+		const hooks = { quiet: true, purge: true, stopApp: () => true, bootout: () => {}, disableLaunchAgent: () => {} };
+		assert.throws(
+			() => uninstallDesktop({ ...hooks, home, env: { DSH_PROVIDER_USAGE_HOME: join(home, "link", "data") } }),
+			/not inside/
+		);
+		assert.equal(existsSync(join(outside, "data", "keep.txt")), true, "the symlink target survives");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+		rmSync(outside, { recursive: true, force: true });
 	}
 });

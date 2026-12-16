@@ -136,8 +136,18 @@ extension AppDelegate {
 			}
 		}
 
-		origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
-		origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
+		// A saved size can be larger than the screen the panel reopens on (a
+		// tall panel from a big display reopening on a small one). Clamp the
+		// size first: otherwise the position clamp's lower bound ends up above
+		// its upper bound and `min(max(...))` pushes the panel off-screen.
+		var targetSize = size
+		targetSize.width = min(size.width, max(1, visible.width - 16))
+		targetSize.height = min(size.height, max(1, visible.height - 16))
+		if targetSize != size {
+			window.setFrame(NSRect(origin: window.frame.origin, size: targetSize), display: true)
+		}
+		origin.x = max(visible.minX + 8, min(origin.x, visible.maxX - targetSize.width - 8))
+		origin.y = max(visible.minY + 8, min(origin.y, visible.maxY - targetSize.height - 8))
 		window.setFrameOrigin(origin)
 	}
 

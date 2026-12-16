@@ -31,6 +31,10 @@ export function escapeXml(value) {
  */
 export function buildLaunchAgentPlist({ appPath, logPath, label = LAUNCH_AGENT_LABEL, env = {} }) {
 	const executable = appExecutablePath(appPath);
+	// launchd's own stdio must not share the app's rotating desktop.log: the
+	// shell writes every line there itself, so sharing duplicates each line,
+	// and a rotation leaves launchd writing to the renamed inode.
+	const launchLogPath = join(dirname(logPath), "desktop-launchd.log");
 	// launchd does not inherit the shell environment, so a relocated settings
 	// directory (or a pinned Node) must be written into the plist itself.
 	const environment = {
@@ -63,9 +67,9 @@ export function buildLaunchAgentPlist({ appPath, logPath, label = LAUNCH_AGENT_L
 	<key>LimitLoadToSessionType</key>
 	<string>Aqua</string>
 	<key>StandardOutPath</key>
-	<string>${escapeXml(logPath)}</string>
+	<string>${escapeXml(launchLogPath)}</string>
 	<key>StandardErrorPath</key>
-	<string>${escapeXml(logPath)}</string>
+	<string>${escapeXml(launchLogPath)}</string>
 	<key>WorkingDirectory</key>
 	<string>${escapeXml(join(appPath, "Contents", "MacOS"))}</string>
 	<key>EnvironmentVariables</key>

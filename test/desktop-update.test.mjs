@@ -49,7 +49,8 @@ function fakeChild() {
 	return {
 		unref() {},
 		once(event, handler) { listeners.set(event, handler); },
-		on(event, handler) { listeners.set(event, handler); }
+		on(event, handler) { listeners.set(event, handler); },
+		emit(event, ...args) { listeners.get(event)?.(...args); }
 	};
 }
 
@@ -186,6 +187,19 @@ test("apply validates the latest version, writes the journal and spawns the runn
 	assert.equal(status.job.phase, "starting");
 	assert.equal(status.canApply, false);
 	assert.equal(status.reason, "update-in-progress");
+	rmSync(home, { recursive: true, force: true });
+});
+
+test("a runner that exits without recording a result stops blocking the next update", async () => {
+	const child = fakeChild();
+	const { service, home } = createService({ spawnImpl: () => child });
+	await service.check(false);
+	await service.apply("0.18.0");
+	assert.equal(service.status().reason, "update-in-progress");
+	child.emit("exit", 1, null);
+	const status = service.status();
+	assert.equal(status.job.phase, "failed", "the abandoned journal is marked failed");
+	assert.equal(status.reason, null, "a new update is allowed again");
 	rmSync(home, { recursive: true, force: true });
 });
 

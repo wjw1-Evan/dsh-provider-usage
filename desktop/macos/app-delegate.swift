@@ -73,7 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 			NSEvent.removeMonitor(monitor)
 			editingMonitor = nil
 		}
-		stopServer()
+		stopServer(waitForExit: true)
+		// Break the AppDelegate ↔ WKWebView cycle the script-message handler
+		// creates before the process exits.
+		webView?.configuration.userContentController.removeScriptMessageHandler(forName: "dshDesktop")
+		webView = nil
 	}
 
 	func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

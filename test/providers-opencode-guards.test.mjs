@@ -3,10 +3,12 @@
 // Every test uses the hermetic wire from support/harness.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { readRegularFileSync } from "../lib/opencode-console/store.js";
 import {
 	glmFixture,
 	installWire,
@@ -357,6 +359,28 @@ test("P-L6 upstream error messages carry only a short redacted excerpt, never th
 		assert.ok(billingCalls.length >= 1);
 		assert.ok(billingCalls.every((request) => request.url === "https://console.example.com/console/api/billing/status"), billingCalls.map((request) => request.url).join("\n"));
 		assert.ok(warnings.length >= 1 && warnings.every((message) => message === "opencodeConsoleBaseUrl https://console.example.com is not a valid base URL (https only, or http on a loopback host; no user info, query or fragment) — using the console origin recorded in the OpenCode grant instead"), warnings.join("\n"));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("readRegularFileSync refuses devices and FIFOs without blocking", { skip: process.platform === "win32" }, () => {
+	const dir = mkdtempSync(join(tmpdir(), "dsh-regular-file-"));
+	try {
+		const file = join(dir, "auth.json");
+		writeFileSync(file, '{"k":"v"}');
+		assert.equal(readRegularFileSync(file), '{"k":"v"}');
+		assert.equal(readRegularFileSync(file, 3), null, "a body over the cap is refused before reading");
+		assert.equal(readRegularFileSync(dir), null, "a directory is not a regular file");
+		assert.equal(readRegularFileSync(join(dir, "missing.json")), null);
+		if (existsSync("/dev/zero")) {
+			assert.equal(readRegularFileSync("/dev/zero"), null, "a device is refused without an endless read");
+		}
+		const fifo = join(dir, "auth.fifo");
+		execFileSync("mkfifo", [fifo]);
+		const startedAt = Date.now();
+		assert.equal(readRegularFileSync(fifo), null, "a FIFO is refused");
+		assert.ok(Date.now() - startedAt < 1000, "opening a FIFO must not wait for a writer");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

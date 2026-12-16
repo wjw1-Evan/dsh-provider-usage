@@ -11,7 +11,11 @@
 		const top = el("div", "provider-top");
 		// A provider that is not usable right now (error, disabled, unknown) is
 		// greyed out while keeping the same shape; partial failures still read ok.
-		const badge = el("div", "provider-badge", info.short);
+		// A real button, so the collapse control is reachable and operable from
+		// the keyboard as well as the pointer.
+		const badge = el("button", "provider-badge", info.short);
+		badge.type = "button";
+		badge.setAttribute("aria-label", String(info.name || provider.id || ""));
 		if (provider.status !== "ok") badge.classList.add("is-muted");
 		top.appendChild(badge);
 

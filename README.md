@@ -312,6 +312,7 @@ addressing the same copy across releases.
 | `~/.dsh-provider-usage/glm-auto-redeem.json` | journal of reset cards used automatically (mode 0600) |
 | `~/.dsh-provider-usage/runtime.json` | Node/server/app paths recorded by the installer (0600) |
 | `~/.dsh-provider-usage/desktop.log` | app and server output |
+| `~/.dsh-provider-usage/desktop-launchd.log` | stdio captured by launchd for the login item (kept out of the rotating `desktop.log`) |
 | `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | login item |
 
 **Using the panel**
@@ -961,7 +962,9 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential and local auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 528 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 563 tests, all offline.
+The suite itself needs Node.js 22.5+ (`node:sqlite`); the published plugin
+runs on Node 18+.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the

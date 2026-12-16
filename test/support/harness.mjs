@@ -744,6 +744,7 @@ function responseStub() {
  *   secFetchSite?: string,
  *   headers?: Record<string, string>,
  *   body?: string,
+ *   chunks?: Buffer[],
  * }} [request]
  */
 export async function callRoute(routes, routePath, request = {}) {
@@ -751,7 +752,11 @@ export async function callRoute(routes, routePath, request = {}) {
 	if (route === undefined) {
 		throw new Error(`route not registered: ${routePath} (have: ${routes.map((entry) => entry.path).join(", ")})`);
 	}
-	const req = Readable.from(request.body === undefined ? [] : [Buffer.from(request.body, "utf8")]);
+	// `chunks` sends the body as several stream chunks (a split multi-byte
+	// character, an over-limit body); `body` stays the one-chunk convenience.
+	const req = Readable.from(
+		request.chunks ?? (request.body === undefined ? [] : [Buffer.from(request.body, "utf8")])
+	);
 	req.method = request.method ?? "GET";
 	req.url = request.url ?? routePath;
 	const headers = { host: `127.0.0.1:${lastPort}`, ...(request.headers ?? {}) };
