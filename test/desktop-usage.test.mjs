@@ -339,11 +339,11 @@ test("the panel reads Kimi Code and MiniMax through the shared two-host adapters
 	assert.deepEqual(byId.minimax.windows.map((window) => [window.key, window.percent]), [["five-hour", 4], ["weekly", 1]]);
 	assert.equal(byId.minimax.plan.name, "Token Plan · TokenPlanPlus-年度会员");
 	assert.equal(byId.minimax.meta.regionKind, "intl");
-	assert.equal(byId.minimax.meta.quotaEndpoint, "token-plan");
+	assert.equal(byId.minimax.meta.quotaEndpoint, "token-plan-percent");
 
 	assert.deepEqual(wire.requests.map((request) => request.url).sort(), [
 		"https://api.kimi.com/coding/v1/usages",
-		"https://api.minimax.io/v1/token_plan/remains"
+		"https://api.minimax.io/backend/account/token_plan/remains_percent"
 	]);
 	const kimiRequest = wire.requests.find((request) => request.url.includes("api.kimi.com"));
 	assert.match(kimiRequest.headers.get("authorization"), /^Bearer sk-/, "the key rides in the Authorization header");
@@ -364,7 +364,7 @@ test("a host-specific MiniMax credential asks the China host first", async () =>
 	assert.equal(minimax.meta.regionHintFrom, "credential");
 	const minimaxRequests = wire.requests.filter((request) => /api\.minimax/i.test(request.url));
 	assert.deepEqual(minimaxRequests.map((request) => request.url), [
-		"https://api.minimaxi.com/v1/token_plan/remains"
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent"
 	], "the China-named key is sent to its own host, which answered");
 });
 

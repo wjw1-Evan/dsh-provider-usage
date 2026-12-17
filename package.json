@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.36.1",
+  "version": "0.37.0",
   "description": "OpenCode GO, Command Code, GLM Code Plan, Kimi Code and MiniMax quotas and top-up balances in one view: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
   "type": "module",
   "main": "lib/index.js",

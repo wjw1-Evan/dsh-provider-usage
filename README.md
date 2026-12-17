@@ -107,10 +107,12 @@ the DSH sidebar:
   [Credentials](#credentials)), and only a key the first host *refused* is sent
   to the other one.
 - **MiniMax Coding Plan / Token Plan, international and China** — 5-hour and
-  weekly windows read from `GET /v1/token_plan/remains` (the token plan, which
-  reports each window as a remaining percentage) or, when a host does not know
-  that path, from the older coding plan's
-  `GET /v1/api/openplatform/coding_plan/remains` (which counts prompts). The
+  weekly windows read from the documented
+  `GET /backend/account/token_plan/remains_percent` (used/total percentages), or
+  from the token plan's `GET /v1/token_plan/remains` (remaining percentages)
+  and the older coding plan's
+  `GET /v1/api/openplatform/coding_plan/remains` (which counts prompts) when a
+  host does not know the newer path. The
   text lane (`general`, or the plan's text model) is the one coding requests
   drain; a window the vendor marks as excluded or unlimited is not shown. The
   card badges the subscription title and the version that answered
@@ -721,7 +723,7 @@ the settings page and the auto-generated form hot-apply.
 | `opencodeGoEnabled` | `true` | Show OpenCode GO |
 | `opencodeGoSource` | `"opencode-go"` | `opencode-go` or `builtin` |
 | `opencodeGoApiKeyEnv` | `"OPENCODE_GO_API_KEY"` | Credential ref |
-| `opencodeGoBaseUrl` | `"https://opencode.ai/zen/go"` | Gateway base |
+| `opencodeGoBaseUrl` | `"https://opencode.ai/inference/go"` | Gateway base (the legacy `/zen/go` path is retried when the gateway reports the path missing) |
 | `opencodeConsoleEnabled` | `true` | Read the Zen prepaid balance |
 | `opencodeConsoleApiKeyEnv` | `"OPENCODE_CONSOLE_TOKEN"` | Console token ref |
 | `opencodeConsoleOrgId` | `""` | Optional `x-org-id` |
@@ -836,7 +838,7 @@ Kimi Code and MiniMax cards carry `meta.region` (the host that answered),
 `meta.regionKind` (`cn`, `intl` or `custom`) and — when `auto` mode was told
 which plan to ask first — `meta.regionHint` with `meta.regionHintFrom`
 (`route:kimi-coding`, `credential`, …); MiniMax also names
-`meta.quotaEndpoint` (`token-plan` or `coding-plan`). When both hosts refuse
+`meta.quotaEndpoint` (`token-plan-percent`, `token-plan` or `coding-plan`). When both hosts refuse
 the key, the card's error names each host's answer and `meta.attempts` lists
 them; when the first host asked failed on the wire, the error is `transient`
 and no second host was contacted.

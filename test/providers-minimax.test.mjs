@@ -59,17 +59,23 @@ test("the MiniMax hosts, regions, endpoints and credential names are the documen
 	assert.deepEqual([...providers.MINIMAX_KNOWN_REFS], ["MINIMAX_API_KEY", "MINIMAX_CN_API_KEY", "MINIMAX_API_TOKEN"]);
 	assert.deepEqual([...providers.MINIMAX_REGIONS], ["auto", "intl", "cn", "custom"]);
 	assert.deepEqual({ ...providers.MINIMAX_HOSTS }, { intl: "https://api.minimax.io", cn: "https://api.minimaxi.com" });
-	assert.deepEqual([...providers.MINIMAX_QUOTA_PATHS], ["/v1/token_plan/remains", "/v1/api/openplatform/coding_plan/remains"]);
+	assert.deepEqual([...providers.MINIMAX_QUOTA_PATHS], [
+		"/backend/account/token_plan/remains_percent",
+		"/v1/token_plan/remains",
+		"/v1/api/openplatform/coding_plan/remains"
+	]);
 });
 
-test("the quota URLs try the token plan first and then the older coding plan", () => {
+test("the quota URLs try the documented percentage endpoint, then the two older paths", () => {
 	const urls = providers.minimaxQuotaUrls;
 	assert.deepEqual(urls("https://api.minimax.io"), [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
 		"https://api.minimax.io/v1/token_plan/remains",
 		"https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
 	]);
 	// A base that carries the chat API's `/v1` must not grow a second `/v1`.
 	assert.deepEqual(urls("https://api.minimaxi.com/v1/"), [
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent",
 		"https://api.minimaxi.com/v1/token_plan/remains",
 		"https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
 	]);
@@ -336,12 +342,12 @@ test("readMinimax asks the international host first for the plain key", async ()
 	assert.equal(result.balance, null);
 	assert.equal(result.meta.region, "https://api.minimax.io");
 	assert.equal(result.meta.regionKind, "intl");
-	assert.equal(result.meta.quotaEndpoint, "token-plan");
+	assert.equal(result.meta.quotaEndpoint, "token-plan-percent");
 	assert.equal(result.meta.regionHint, "intl", "DSH's minimax route defaults to the international host");
 	assert.equal(result.meta.regionHintFrom, "credential");
 	assert.deepEqual(result.windows.map((window) => [window.key, window.percent]), [["five-hour", 4], ["weekly", 1]]);
 
-	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), ["https://api.minimax.io/v1/token_plan/remains"]);
+	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), ["https://api.minimax.io/backend/account/token_plan/remains_percent"]);
 	const [request] = minimaxCalls(wire);
 	assert.equal(request.method, "GET");
 	assert.equal(request.headers.get("authorization"), "Bearer sk-minimax");
@@ -358,7 +364,7 @@ test("a China-named key or a minimax-cn route asks the China host first", async 
 	});
 	assert.equal(byName.account.ref, "MINIMAX_CN_API_KEY");
 	assert.equal(byName.meta.regionHintFrom, "credential");
-	assert.equal(minimaxCalls(named)[0].url, "https://api.minimaxi.com/v1/token_plan/remains");
+	assert.equal(minimaxCalls(named)[0].url, "https://api.minimaxi.com/backend/account/token_plan/remains_percent");
 
 	const routed = installWire({ minimax: { intl: minimaxFixture(), cn: minimaxFixture() } });
 	const byRoute = await providers.readMinimax({
@@ -369,7 +375,7 @@ test("a China-named key or a minimax-cn route asks the China host first", async 
 	});
 	assert.equal(byRoute.meta.regionKind, "cn");
 	assert.equal(byRoute.meta.regionHintFrom, "route:minimax-cn");
-	assert.equal(minimaxCalls(routed)[0].url, "https://api.minimaxi.com/v1/token_plan/remains");
+	assert.equal(minimaxCalls(routed)[0].url, "https://api.minimaxi.com/backend/account/token_plan/remains_percent");
 });
 
 test("the older coding-plan endpoint is asked only when the token plan is absent", async () => {
@@ -387,6 +393,7 @@ test("the older coding-plan endpoint is asked only when the token plan is absent
 		["weekly", 12, 600, 5000]
 	]);
 	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
 		"https://api.minimax.io/v1/token_plan/remains",
 		"https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
 	]);
@@ -397,7 +404,7 @@ test("a token plan that answers without quota also falls back to the older endpo
 	const fetchImpl = async (url) => {
 		urls.push(String(url));
 		// The newer path knows the account but reports no lanes yet.
-		return jsonResponse(url.endsWith("/token_plan/remains") ? { base_resp: { status_code: 0 }, model_remains: [] } : codingPlanFixture());
+		return jsonResponse(/\/token_plan\/remains(_percent)?$/.test(String(url)) ? { base_resp: { status_code: 0 }, model_remains: [] } : codingPlanFixture());
 	};
 	const result = await providers.readMinimax({
 		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "auto" },
@@ -406,12 +413,66 @@ test("a token plan that answers without quota also falls back to the older endpo
 		now: NOW
 	});
 	assert.equal(result.meta.quotaEndpoint, "coding-plan");
-	assert.equal(urls.length, 2);
+	assert.equal(urls.length, 3);
 });
 
-test("a refused key on the token-plan path is not a missing endpoint", async () => {
-	// Each host answers the token-plan path with 401. The older path of the same
-	// host is not tried: the key was refused, not the endpoint found missing.
+test("the documented percentage endpoint reads used/total percentages and end times", async () => {
+	installWire({
+		minimax: {
+			intl: {
+				base_resp: { status_code: 0 },
+				model_remains: [{
+					model_name: "general",
+					current_interval_used_percent: "8%",
+					current_interval_total_percent: "100%",
+					current_interval_status: 1,
+					end_time: MINIMAX_EPOCH,
+					remains_time: 1_500_000,
+					current_weekly_used_percent: "19%",
+					current_weekly_total_percent: "100%",
+					current_weekly_status: 1,
+					weekly_end_time: MINIMAX_EPOCH + 604_800_000,
+					weekly_remains_time: 544_690_664
+				}]
+			},
+			cn: null
+		}
+	});
+	const result = await providers.readMinimax({
+		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "auto" },
+		resolveCredential: resolver({ MINIMAX_API_KEY: "sk-minimax" }),
+		now: NOW
+	});
+
+	assert.equal(result.meta.quotaEndpoint, "token-plan-percent");
+	assert.deepEqual(result.windows.map((window) => [window.key, window.percent]), [["five-hour", 8], ["weekly", 19]]);
+	assert.equal(result.windows.find((window) => window.key === "weekly").resetsAt, new Date(MINIMAX_EPOCH + 604_800_000).toISOString());
+});
+
+test("a 1016 refusal from the newest path still lets the legacy token plan answer", async () => {
+	const urls = [];
+	const result = await providers.readMinimax({
+		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "intl" },
+		resolveCredential: resolver({ MINIMAX_API_KEY: "sk-minimax" }),
+		now: NOW,
+		fetchImpl: async (url) => {
+			urls.push(String(url));
+			if (String(url).includes("/backend/account/")) return jsonResponse({ base_resp: { status_code: 1016, status_msg: "invalid api key" } });
+			return jsonResponse(minimaxFixture());
+		}
+	});
+
+	assert.equal(result.meta.quotaEndpoint, "token-plan");
+	assert.deepEqual(urls, [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
+		"https://api.minimax.io/v1/token_plan/remains"
+	]);
+});
+
+test("a refused key on the newest path still asks the legacy token plan, but not the coding plan", async () => {
+	// Each host answers the percentage path and the legacy token-plan path with
+	// 401. The coding-plan path of the same host is not tried: the key was
+	// refused, not the endpoint found missing.
 	const wire = installWire({ minimax: { intl: null, cn: null } });
 	await assert.rejects(providers.readMinimax({
 		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "auto" },
@@ -424,7 +485,9 @@ test("a refused key on the token-plan path is not a missing endpoint", async () 
 		return true;
 	});
 	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
 		"https://api.minimax.io/v1/token_plan/remains",
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent",
 		"https://api.minimaxi.com/v1/token_plan/remains"
 	]);
 });
@@ -439,8 +502,9 @@ test("only a refused key moves on to the other host; a wire failure does not", a
 	assert.equal(result.status, "ok");
 	assert.equal(result.meta.regionKind, "cn", "the badge names the host that answered");
 	assert.deepEqual(minimaxCalls(refused).map((request) => request.url), [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
 		"https://api.minimax.io/v1/token_plan/remains",
-		"https://api.minimaxi.com/v1/token_plan/remains"
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent"
 	]);
 
 	const offline = installWire({ minimaxError: new TypeError("fetch failed") });
@@ -528,7 +592,7 @@ test("a pinned region asks that host alone and never reads the routes", async ()
 	assert.equal(asked, false);
 	assert.equal(result.meta.regionKind, "cn");
 	assert.equal("regionHint" in result.meta, false);
-	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), ["https://api.minimaxi.com/v1/token_plan/remains"]);
+	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), ["https://api.minimaxi.com/backend/account/token_plan/remains_percent"]);
 });
 
 test("an invalid base URL never receives the key", async () => {
@@ -544,7 +608,7 @@ test("an invalid base URL never receives the key", async () => {
 		fetchImpl,
 		warn: (message) => warns.push(message)
 	});
-	assert.deepEqual(seen, ["https://api.minimax.io/v1/token_plan/remains"], "the probe order falls back to the region setting");
+	assert.deepEqual(seen, ["https://api.minimax.io/backend/account/token_plan/remains_percent"], "the probe order falls back to the region setting");
 	assert.equal(result.status, "ok");
 	assert.equal(warns.length, 1);
 	assert.match(warns[0], /minimaxBaseUrl .* is not a valid base URL/);
@@ -560,7 +624,7 @@ test("an invalid base URL never receives the key", async () => {
 			return jsonResponse(minimaxFixture());
 		}
 	});
-	assert.deepEqual(proxy, ["https://proxy.example/minimax/v1/token_plan/remains"]);
+	assert.deepEqual(proxy, ["https://proxy.example/minimax/backend/account/token_plan/remains_percent"]);
 
 	await assert.rejects(providers.readMinimax({
 		config: { apiKeyEnv: "MINIMAX_API_KEY", baseUrl: "https://user:pass@minimax.evil.example", region: "custom" },

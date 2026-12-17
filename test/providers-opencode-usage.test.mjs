@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
 	installWire,
+	jsonResponse,
 	loadProviders,
 	usagePayload,
 	usageService
@@ -121,6 +122,44 @@ test("readOpencodeGo uses the built-in endpoint with a resolved credential", asy
 	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 42);
 	const call = wire.requests.find((request) => request.url.includes("/v1/usage"));
 	assert.equal(call.headers.get("authorization"), "Bearer sk-go");
+});
+
+test("the documented gateway falls back to the legacy path when it is missing", async () => {
+	const calls = [];
+	const result = await providers.readOpencodeGo({
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: providers.DEFAULT_OPENCODE_BASE_URL, console: { enabled: false } },
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
+		entry: null,
+		fetchImpl: async (url) => {
+			calls.push(String(url));
+			if (String(url).startsWith(`${providers.DEFAULT_OPENCODE_BASE_URL}/`)) return jsonResponse({ error: "not found" }, 404);
+			return jsonResponse(usagePayload());
+		}
+	});
+
+	assert.deepEqual(calls, [
+		"https://opencode.ai/inference/go/v1/usage",
+		"https://opencode.ai/zen/go/v1/usage"
+	]);
+	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 56);
+});
+
+test("a rejected key is not retried on the legacy gateway", async () => {
+	const wire = installWire({ opencodeStatus: 401 });
+	await assert.rejects(
+		providers.readOpencodeGo({
+			config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: providers.DEFAULT_OPENCODE_BASE_URL, console: { enabled: false } },
+			resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
+			entry: null
+		}),
+		(error) => {
+			assert.equal(error.httpStatus, 401);
+			return true;
+		}
+	);
+	assert.deepEqual(wire.requests.filter((request) => request.url.includes("/v1/usage")).map((request) => request.url), [
+		"https://opencode.ai/inference/go/v1/usage"
+	]);
 });
 
 test("readOpencodeGo prefers the dsh-opencode-go service and skips the gateway", async () => {

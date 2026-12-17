@@ -225,10 +225,10 @@ test("P-L5 an invalid *BaseUrl never receives a credential: the default is used 
 	assert.equal(go.status, "ok");
 	const quotaCalls = wire.requests.filter((request) => request.url.includes("/v1/usage"));
 	assert.equal(quotaCalls.length, 1);
-	assert.match(quotaCalls[0].url, /^https:\/\/opencode\.ai\/zen\/go\/v1\/usage/);
+	assert.match(quotaCalls[0].url, /^https:\/\/opencode\.ai\/inference\/go\/v1\/usage/);
 	assert.equal(quotaCalls[0].headers.get("authorization"), "Bearer sk-go", "the key is sent to the default host only");
 	assert.equal(wire.requests.some((request) => request.url.includes("evil.example") || request.url.includes("other.example")), false);
-	assert.ok(warnings.some((message) => message.startsWith("opencodeGoBaseUrl http://evil.example") && /using https:\/\/opencode\.ai\/zen\/go$/.test(message)), warnings.join("\n"));
+	assert.ok(warnings.some((message) => message.startsWith("opencodeGoBaseUrl http://evil.example") && /using https:\/\/opencode\.ai\/inference\/go$/.test(message)), warnings.join("\n"));
 	assert.ok(warnings.some((message) => message.startsWith("dsh-opencode-go baseURL http://other.example")), warnings.join("\n"));
 
 	// Command Code: user info in the URL → the default host, and the warning

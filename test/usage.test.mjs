@@ -688,8 +688,8 @@ test("MiniMax reads the token plan and names the host and endpoint that answered
 	assert.equal(minimax.account.ref, "MINIMAX_API_KEY");
 	assert.equal(minimax.meta.region, "https://api.minimax.io");
 	assert.equal(minimax.meta.regionKind, "intl", "DSH's minimax route defaults to the international host");
-	assert.equal(minimax.meta.quotaEndpoint, "token-plan");
-	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), ["https://api.minimax.io/v1/token_plan/remains"]);
+	assert.equal(minimax.meta.quotaEndpoint, "token-plan-percent");
+	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), ["https://api.minimax.io/backend/account/token_plan/remains_percent"]);
 });
 
 test("MiniMax asks the older coding-plan endpoint when the token plan is absent", async () => {
@@ -720,6 +720,7 @@ test("MiniMax asks the older coding-plan endpoint when the token plan is absent"
 	assert.equal(minimax.plan.name, "MiniMax Coding Plan Plus");
 	assert.equal(minimax.meta.quotaEndpoint, "coding-plan");
 	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
 		"https://api.minimax.io/v1/token_plan/remains",
 		"https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
 	], "the newest endpoint is tried first, the older one only after a 404");
@@ -739,7 +740,7 @@ test("the minimax-cn model route sends the China key to the China host first", a
 	assert.equal(minimax.meta.regionKind, "cn");
 	assert.equal(minimax.meta.regionHint, "cn");
 	assert.equal(minimax.meta.regionHintFrom, "route:minimax-cn");
-	assert.equal(minimaxRequests(wire)[0].url, "https://api.minimaxi.com/v1/token_plan/remains");
+	assert.equal(minimaxRequests(wire)[0].url, "https://api.minimaxi.com/backend/account/token_plan/remains_percent");
 });
 
 test("a MiniMax key both hosts refuse ends in an error, not in an empty card", async () => {
@@ -753,9 +754,12 @@ test("a MiniMax key both hosts refuse ends in an error, not in an empty card", a
 	assert.equal(minimax.status, "error");
 	assert.equal(minimax.code, "http-error");
 	assert.equal(minimax.transient, undefined);
-	// One refusal per host, although each host serves two quota paths.
+	// Two refusals per host: the newest path is refused, then the legacy token
+	// plan. The coding-plan path is not asked after a refusal.
 	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), [
+		"https://api.minimax.io/backend/account/token_plan/remains_percent",
 		"https://api.minimax.io/v1/token_plan/remains",
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent",
 		"https://api.minimaxi.com/v1/token_plan/remains"
 	]);
 });

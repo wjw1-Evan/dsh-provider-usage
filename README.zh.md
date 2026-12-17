@@ -74,10 +74,10 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   回答的版本（「国内版 / 国际版」）；先问哪个站点与 GLM 遵循同一套双站点规则（见
   [凭据](#凭据)），且只有被前一个站点**拒绝**的 Key 才会发给另一个站点。
 - **MiniMax Coding Plan / Token Plan（国际版 / 国内版）** — 5 小时与周两个窗口，数据
-  来自 `GET /v1/token_plan/remains`（Token Plan，各窗口以剩余百分比上报），站点不
-  认识该路径时改读旧版 Coding Plan 的
-  `GET /v1/api/openplatform/coding_plan/remains`（按提示词次数计数）。只看文本通道
-  （`general` 或套餐的文本模型），也就是编码请求实际消耗的那一路；厂商标为不包含或
+  来自官方文档的 `GET /backend/account/token_plan/remains_percent`（已用/总额百分比），
+  站点不认识该路径时再读 Token Plan 的 `GET /v1/token_plan/remains`（剩余百分比）和
+  旧版 Coding Plan 的 `GET /v1/api/openplatform/coding_plan/remains`（按提示词次数计数）。
+  只看文本通道（`general` 或套餐的文本模型），也就是编码请求实际消耗的那一路；厂商标为不包含或
   不限量的窗口不显示。卡片标出订阅名称和实际回答的版本（「国际版 / 国内版」），站点为
   国际版 `api.minimax.io` 或国内版 `api.minimaxi.com`。
 - **重置卡到期前自动使用（0.27.0 起）** — GLM 重置卡快到期时由插件自动用掉，不再白白
@@ -402,8 +402,8 @@ OpenCode 那样分叉：缺少 `COMMANDCODE_API_KEY` 且没有 `~/.commandcode/a
 **Kimi Code 与 MiniMax 卡片**的 `meta` 带 `region`（实际回答的站点）、
 `regionKind`（`cn`、`intl` 或 `custom`）；`auto` 模式下如果由线路或凭据名决定了先问
 哪个套餐，还会有 `meta.regionHint` 与 `meta.regionHintFrom`（`route:kimi-coding`、
-`credential` 等）；MiniMax 另带 `meta.quotaEndpoint`（`token-plan` 或
-`coding-plan`）。两个站点都拒绝 Key 时，错误信息分别列出两个站点的返回，`meta.attempts`
+`credential` 等）；MiniMax 另带 `meta.quotaEndpoint`（`token-plan-percent`、
+`token-plan` 或 `coding-plan`）。两个站点都拒绝 Key 时，错误信息分别列出两个站点的返回，`meta.attempts`
 逐个记录；先问的站点在网络上失败时错误标记为 `transient`，且不会联系第二个站点。
 
 **接口级失败与周期（0.8.7 起）**：Command Code 用 HTTP 200 + `{ success: false }`
@@ -546,7 +546,7 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `opencodeGoEnabled` | `true` | 显示 OpenCode GO |
 | `opencodeGoSource` | `"opencode-go"` | `opencode-go` 或 `builtin` |
 | `opencodeGoApiKeyEnv` | `"OPENCODE_GO_API_KEY"` | 凭据引用 |
-| `opencodeGoBaseUrl` | `"https://opencode.ai/zen/go"` | 网关地址 |
+| `opencodeGoBaseUrl` | `"https://opencode.ai/inference/go"` | 网关地址（网关报告路径不存在时重试旧路径 `/zen/go`） |
 | `opencodeConsoleEnabled` | `true` | 读取 OpenCode Zen 预付费余额 |
 | `opencodeConsoleApiKeyEnv` | `"OPENCODE_CONSOLE_TOKEN"` | 控制台令牌引用 |
 | `opencodeConsoleOrgId` | `""` | 可选 `x-org-id` |

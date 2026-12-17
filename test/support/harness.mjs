@@ -431,8 +431,8 @@ export function installWire(options = {}) {
 		// flip both on `wire.state`.
 		kimiError: options.kimiError ?? null,
 		minimaxError: options.minimaxError ?? null,
-		// Makes every host answer the newer token-plan path with 404: the shape
-		// of an account only the older coding-plan path knows.
+		// Makes every host answer the two newer token-plan paths with 404: the
+		// shape of an account only the older coding-plan path knows.
 		minimaxTokenPlanAbsent: options.minimaxTokenPlanAbsent ?? false
 	};
 	/** @type {Array<{ url: string, method: string, headers: Headers, body: string | null }>} */
@@ -507,11 +507,14 @@ export function installWire(options = {}) {
 			const fixture = state.kimi[url.includes("api.kimi.com/") ? "cn" : "intl"];
 			return fixture === null ? jsonResponse({ error: "unauthorized" }, 401) : jsonResponse(fixture);
 		}
-		if (/api\.minimax(i)?\.(io|com)\/v1\//.test(url)) {
+		if (/api\.minimax(i)?\.(io|com)\//.test(url)) {
 			if (state.minimaxError !== null) throw state.minimaxError;
 			const fixture = state.minimax[url.includes("api.minimaxi.com/") ? "cn" : "intl"];
 			if (fixture === null) return jsonResponse({ base_resp: { status_code: 1004, status_msg: "invalid api key" } }, 401);
-			if (state.minimaxTokenPlanAbsent && url.includes("/v1/token_plan/remains")) return jsonResponse({ base_resp: { status_code: 0 } }, 404);
+			if (state.minimaxTokenPlanAbsent && (url.includes("/backend/account/token_plan/remains_percent") || url.includes("/v1/token_plan/remains"))) {
+				return jsonResponse({ base_resp: { status_code: 0 } }, 404);
+			}
+			if (url.includes("/backend/account/token_plan/remains_percent")) return jsonResponse(fixture);
 			if (/\/v1\/(token_plan|api\/openplatform\/coding_plan)\/remains/.test(url)) return jsonResponse(fixture);
 		}
 		throw new Error(`unexpected fetch in hermetic test: ${url}`);
