@@ -53,9 +53,9 @@ test("normalizers are closed sets with documented defaults", () => {
 	assert.equal(host.normalizeOpencodeGoSource("bogus"), "opencode-go");
 	assert.deepEqual(
 		host.normalizeProviderOrder(["glm", "bogus", "opencode-go", "glm"]),
-		["glm", "opencode-go", "command-code", "kimi", "minimax"]
+		["glm", "opencode-go", "deepseek", "command-code", "kimi", "minimax"]
 	);
-	assert.deepEqual(host.normalizeProviderOrder("bogus"), ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(host.normalizeProviderOrder("bogus"), ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
 	assert.equal(host.normalizeGlmRegion("bigmodel"), "bigmodel");
 	assert.equal(host.normalizeGlmRegion("bogus"), "auto");
 	assert.equal(host.normalizeKimiRegion("intl"), "intl");
@@ -84,7 +84,7 @@ test("the exported runtime info names the routes and command", () => {
 	assert.equal(host.PROVIDER_USAGE_INFO.usageRoute, "/provider-usage/usage");
 	assert.equal(host.PROVIDER_USAGE_INFO.settingsRoute, "/provider-usage/settings");
 	assert.equal(host.PROVIDER_USAGE_INFO.commandName, "provider-usage");
-	assert.deepEqual(host.PROVIDER_USAGE_INFO.providerIds, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(host.PROVIDER_USAGE_INFO.providerIds, ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
 });
 
 test("the two new providers are on by default with their documented regions", () => {

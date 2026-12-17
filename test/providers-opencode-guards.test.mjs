@@ -48,7 +48,7 @@ function opencodeGoConfig(consoleConfig) {
 	return {
 		source: "builtin",
 		apiKeyEnv: "OPENCODE_GO_API_KEY",
-		baseUrl: "https://opencode.ai/zen/go",
+		baseUrl: "https://opencode.ai/inference/go",
 		console: { enabled: true, apiKeyEnv: "MISSING_CONSOLE_REF", ...consoleConfig }
 	};
 }
@@ -59,7 +59,7 @@ test("P-M2 a hanging console usage read is abandoned after 3 s and never holds t
 	installWire();
 	let aborted = false;
 	const hanging = async (url, init) => {
-		if (String(url).includes("/console/api/usage/models")) {
+		if (String(url).includes("/console/api/v2/usage/export")) {
 			return new Promise((_, reject) => {
 				init.signal.addEventListener("abort", () => {
 					aborted = true;
@@ -133,7 +133,7 @@ test("P-L3 response bodies are read under a byte cap and cancelled as soon as th
 	cancelled = 0;
 	pulled = 0;
 	const gateway = providers.readOpencodeGo({
-		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go", console: { enabled: false } },
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go", console: { enabled: false } },
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 		entry: null,
 		fetchImpl: async () => new Response(endless(), {

@@ -316,33 +316,14 @@ export function minimaxFixture(overrides = {}) {
 	};
 }
 
-/** A realistic OpenCode console usage/models payload (one GO row, one Zen row). */
+/** A realistic OpenCode Console v2 usage export (two GO rows, one Zen row). */
 export function consoleUsageFixture() {
-	return {
-		items: [
-			{
-				model: "deepseek-v4.1-flash",
-				provider: "opencode-go",
-				totalRequests: "120",
-				totalInputTokens: "1000000",
-				totalOutputTokens: "250000",
-				totalCacheReadTokens: "9000000",
-				totalCacheWrite5mTokens: "100000",
-				totalCacheWrite1hTokens: "0"
-			},
-			{
-				model: "gpt-6-luna",
-				provider: "opencode",
-				totalRequests: "7",
-				totalInputTokens: "500000",
-				totalOutputTokens: "50000",
-				totalCacheReadTokens: "1000000",
-				totalCacheWrite5mTokens: "0",
-				totalCacheWrite1hTokens: "0"
-			}
-		],
-		pageInfo: { page: 1, pageSize: 100, total: 2, pageCount: 1 }
-	};
+	return [
+		"day,user_type,user_id,user_name,provider,model,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents,cost_usd",
+		"2026-08-01,service_account,svcacct_test,CI,opencode-go,deepseek-v4.1-flash,70,600000,150000,5400000,60000,0,0,0.00",
+		"2026-08-02,service_account,svcacct_test,CI,opencode-go,deepseek-v4.1-flash,50,400000,100000,3600000,40000,0,0,0.00",
+		"2026-08-02,member,user_test,ada@example.com,opencode,gpt-6-luna,7,500000,50000,1000000,0,0,0,0.00"
+	].join("\r\n");
 }
 
 /**
@@ -360,7 +341,7 @@ export function consoleUsageFixture() {
  *   console?: object | null,
  *   consoleError?: Error | null,
  *   consoleStatus?: number,
- *   consoleUsage?: object | null,
+ *   consoleUsage?: string | null,
  *   consoleUsageError?: Error | null,
  *   commandCode?: ReturnType<typeof commandCodeFixture>,
  *   commandCodeFail?: string | null,
@@ -374,7 +355,6 @@ export function consoleUsageFixture() {
  *   kimiError?: Error | null,
  *   minimax?: { intl?: object | null, cn?: object | null },
  *   minimaxError?: Error | null,
- *   minimaxTokenPlanAbsent?: boolean,
  * }} [options]
  */
 export function installWire(options = {}) {
@@ -392,7 +372,7 @@ export function installWire(options = {}) {
 		// with another HTTP status. Tests can flip both on `wire.state`.
 		consoleError: options.consoleError ?? null,
 		consoleStatus: options.consoleStatus ?? 200,
-		// The usage/models read is independent of the balance: a logged-out
+		// The usage export read is independent of the balance: a logged-out
 		// console (`console: null`) also answers it 403, while a wire blip only
 		// aimed at the balance leaves it intact.
 		consoleUsage: options.consoleUsage !== undefined
@@ -431,9 +411,13 @@ export function installWire(options = {}) {
 		// flip both on `wire.state`.
 		kimiError: options.kimiError ?? null,
 		minimaxError: options.minimaxError ?? null,
-		// Makes every host answer the two newer token-plan paths with 404: the
-		// shape of an account only the older coding-plan path knows.
-		minimaxTokenPlanAbsent: options.minimaxTokenPlanAbsent ?? false
+		// DeepSeek balance: one wallet row, no plan windows. `null` answers 401
+		// (a refused key); `deepseekError` makes the request fail on the wire.
+		deepseek: options.deepseek ?? {
+			is_available: true,
+			balance_infos: [{ currency: "CNY", total_balance: "110.00", granted_balance: "10.00", topped_up_balance: "100.00" }]
+		},
+		deepseekError: options.deepseekError ?? null
 	};
 	/** @type {Array<{ url: string, method: string, headers: Headers, body: string | null }>} */
 	const requests = [];
@@ -447,10 +431,13 @@ export function installWire(options = {}) {
 			if (state.console === null) return jsonResponse({ _tag: "Forbidden" }, 403);
 			return jsonResponse(state.console, state.consoleStatus);
 		}
-		if (url.includes("/console/api/usage/models")) {
+		if (url.includes("/console/api/v2/usage/export")) {
 			if (state.consoleUsageError !== null) throw state.consoleUsageError;
 			if (state.consoleUsage === null) return jsonResponse({ _tag: "Forbidden" }, 403);
-			return jsonResponse(state.consoleUsage);
+			return new Response(state.consoleUsage, {
+				status: 200,
+				headers: { "content-type": "text/csv; charset=utf-8" }
+			});
 		}
 		// Anchored at the end of the path: Kimi Code's `/coding/v1/usages` also
 		// contains `/v1/usage` and must fall through to its own branch.
@@ -507,15 +494,16 @@ export function installWire(options = {}) {
 			const fixture = state.kimi[url.includes("api.kimi.com/") ? "cn" : "intl"];
 			return fixture === null ? jsonResponse({ error: "unauthorized" }, 401) : jsonResponse(fixture);
 		}
-		if (/api\.minimax(i)?\.(io|com)\//.test(url)) {
+		if (/api\.minimax(i)?\.(io|com|cn)\//.test(url)) {
 			if (state.minimaxError !== null) throw state.minimaxError;
-			const fixture = state.minimax[url.includes("api.minimaxi.com/") ? "cn" : "intl"];
+			const fixture = state.minimax[url.includes("api.minimaxi.com/") || url.includes("api.minimax.cn/") ? "cn" : "intl"];
 			if (fixture === null) return jsonResponse({ base_resp: { status_code: 1004, status_msg: "invalid api key" } }, 401);
-			if (state.minimaxTokenPlanAbsent && (url.includes("/backend/account/token_plan/remains_percent") || url.includes("/v1/token_plan/remains"))) {
-				return jsonResponse({ base_resp: { status_code: 0 } }, 404);
-			}
 			if (url.includes("/backend/account/token_plan/remains_percent")) return jsonResponse(fixture);
-			if (/\/v1\/(token_plan|api\/openplatform\/coding_plan)\/remains/.test(url)) return jsonResponse(fixture);
+		}
+		if (url.includes("api.deepseek.com/user/balance")) {
+			if (state.deepseekError !== null) throw state.deepseekError;
+			if (state.deepseek === null) return jsonResponse({ error: { message: "Authentication Fails" } }, 401);
+			return jsonResponse(state.deepseek);
 		}
 		throw new Error(`unexpected fetch in hermetic test: ${url}`);
 	};
@@ -538,7 +526,7 @@ export function goEntry(config = {}) {
 			config: {
 				enabled: true,
 				apiKeyEnv: "OPENCODE_API_KEY",
-				baseURL: "https://opencode.ai/zen/go",
+				baseURL: "https://opencode.ai/inference/go",
 				accounts: [
 					{ id: "legacy:OPENCODE_API_KEY", name: "mekki", apiKeyEnv: "OPENCODE_API_KEY" },
 					{ id: "legacy:SECOND_KEY", name: "backup", apiKeyEnv: "SECOND_KEY" }

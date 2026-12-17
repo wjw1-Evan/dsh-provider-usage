@@ -25,7 +25,7 @@ import {
 } from "./lib/paths.mjs";
 import { readRuntime, writeRuntime } from "./lib/runtime.mjs";
 
-const MIN_NODE_MAJOR = 18;
+const MIN_NODE_MAJOR = 22;
 
 function sleepSync(milliseconds) {
 	const buffer = new SharedArrayBuffer(4);
@@ -73,7 +73,7 @@ export function nodeBundleFor(nodePath) {
 }
 
 /**
- * Pick the first candidate that exists, is executable, and reports Node 18+.
+ * Pick the first candidate that exists, is executable, and reports Node 22+.
  * The hooks make this testable without spawning processes.
  * @param {{ path: string, kind?: "node" | "electron" }[]} candidates
  * @param {{ isExecutable?: (path: string) => boolean, probe?: (path: string, kind: "node" | "electron") => string }} [hooks]

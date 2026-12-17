@@ -1,5 +1,6 @@
 	/** Editable key rows; `refKey` is the desktop settings field naming the credential ref. */
 	const CREDENTIAL_FIELDS = [
+		{ provider: "deepseek", labelKey: "credentials.deepseek", refKey: "deepseekApiKeyEnv" },
 		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
 		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
 		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
@@ -268,4 +269,3 @@
 			setCredentialRowBusy(field.provider, false);
 		}
 	}
-

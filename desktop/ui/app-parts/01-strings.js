@@ -89,7 +89,10 @@
 			"balance.extra": "额外余额",
 			"balance.generic": "余额",
 			"balance.title": "订阅外充值余额 {amount}（来源：{source}）",
+			"balance.deepseek.title": "账户余额 {amount}（来源：{source}）",
 			"balance.details.extra": "购买 {purchased} + 免费 {free}",
+			"balance.deepseek.split": "充值 {toppedUp} · 赠送 {granted}",
+			"balance.deepseek.unavailable": "余额不足，DeepSeek 接口可能拒绝请求",
 			"balance.delta.title": "本轮余额变化：{from} → {to}",
 			"balance.recharge.title": "打开 OpenCode Console 充值",
 			"balance.none": "余额 —",
@@ -153,6 +156,7 @@
 			"settings.credentialsBody": "在这里保存的密钥写入设置文件（0600），并优先于环境变量。清除后会回退到环境变量。",
 			"settings.fileBody": "设置文件：",
 			"credentials.opencodeGo": "OpenCode GO API 密钥",
+			"credentials.deepseek": "DeepSeek API 密钥",
 			"credentials.opencodeConsole": "OpenCode 控制台令牌",
 			"credentials.commandCode": "Command Code API 密钥",
 			"credentials.glm": "GLM API 密钥",
@@ -304,7 +308,10 @@
 			"balance.extra": "Extra balance",
 			"balance.generic": "Balance",
 			"balance.title": "Top-up balance {amount} (source: {source})",
+			"balance.deepseek.title": "Account balance {amount} (source: {source})",
 			"balance.details.extra": "purchased {purchased} + free {free}",
+			"balance.deepseek.split": "Topped up {toppedUp} · Granted {granted}",
+			"balance.deepseek.unavailable": "Balance too low; DeepSeek may reject requests",
 			"balance.delta.title": "Balance change: {from} → {to}",
 			"balance.recharge.title": "Open the OpenCode Console to top up",
 			"balance.none": "Balance —",
@@ -368,6 +375,7 @@
 			"settings.credentialsBody": "Keys saved here are stored in the settings file (mode 0600) and are used before environment variables. Clear a key to fall back to the environment.",
 			"settings.fileBody": "Settings file:",
 			"credentials.opencodeGo": "OpenCode GO API key",
+			"credentials.deepseek": "DeepSeek API key",
 			"credentials.opencodeConsole": "OpenCode console token",
 			"credentials.commandCode": "Command Code API key",
 			"credentials.glm": "GLM API key",
@@ -430,4 +438,3 @@
 			"toast.hideUnavailable": "Hiding the panel only works in the desktop app."
 		}
 	};
-

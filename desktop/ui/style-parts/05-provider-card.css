@@ -81,6 +81,7 @@
 }
 
 .provider-command-code .provider-badge { background: var(--provider-command-code); }
+.provider-deepseek .provider-badge { background: var(--provider-deepseek); }
 .provider-glm .provider-badge { background: var(--provider-glm); }
 .provider-kimi .provider-badge { background: var(--provider-kimi); }
 .provider-minimax .provider-badge { background: var(--provider-minimax); }
@@ -553,4 +554,3 @@ a.provider-balance {
 	border-radius: var(--r-bar);
 	transition: width var(--t-bar) var(--ease);
 }
-

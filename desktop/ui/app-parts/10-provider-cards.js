@@ -31,8 +31,13 @@
 		const chip = providerChip(provider);
 		if (chip) head.appendChild(chip);
 
+		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		const percent = primaryPercent(provider);
-		head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
+		// A balance-only provider (DeepSeek) shows its money chip instead of a
+		// meaningless "—".
+		if (percent !== null || windows.length > 0 || !provider.balance) {
+			head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
+		}
 		top.appendChild(head);
 
 		card.appendChild(top);
@@ -49,11 +54,11 @@
 		if (sub.children.length > 0) top.appendChild(sub);
 
 		const body = el("div", "provider-body");
-		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		if (windows.length) {
 			body.appendChild(renderWindows(windows, provider));
 		} else if (provider.status !== "error") {
-			body.appendChild(el("p", "provider-meta", t("provider.noData")));
+			const note = providerBalanceNote(provider);
+			body.appendChild(note || el("p", "provider-meta", t("provider.noData")));
 		}
 
 		const stats = renderTokenStats(provider);
@@ -133,4 +138,3 @@
 		PROVIDERS_EL.replaceChildren(box);
 		nativePostHeight();
 	}
-

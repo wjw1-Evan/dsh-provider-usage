@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createDesktopServer } from "../desktop/server.mjs";
 import { desktopConfigPath } from "../desktop/lib/paths.mjs";
 
-const IDS = ["opencode-go", "command-code", "glm", "kimi", "minimax"];
+const IDS = ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"];
 const TOKEN = "test-token-0123456789abcdef";
 
 function provider(id, percent) {

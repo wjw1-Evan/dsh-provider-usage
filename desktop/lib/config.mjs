@@ -17,10 +17,14 @@ import { desktopConfigPath } from "./paths.mjs";
 export const DESKTOP_CONFIG_VERSION = 1;
 
 /** Stable provider ids, kept in sync with lib/providers.js. */
-export const DESKTOP_PROVIDER_IDS = ["opencode-go", "command-code", "glm", "kimi", "minimax"];
+export const DESKTOP_PROVIDER_IDS = ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"];
 
 export const DESKTOP_DEFAULTS = Object.freeze({
 	version: DESKTOP_CONFIG_VERSION,
+	// DeepSeek
+	deepseekEnabled: true,
+	deepseekApiKeyEnv: "DEEPSEEK_API_KEY",
+	deepseekBaseUrl: "",
 	// OpenCode GO
 	opencodeGoEnabled: true,
 	opencodeGoSource: "builtin",
@@ -68,6 +72,7 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 });
 
 const BOOLEAN_KEYS = new Set([
+	"deepseekEnabled",
 	"opencodeGoEnabled",
 	"opencodeConsoleEnabled",
 	"commandCodeEnabled",
@@ -79,6 +84,8 @@ const BOOLEAN_KEYS = new Set([
 ]);
 
 const STRING_KEYS = new Set([
+	"deepseekApiKeyEnv",
+	"deepseekBaseUrl",
 	"opencodeGoSource",
 	"opencodeGoApiKeyEnv",
 	"opencodeGoBaseUrl",
@@ -235,6 +242,9 @@ export function normalizeDesktopConfig(raw) {
 
 	return {
 		version: DESKTOP_CONFIG_VERSION,
+		deepseekEnabled: typeof input.deepseekEnabled === "boolean" ? input.deepseekEnabled : defaults.deepseekEnabled,
+		deepseekApiKeyEnv: normalizeApiKeyEnvName(input.deepseekApiKeyEnv, defaults.deepseekApiKeyEnv),
+		deepseekBaseUrl: normalizeBaseUrl(input.deepseekBaseUrl, defaults.deepseekBaseUrl),
 		opencodeGoEnabled: typeof input.opencodeGoEnabled === "boolean" ? input.opencodeGoEnabled : defaults.opencodeGoEnabled,
 		opencodeGoSource: opencodeSource === "opencode-go" ? "opencode-go" : "builtin",
 		opencodeGoApiKeyEnv: normalizeApiKeyEnvName(input.opencodeGoApiKeyEnv, defaults.opencodeGoApiKeyEnv),

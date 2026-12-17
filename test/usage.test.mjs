@@ -41,6 +41,9 @@ async function bootWith(overrides = {}) {
 		commandCodeAuthFile: "/nonexistent/commandcode-auth.json",
 		// Kimi Code and MiniMax stay off unless a test opts in (see the two-host
 		// tests at the end of this file).
+		// DeepSeek likewise stays off here: its own tests opt in (the balance
+		// adapter has no plan windows to mix into the quota assertions).
+		deepseekEnabled: false,
 		kimiEnabled: false,
 		minimaxEnabled: false,
 		...overrides.config
@@ -57,9 +60,9 @@ test("GET usage returns the enabled providers in display order", async () => {
 	assert.equal(res.body.ok, true);
 	assert.deepEqual(res.body.providers.map((provider) => provider.id), ["opencode-go", "command-code", "glm"]);
 	assert.deepEqual(res.body.enabled, ["opencode-go", "command-code", "glm"]);
-	// The saved display order lists every provider, including the two this
+	// The saved display order lists every provider, including the ones this
 	// suite's default boot keeps off: the widget sorts what it is given by it.
-	assert.deepEqual(res.body.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(res.body.providerOrder, ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
 
 	const [go, cc, glm] = res.body.providers;
 	assert.equal(go.status, "ok");
@@ -440,7 +443,7 @@ test("the usage ETag ignores the volatile session-header diagnostics", async () 
 	// is unchanged, so the negotiated cache must still answer 304. A tag folded
 	// over the counters would re-download the document on every chat turn and
 	// reset the client's idle backoff each time.
-	session.recordStream({ provider: "opencode-go", hasSessionId: true, base: "https://opencode.ai/zen/go", baseFrom: "settings" });
+	session.recordStream({ provider: "opencode-go", hasSessionId: true, base: "https://opencode.ai/inference/go", baseFrom: "settings" });
 	const second = await callRoute(routes, "/provider-usage/usage", {
 		headers: { "if-none-match": first.headers.etag }
 	});
@@ -692,40 +695,6 @@ test("MiniMax reads the token plan and names the host and endpoint that answered
 	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), ["https://api.minimax.io/backend/account/token_plan/remains_percent"]);
 });
 
-test("MiniMax asks the older coding-plan endpoint when the token plan is absent", async () => {
-	const legacy = {
-		base_resp: { status_code: 0 },
-		plan_name: "MiniMax Coding Plan Plus",
-		model_remains: [{
-			model_name: "MiniMax-M2",
-			current_interval_total_count: 1000,
-			current_interval_usage_count: 250,
-			current_interval_remains_time: 3600,
-			current_weekly_total_count: 5000,
-			current_weekly_usage_count: 4400,
-			current_weekly_remains_time: 86400
-		}]
-	};
-	const { routes, wire } = await bootTwoHost({
-		config: { minimaxEnabled: true },
-		credentialMap: { ...CREDS, MINIMAX_API_KEY: "sk-minimax" },
-		wire: { minimax: { intl: legacy, cn: null }, minimaxTokenPlanAbsent: true }
-	});
-	const minimax = providerById(await callRoute(routes, "/provider-usage/usage"), "minimax");
-
-	assert.equal(minimax.status, "ok");
-	// The counts are what is LEFT of the window, so the used share is the rest:
-	// 250 of 1000 prompts are left (75% used), 4400 of the weekly 5000 (12%).
-	assert.deepEqual(minimax.windows.map((window) => [window.key, window.percent, window.used, window.cap]), [["five-hour", 75, 750, 1000], ["weekly", 12, 600, 5000]]);
-	assert.equal(minimax.plan.name, "MiniMax Coding Plan Plus");
-	assert.equal(minimax.meta.quotaEndpoint, "coding-plan");
-	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), [
-		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains",
-		"https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
-	], "the newest endpoint is tried first, the older one only after a 404");
-});
-
 test("the minimax-cn model route sends the China key to the China host first", async () => {
 	const entry = piAiEntry({ "minimax-cn": { apiKeyEnv: "MINIMAX_CN_API_KEY", baseURL: "https://api.minimaxi.com/anthropic" } });
 	const { routes, wire } = await bootTwoHost({
@@ -754,13 +723,10 @@ test("a MiniMax key both hosts refuse ends in an error, not in an empty card", a
 	assert.equal(minimax.status, "error");
 	assert.equal(minimax.code, "http-error");
 	assert.equal(minimax.transient, undefined);
-	// Two refusals per host: the newest path is refused, then the legacy token
-	// plan. The coding-plan path is not asked after a refusal.
+	// One refusal per host: each host has a single quota endpoint now.
 	assert.deepEqual(minimaxRequests(wire).map((request) => request.url), [
 		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains",
-		"https://api.minimaxi.com/backend/account/token_plan/remains_percent",
-		"https://api.minimaxi.com/v1/token_plan/remains"
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent"
 	]);
 });
 
@@ -813,4 +779,67 @@ test("no route answer or command report carries a Kimi Code or MiniMax key", asy
 	assert.equal(providerById({ body: usage }, "kimi").account.ref, "KIMI_API_KEY");
 	assert.equal(providerById({ body: usage }, "minimax").account.ref, "MINIMAX_API_KEY");
 	assert.equal(usage.providers.map((provider) => provider.id).join(","), "kimi,minimax");
+});
+
+test("DeepSeek reads its wallet balance as a windowless provider", async () => {
+	const { routes, commands } = await bootWith({
+		config: { deepseekEnabled: true },
+		credentialMap: { ...CREDS, DEEPSEEK_API_KEY: "sk-deepseek" }
+	});
+	const res = await callRoute(routes, "/provider-usage/usage");
+	assert.equal(res.status, 200);
+	const deepseek = providerById({ body: res.body }, "deepseek");
+	assert.equal(deepseek.status, "ok");
+	assert.deepEqual(deepseek.windows, [], "DeepSeek has no plan windows");
+	assert.equal(deepseek.balance.amount, 110);
+	assert.equal(deepseek.balance.currency, "CNY");
+	assert.equal(deepseek.balance.labelKey, "balance.deepseek");
+	assert.deepEqual(deepseek.balance.details, { granted: 10, toppedUp: 100 });
+
+	const command = commands.find((candidate) => candidate.name === "provider-usage");
+	const text = (await command.handler()).text;
+	assert.match(text, /DeepSeek/);
+	assert.match(text, /余额: ¥110\.00（充值 ¥100\.00 \+ 赠送 ¥10\.00）/);
+});
+
+test("DeepSeek without a key is a setup error, not an empty card", async () => {
+	const { routes } = await bootWith({ config: { deepseekEnabled: true } });
+	const res = await callRoute(routes, "/provider-usage/usage");
+	const deepseek = providerById({ body: res.body }, "deepseek");
+	assert.equal(deepseek.status, "error");
+	assert.equal(deepseek.code, "no-credential");
+	assert.equal(deepseek.meta.balanceSetup, "no-credential");
+	assert.match(deepseek.error, /DEEPSEEK_API_KEY/);
+});
+
+test("DeepSeek prefers the signed-in DSH account over an API key", async () => {
+	const accountCalls = [];
+	const { wire, routes } = await bootWith({
+		config: { deepseekEnabled: true },
+		credentialMap: { ...CREDS, DEEPSEEK_API_KEY: "sk-stale" },
+		services: {
+			deepseekAccount: {
+				getBalance: async (client) => {
+					accountCalls.push(client);
+					return {
+						status: "ready",
+						value: [{ currency: "CNY", balance: "50.00" }],
+						bonusWallets: [{ currency: "CNY", balance: "5.00" }]
+					};
+				},
+				getState: async () => ({ status: "credential-stored" })
+			}
+		}
+	});
+	const res = await callRoute(routes, "/provider-usage/usage");
+	const deepseek = providerById({ body: res.body }, "deepseek");
+	assert.equal(deepseek.status, "ok");
+	assert.equal(deepseek.balance.amount, 55);
+	assert.equal(deepseek.source, "account:deepseek");
+	assert.equal(accountCalls.length, 1);
+	assert.equal(
+		wire.requests.filter((request) => request.url.includes("api.deepseek.com")).length,
+		0,
+		"the public API is not asked when the account answers"
+	);
 });

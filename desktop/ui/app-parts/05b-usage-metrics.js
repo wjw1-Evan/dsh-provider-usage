@@ -373,15 +373,21 @@
 				to: formatMoney(delta.to, delta.currency)
 			});
 		}
-		const details = balance && balance.details && typeof balance.details === "object"
-			&& numberOf(balance.details.purchased) !== null
+		const parts = balance && balance.details && typeof balance.details === "object" ? balance.details : null;
+		const details = parts !== null && numberOf(parts.purchased) !== null
 			? t("balance.details.extra", {
-				purchased: formatMoney(balance.details.purchased, balance.currency),
-				free: formatMoney(numberOf(balance.details.free) ?? 0, balance.currency)
+				purchased: formatMoney(parts.purchased, balance.currency),
+				free: formatMoney(numberOf(parts.free) ?? 0, balance.currency)
 			})
-			: "";
+			: parts !== null && (numberOf(parts.toppedUp) !== null || numberOf(parts.granted) !== null)
+				? t("balance.deepseek.split", {
+					toppedUp: formatMoney(numberOf(parts.toppedUp) ?? 0, balance.currency),
+					granted: formatMoney(numberOf(parts.granted) ?? 0, balance.currency)
+				})
+				: "";
 		const source = balance && typeof balance.source === "string" ? balance.source : "";
-		return t("balance.title", { amount: text, source }) + (details === "" ? "" : " · " + details);
+		const titleKey = provider && provider.id === "deepseek" ? "balance.deepseek.title" : "balance.title";
+		return t(titleKey, { amount: text, source }) + (details === "" ? "" : " · " + details);
 	}
 
 	/** Snapshot the current balances keyed by provider id. */
@@ -456,4 +462,3 @@
 		storeCollapsedProviders(next);
 		return next.has(id);
 	}
-

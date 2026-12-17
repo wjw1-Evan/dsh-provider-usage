@@ -42,7 +42,7 @@ import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/
 import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath, glmAutoRedeemJournalPath } from "./lib/paths.mjs";
 import { readRuntime } from "./lib/runtime.mjs";
 import { createGlmAutoRedeem, createGlmAutoRedeemJournal, glmAutoRedeemBeforeMs } from "../lib/glm-auto-redeem.js";
-import { GLM_KNOWN_REFS, KIMI_KNOWN_REFS, MINIMAX_KNOWN_REFS } from "../lib/providers.js";
+import { DEEPSEEK_KNOWN_REFS, GLM_KNOWN_REFS, KIMI_KNOWN_REFS, MINIMAX_KNOWN_REFS } from "../lib/providers.js";
 import { isCredentialRefName, uniqueStrings } from "../lib/util.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
@@ -58,6 +58,7 @@ const STOP_TIMEOUT_MS = 2000;
  * working without a schema change here.
  */
 const CREDENTIAL_PROVIDERS = {
+	deepseek: (config) => config.deepseekApiKeyEnv,
 	"opencode-go": (config) => config.opencodeGoApiKeyEnv,
 	"opencode-console": (config) => config.opencodeConsoleApiKeyEnv,
 	"command-code": (config) => config.commandCodeApiKeyEnv,
@@ -74,6 +75,7 @@ const CREDENTIAL_PROVIDERS = {
 const CREDENTIAL_FALLBACK_REFS = {
 	// The OpenCode GO reader accepts the legacy generic name too.
 	"opencode-go": ["OPENCODE_API_KEY"],
+	deepseek: DEEPSEEK_KNOWN_REFS,
 	glm: GLM_KNOWN_REFS,
 	kimi: KIMI_KNOWN_REFS,
 	minimax: MINIMAX_KNOWN_REFS

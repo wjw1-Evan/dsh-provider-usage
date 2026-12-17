@@ -45,7 +45,7 @@ function opencodeGoConfig(consoleConfig) {
 	return {
 		source: "builtin",
 		apiKeyEnv: "OPENCODE_GO_API_KEY",
-		baseUrl: "https://opencode.ai/zen/go",
+		baseUrl: "https://opencode.ai/inference/go",
 		console: { enabled: true, apiKeyEnv: "MISSING_CONSOLE_REF", ...consoleConfig }
 	};
 }
@@ -92,7 +92,7 @@ test("readOpencodeGo attaches the OpenCode console top-up balance", async () => 
 		config: {
 			source: "builtin",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: {
 				enabled: true,
 				apiKeyEnv: "OPENCODE_CONSOLE_TOKEN",
@@ -122,7 +122,7 @@ test("a failed balance read never hides the OpenCode GO quota", async () => {
 		config: {
 			source: "builtin",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: {
 				enabled: true,
 				apiKeyEnv: "OPENCODE_CONSOLE_TOKEN",
@@ -153,7 +153,7 @@ test("OpenCode console token falls back to the local auth.json", async () => {
 			config: {
 				source: "builtin",
 				apiKeyEnv: "OPENCODE_GO_API_KEY",
-				baseUrl: "https://opencode.ai/zen/go",
+				baseUrl: "https://opencode.ai/inference/go",
 				console: {
 					enabled: true,
 					apiKeyEnv: "MISSING_CONSOLE_REF",
@@ -374,7 +374,7 @@ test("OpenCode console balance is skipped when disabled or no credential exists"
 		config: {
 			source: "builtin",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: { enabled: false }
 		},
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
@@ -387,7 +387,7 @@ test("OpenCode console balance is skipped when disabled or no credential exists"
 		config: {
 			source: "builtin",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: {
 				enabled: true,
 				apiKeyEnv: "MISSING_CONSOLE_REF",

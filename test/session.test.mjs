@@ -17,7 +17,7 @@ test("withSession runs an async iterator inside the session context", async () =
 		seen.push("b");
 		yield 2;
 	}
-	const wrapped = session.withSession(source(), { sessionId: "s", base: "https://opencode.ai/zen/go" });
+	const wrapped = session.withSession(source(), { sessionId: "s", base: "https://opencode.ai/inference/go" });
 	const values = [];
 	for await (const value of wrapped) values.push(value);
 	assert.deepEqual(values, [1, 2]);
@@ -26,7 +26,7 @@ test("withSession runs an async iterator inside the session context", async () =
 
 test("recordStream and sessionDiag expose the last llm/stream observation", () => {
 	const before = session.sessionDiag().streamSeen;
-	session.recordStream({ provider: "opencode-go", hasSessionId: true, base: "https://opencode.ai/zen/go", baseFrom: "settings" });
+	session.recordStream({ provider: "opencode-go", hasSessionId: true, base: "https://opencode.ai/inference/go", baseFrom: "settings" });
 	const diag = session.sessionDiag();
 	assert.equal(diag.streamSeen, before + 1);
 	assert.equal(diag.lastStream.provider, "opencode-go");
@@ -47,7 +47,7 @@ test("the fetch wrapper injects the header only for the matching gateway base", 
 
 	try {
 		async function* matching() {
-			await fetch("https://opencode.ai/zen/go/v1/chat/completions", { method: "POST" });
+			await fetch("https://opencode.ai/inference/go/v1/chat/completions", { method: "POST" });
 			yield 1;
 		}
 		async function* other() {
@@ -55,10 +55,10 @@ test("the fetch wrapper injects the header only for the matching gateway base", 
 			yield 2;
 		}
 		const before = session.sessionHeaderCount();
-		for await (const _ of session.withSession(matching(), { sessionId: "session-123", base: "https://opencode.ai/zen/go" })) {
+		for await (const _ of session.withSession(matching(), { sessionId: "session-123", base: "https://opencode.ai/inference/go" })) {
 			// consume
 		}
-		for await (const _ of session.withSession(other(), { sessionId: "session-123", base: "https://opencode.ai/zen/go" })) {
+		for await (const _ of session.withSession(other(), { sessionId: "session-123", base: "https://opencode.ai/inference/go" })) {
 			// consume
 		}
 		assert.equal(requests.length, 2);
@@ -84,14 +84,14 @@ test("the fetch wrapper keeps a Request object's own headers", async () => {
 
 	try {
 		async function* stream() {
-			const request = new Request("https://opencode.ai/zen/go/v1/chat/completions", {
+			const request = new Request("https://opencode.ai/inference/go/v1/chat/completions", {
 				method: "POST",
 				headers: { Authorization: "Bearer go-key" }
 			});
 			await fetch(request);
 			yield 1;
 		}
-		for await (const _ of session.withSession(stream(), { sessionId: "session-456", base: "https://opencode.ai/zen/go" })) {
+		for await (const _ of session.withSession(stream(), { sessionId: "session-456", base: "https://opencode.ai/inference/go" })) {
 			// consume
 		}
 		assert.equal(requests.length, 1);
@@ -132,10 +132,10 @@ test("a re-imported module generation still injects the session header", async (
 	try {
 		const before = gen2.sessionHeaderCount();
 		async function* source() {
-			await fetch("https://opencode.ai/zen/go/v1/chat/completions", { method: "POST" });
+			await fetch("https://opencode.ai/inference/go/v1/chat/completions", { method: "POST" });
 			yield 1;
 		}
-		for await (const _ of gen2.withSession(source(), { sessionId: "session-gen2", base: "https://opencode.ai/zen/go" })) {
+		for await (const _ of gen2.withSession(source(), { sessionId: "session-gen2", base: "https://opencode.ai/inference/go" })) {
 			// consume
 		}
 		assert.equal(requests.length, 1);
@@ -180,10 +180,10 @@ test("P-L10 a session id that cannot be a header value is skipped, never fails t
 		const before = session.sessionDiag();
 		for (const [index, sessionId] of unusable.entries()) {
 			async function* source() {
-				await fetch(`https://opencode.ai/zen/go/v1/chat/completions?case=${index}`, { method: "POST" });
+				await fetch(`https://opencode.ai/inference/go/v1/chat/completions?case=${index}`, { method: "POST" });
 				yield 1;
 			}
-			for await (const _ of session.withSession(source(), { sessionId, base: "https://opencode.ai/zen/go" })) {
+			for await (const _ of session.withSession(source(), { sessionId, base: "https://opencode.ai/inference/go" })) {
 				// consume
 			}
 		}
@@ -197,10 +197,10 @@ test("P-L10 a session id that cannot be a header value is skipped, never fails t
 		// The longest acceptable id is forwarded intact.
 		const longest = "s".repeat(session.MAX_SESSION_ID_LENGTH);
 		async function* source() {
-			await fetch("https://opencode.ai/zen/go/v1/chat/completions", { method: "POST" });
+			await fetch("https://opencode.ai/inference/go/v1/chat/completions", { method: "POST" });
 			yield 1;
 		}
-		for await (const _ of session.withSession(source(), { sessionId: longest, base: "https://opencode.ai/zen/go" })) {
+		for await (const _ of session.withSession(source(), { sessionId: longest, base: "https://opencode.ai/inference/go" })) {
 			// consume
 		}
 		assert.equal(requests.at(-1).headers.get("x-opencode-session"), longest);

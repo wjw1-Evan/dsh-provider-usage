@@ -434,6 +434,7 @@ test("saving settings posts a normalised patch with the token and the desktop he
 test("credential rows save and clear a key without rendering its value", async () => {
 	const secret = "sk-test-secret";
 	const statuses = {
+		deepseek: { ref: "DEEPSEEK_API_KEY", configured: false, source: null },
 		"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null },
 		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
 		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
@@ -461,22 +462,23 @@ test("credential rows save and clear a key without rendering its value", async (
 	await settle();
 
 	const list = harness.elements.get("credential-list");
-	assert.equal(list.children.length, 6);
-	const row = list.children[0];
+	assert.equal(list.children.length, 7);
+	// Row 0 is the DeepSeek balance; the top-up flow below uses OpenCode GO.
+	const row = list.children[1];
 	const input = row.children[1].children[0];
 	const save = row.children[1].children[1];
 	const clear = row.children[1].children[2];
 	const note = row.children[2];
 	assert.equal(input.type, "password");
 	assert.equal(note.textContent, "Not configured.");
-	assert.equal(list.children[3].children[2].textContent, "Currently from environment variable ZAI_API_KEY.");
+	assert.equal(list.children[4].children[2].textContent, "Currently from environment variable ZAI_API_KEY.");
 	// The two new providers have their own rows, with the same note semantics.
-	assert.match(list.children[4].children[0].children[0].textContent, /Kimi/);
-	assert.equal(list.children[4].children[2].textContent, "Not configured.");
-	assert.equal(list.children[4].children[1].children[0].id, "credential-input-kimi");
-	assert.match(list.children[5].children[0].children[0].textContent, /MiniMax/);
-	assert.equal(list.children[5].children[0].children[1].textContent, "MINIMAX_CN_API_KEY", "the ref named in settings is shown beside the label");
-	assert.equal(list.children[5].children[2].textContent, "Saved in desktop.json.");
+	assert.match(list.children[5].children[0].children[0].textContent, /Kimi/);
+	assert.equal(list.children[5].children[2].textContent, "Not configured.");
+	assert.equal(list.children[5].children[1].children[0].id, "credential-input-kimi");
+	assert.match(list.children[6].children[0].children[0].textContent, /MiniMax/);
+	assert.equal(list.children[6].children[0].children[1].textContent, "MINIMAX_CN_API_KEY", "the ref named in settings is shown beside the label");
+	assert.equal(list.children[6].children[2].textContent, "Saved in desktop.json.");
 
 	input.value = secret;
 	await save.dispatch("click");
@@ -489,7 +491,7 @@ test("credential rows save and clear a key without rendering its value", async (
 	assert.deepEqual(JSON.parse(post.body), { provider: "opencode-go", value: secret });
 	assert.equal(input.value, "");
 	assert.equal(note.textContent, "Saved in desktop.json.");
-	assert.equal(list.children[0].children[2].textContent.includes(secret), false);
+	assert.equal(row.children[2].textContent.includes(secret), false);
 
 	await clear.dispatch("click");
 	await settle();
@@ -953,8 +955,14 @@ test("a credit window row carries its used/cap pair, projection and exceeded chi
 
 test("the provider header carries the primary percentage and a toned balance badge", async () => {
 	const payload = usagePayload();
-	payload.enabled = ["opencode-go", "command-code", "glm"];
+	payload.enabled = ["deepseek", "opencode-go", "command-code", "glm"];
 	payload.providers = [
+		{
+			id: "deepseek",
+			status: "ok",
+			windows: [],
+			balance: { amount: 123.45, currency: "CNY", labelKey: "balance.deepseek", source: "api:user/balance", details: { toppedUp: 113.45, granted: 10 } },
+		},
 		{
 			id: "opencode-go",
 			status: "ok",
@@ -982,6 +990,16 @@ test("the provider header carries the primary percentage and a toned balance bad
 	assert.equal(findByClass(providerCard(harness, "opencode-go"), "provider-pct").textContent, "32.1%");
 	assert.equal(findByClass(providerCard(harness, "command-code"), "provider-pct").textContent, "39.6%");
 	assert.equal(findByClass(providerCard(harness, "glm"), "provider-pct").textContent, "0%");
+
+	// DeepSeek has no windows: no em-dash percentage, and the wallet split
+	// stands where the window rows would be.
+	const wallet = providerCard(harness, "deepseek");
+	assert.equal(findByClass(wallet, "provider-pct"), null);
+	const walletBadge = findByClass(wallet, "provider-balance");
+	assert.equal(walletBadge.textContent, "¥123.45");
+	assert.match(walletBadge.title, /Account balance ¥123\.45/);
+	assert.match(walletBadge.title, /Topped up ¥113\.45 · Granted ¥10\.00/);
+	assert.equal(findByClass(wallet, "provider-meta").textContent, "Topped up ¥113.45 · Granted ¥10.00");
 
 	const critical = findByClass(providerCard(harness, "opencode-go"), "provider-balance");
 	assert.equal(critical.textContent, "$0.47");
@@ -1693,6 +1711,7 @@ test("saving settings keeps a credential draft that was not sent yet", async () 
 test("a credential row stays single-flight and reports the server's final state", async () => {
 	let releaseSave = null;
 	const statuses = {
+		deepseek: { ref: "DEEPSEEK_API_KEY", configured: false, source: null },
 		"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null },
 		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
 		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
@@ -1711,12 +1730,12 @@ test("a credential row stays single-flight and reports the server's final state"
 						releaseSave = () => resolve(ok({
 							credentials: {
 								...statuses,
-								"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: true, source: "override" }
+								[body.provider]: { ...statuses[body.provider], configured: true, source: "override" }
 							}
 						}));
 					});
 				}
-				return ok({ credentials: { ...statuses, "opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null } } });
+				return ok({ credentials: { ...statuses, [body.provider]: { ...statuses[body.provider], configured: false, source: null } } });
 			}
 			return defaultRespond(call);
 		}
@@ -1800,9 +1819,9 @@ test("credential buttons name the provider they belong to", async () => {
 	const harness = createHarness({ token: "abc" });
 	await settle();
 	const rows = harness.elements.get("credential-list").children;
-	assert.match(rows[0].children[1].children[1].getAttribute("aria-label"), /OpenCode GO/);
-	assert.match(rows[0].children[1].children[2].getAttribute("aria-label"), /OpenCode GO/);
-	assert.match(rows[3].children[1].children[1].getAttribute("aria-label"), /GLM/);
+	assert.match(rows[0].children[1].children[1].getAttribute("aria-label"), /DeepSeek/);
+	assert.match(rows[0].children[1].children[2].getAttribute("aria-label"), /DeepSeek/);
+	assert.match(rows[4].children[1].children[1].getAttribute("aria-label"), /GLM/);
 });
 
 test("the settings sheet is a modal dialog and gives focus back to its opener", async () => {

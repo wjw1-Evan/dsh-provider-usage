@@ -46,6 +46,7 @@
 	 * the settings fields the switch and the note read.
 	 */
 	const PROVIDER_SWITCHES = [
+		{ id: "deepseek", enabledKey: "deepseekEnabled", refKey: "deepseekApiKeyEnv" },
 		{ id: "opencode-go", enabledKey: "opencodeGoEnabled", refKey: "opencodeGoApiKeyEnv" },
 		{ id: "command-code", enabledKey: "commandCodeEnabled", refKey: "commandCodeApiKeyEnv" },
 		{ id: "glm", enabledKey: "glmEnabled", refKey: "glmApiKeyEnv" },
@@ -60,11 +61,12 @@
 	const PROVIDER_GLM = PROVIDER_SWITCHES.find((row) => row.id === "glm").toggle;
 
 	const PROVIDER_META = [
-		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 0 },
-		{ id: "command-code", name: "Command Code", short: "CC", order: 1 },
-		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 },
-		{ id: "kimi", name: "Kimi Code", short: "K", order: 3 },
-		{ id: "minimax", name: "MiniMax Coding Plan", short: "MM", order: 4 }
+		{ id: "deepseek", name: "DeepSeek", short: "DS", order: 0 },
+		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 1 },
+		{ id: "command-code", name: "Command Code", short: "CC", order: 2 },
+		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 3 },
+		{ id: "kimi", name: "Kimi Code", short: "K", order: 4 },
+		{ id: "minimax", name: "MiniMax Coding Plan", short: "MM", order: 5 }
 	];
 	const PROVIDER_INDEX = {};
 	for (const item of PROVIDER_META) PROVIDER_INDEX[item.id] = item;
@@ -78,7 +80,6 @@
 	   `.toast.is-leaving` animation in style-parts/11-toast-motion.css). */
 	const TOAST_HOLD_MS = 2800;
 	const TOAST_LEAVE_MS = 120;
-
 	const STRINGS = {
 		zh: {
 			"app.title": "DSH 额度",
@@ -170,7 +171,10 @@
 			"balance.extra": "额外余额",
 			"balance.generic": "余额",
 			"balance.title": "订阅外充值余额 {amount}（来源：{source}）",
+			"balance.deepseek.title": "账户余额 {amount}（来源：{source}）",
 			"balance.details.extra": "购买 {purchased} + 免费 {free}",
+			"balance.deepseek.split": "充值 {toppedUp} · 赠送 {granted}",
+			"balance.deepseek.unavailable": "余额不足，DeepSeek 接口可能拒绝请求",
 			"balance.delta.title": "本轮余额变化：{from} → {to}",
 			"balance.recharge.title": "打开 OpenCode Console 充值",
 			"balance.none": "余额 —",
@@ -234,6 +238,7 @@
 			"settings.credentialsBody": "在这里保存的密钥写入设置文件（0600），并优先于环境变量。清除后会回退到环境变量。",
 			"settings.fileBody": "设置文件：",
 			"credentials.opencodeGo": "OpenCode GO API 密钥",
+			"credentials.deepseek": "DeepSeek API 密钥",
 			"credentials.opencodeConsole": "OpenCode 控制台令牌",
 			"credentials.commandCode": "Command Code API 密钥",
 			"credentials.glm": "GLM API 密钥",
@@ -385,7 +390,10 @@
 			"balance.extra": "Extra balance",
 			"balance.generic": "Balance",
 			"balance.title": "Top-up balance {amount} (source: {source})",
+			"balance.deepseek.title": "Account balance {amount} (source: {source})",
 			"balance.details.extra": "purchased {purchased} + free {free}",
+			"balance.deepseek.split": "Topped up {toppedUp} · Granted {granted}",
+			"balance.deepseek.unavailable": "Balance too low; DeepSeek may reject requests",
 			"balance.delta.title": "Balance change: {from} → {to}",
 			"balance.recharge.title": "Open the OpenCode Console to top up",
 			"balance.none": "Balance —",
@@ -449,6 +457,7 @@
 			"settings.credentialsBody": "Keys saved here are stored in the settings file (mode 0600) and are used before environment variables. Clear a key to fall back to the environment.",
 			"settings.fileBody": "Settings file:",
 			"credentials.opencodeGo": "OpenCode GO API key",
+			"credentials.deepseek": "DeepSeek API key",
 			"credentials.opencodeConsole": "OpenCode console token",
 			"credentials.commandCode": "Command Code API key",
 			"credentials.glm": "GLM API key",
@@ -511,7 +520,6 @@
 			"toast.hideUnavailable": "Hiding the panel only works in the desktop app."
 		}
 	};
-
 	let lang = "en";
 	let locale = "en-US";
 	let lastHeight = 0;
@@ -1400,15 +1408,21 @@
 				to: formatMoney(delta.to, delta.currency)
 			});
 		}
-		const details = balance && balance.details && typeof balance.details === "object"
-			&& numberOf(balance.details.purchased) !== null
+		const parts = balance && balance.details && typeof balance.details === "object" ? balance.details : null;
+		const details = parts !== null && numberOf(parts.purchased) !== null
 			? t("balance.details.extra", {
-				purchased: formatMoney(balance.details.purchased, balance.currency),
-				free: formatMoney(numberOf(balance.details.free) ?? 0, balance.currency)
+				purchased: formatMoney(parts.purchased, balance.currency),
+				free: formatMoney(numberOf(parts.free) ?? 0, balance.currency)
 			})
-			: "";
+			: parts !== null && (numberOf(parts.toppedUp) !== null || numberOf(parts.granted) !== null)
+				? t("balance.deepseek.split", {
+					toppedUp: formatMoney(numberOf(parts.toppedUp) ?? 0, balance.currency),
+					granted: formatMoney(numberOf(parts.granted) ?? 0, balance.currency)
+				})
+				: "";
 		const source = balance && typeof balance.source === "string" ? balance.source : "";
-		return t("balance.title", { amount: text, source }) + (details === "" ? "" : " · " + details);
+		const titleKey = provider && provider.id === "deepseek" ? "balance.deepseek.title" : "balance.title";
+		return t(titleKey, { amount: text, source }) + (details === "" ? "" : " · " + details);
 	}
 
 	/** Snapshot the current balances keyed by provider id. */
@@ -1483,7 +1497,6 @@
 		storeCollapsedProviders(next);
 		return next.has(id);
 	}
-
 	/**
 	 * The desktop shell injects the per-launch API token out of band (a
 	 * WKUserScript, never through the HTML or any JSON response). Read it lazily
@@ -1908,6 +1921,26 @@
 		return null;
 	}
 
+	/**
+	 * One-line balance summary for a provider without quota windows
+	 * (DeepSeek): the top-up/granted split, or the vendor's "balance too low"
+	 * flag. Null when there is nothing to add.
+	 */
+	function providerBalanceNote(provider) {
+		const balance = provider && provider.balance && typeof provider.balance === "object" ? provider.balance : null;
+		if (balance === null) return null;
+		const details = balance.details && typeof balance.details === "object" ? balance.details : null;
+		if (details === null) return null;
+		if (details.available === false) return el("p", "provider-meta", t("balance.deepseek.unavailable"));
+		if (typeof details.toppedUp === "number" || typeof details.granted === "number") {
+			return el("p", "provider-meta", t("balance.deepseek.split", {
+				toppedUp: formatMoney(typeof details.toppedUp === "number" ? details.toppedUp : 0, balance.currency),
+				granted: formatMoney(typeof details.granted === "number" ? details.granted : 0, balance.currency)
+			}));
+		}
+		return null;
+	}
+
 	/** The monthly token count, when a provider reports it. */
 	function monthlyTokenWindow(provider) {
 		const windows = Array.isArray(provider && provider.windows) ? provider.windows : [];
@@ -2109,7 +2142,6 @@
 			type: t(last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
 		}));
 	}
-
 	function createProviderCard(provider, deltas) {
 		const info = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const card = el("article", "provider provider-" + provider.id);
@@ -2143,8 +2175,13 @@
 		const chip = providerChip(provider);
 		if (chip) head.appendChild(chip);
 
+		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		const percent = primaryPercent(provider);
-		head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
+		// A balance-only provider (DeepSeek) shows its money chip instead of a
+		// meaningless "—".
+		if (percent !== null || windows.length > 0 || !provider.balance) {
+			head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
+		}
 		top.appendChild(head);
 
 		card.appendChild(top);
@@ -2161,11 +2198,11 @@
 		if (sub.children.length > 0) top.appendChild(sub);
 
 		const body = el("div", "provider-body");
-		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		if (windows.length) {
 			body.appendChild(renderWindows(windows, provider));
 		} else if (provider.status !== "error") {
-			body.appendChild(el("p", "provider-meta", t("provider.noData")));
+			const note = providerBalanceNote(provider);
+			body.appendChild(note || el("p", "provider-meta", t("provider.noData")));
 		}
 
 		const stats = renderTokenStats(provider);
@@ -2245,7 +2282,6 @@
 		PROVIDERS_EL.replaceChildren(box);
 		nativePostHeight();
 	}
-
 	function renderUsage() {
 		if (!state.usage) return;
 		// A re-render replaces the tooltip triggers; drop any popover attached to
@@ -2437,6 +2473,7 @@
 
 	/** Editable key rows; `refKey` is the desktop settings field naming the credential ref. */
 	const CREDENTIAL_FIELDS = [
+		{ provider: "deepseek", labelKey: "credentials.deepseek", refKey: "deepseekApiKeyEnv" },
 		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
 		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
 		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
@@ -2705,7 +2742,6 @@
 			setCredentialRowBusy(field.provider, false);
 		}
 	}
-
 	function updateProviderNotes() {
 		if (!state.config) return;
 		for (const row of PROVIDER_SWITCHES) {

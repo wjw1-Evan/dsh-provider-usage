@@ -44,6 +44,7 @@
 	 * the settings fields the switch and the note read.
 	 */
 	const PROVIDER_SWITCHES = [
+		{ id: "deepseek", enabledKey: "deepseekEnabled", refKey: "deepseekApiKeyEnv" },
 		{ id: "opencode-go", enabledKey: "opencodeGoEnabled", refKey: "opencodeGoApiKeyEnv" },
 		{ id: "command-code", enabledKey: "commandCodeEnabled", refKey: "commandCodeApiKeyEnv" },
 		{ id: "glm", enabledKey: "glmEnabled", refKey: "glmApiKeyEnv" },
@@ -58,11 +59,12 @@
 	const PROVIDER_GLM = PROVIDER_SWITCHES.find((row) => row.id === "glm").toggle;
 
 	const PROVIDER_META = [
-		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 0 },
-		{ id: "command-code", name: "Command Code", short: "CC", order: 1 },
-		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 2 },
-		{ id: "kimi", name: "Kimi Code", short: "K", order: 3 },
-		{ id: "minimax", name: "MiniMax Coding Plan", short: "MM", order: 4 }
+		{ id: "deepseek", name: "DeepSeek", short: "DS", order: 0 },
+		{ id: "opencode-go", name: "OpenCode GO", short: "GO", order: 1 },
+		{ id: "command-code", name: "Command Code", short: "CC", order: 2 },
+		{ id: "glm", name: "GLM Code Plan", short: "GLM", order: 3 },
+		{ id: "kimi", name: "Kimi Code", short: "K", order: 4 },
+		{ id: "minimax", name: "MiniMax Coding Plan", short: "MM", order: 5 }
 	];
 	const PROVIDER_INDEX = {};
 	for (const item of PROVIDER_META) PROVIDER_INDEX[item.id] = item;
@@ -76,4 +78,3 @@
 	   `.toast.is-leaving` animation in style-parts/11-toast-motion.css). */
 	const TOAST_HOLD_MS = 2800;
 	const TOAST_LEAVE_MS = 120;
-

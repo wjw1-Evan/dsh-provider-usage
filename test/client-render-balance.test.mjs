@@ -515,3 +515,37 @@ test("a missing OpenCode GO subscription renders guidance, not the raw entitleme
 	assert.match(errorLine.props.title, /no active OpenCode GO subscription/, "the vendor's reason stays available on hover");
 	assert.match(errorLine.props.title, /error\.retry/);
 });
+
+test("a balance-only provider renders its wallet split instead of an empty card", () => {
+	const exports = loadExports();
+	const wallet = (details) => ({
+		id: "deepseek",
+		name: "DeepSeek",
+		status: "ok",
+		account: null,
+		plan: null,
+		fallback: null,
+		balance: { amount: 123.45, currency: "CNY", source: "api:user/balance", labelKey: "balance.deepseek", details },
+		windows: [],
+		meta: {}
+	});
+	const render = (provider) => {
+		react.reset();
+		react.seed(0, { providers: [provider] });
+		react.seed(1, null);
+		react.seed(2, 0);
+		react.seed(3, new Set());
+		react.seed(4, {});
+		const widget = exports.Widget({
+			wide: true,
+			t: (key, params) => params === undefined ? key : key + ":" + Object.values(params).join(",")
+		});
+		return JSON.stringify(widget.props.children.find((child) => child && child.props && child.props.className === "dpu-providers"));
+	};
+	const normal = render(wallet({ toppedUp: 113.45, granted: 10 }));
+	assert.doesNotMatch(normal, /widget\.noData/, "a balance-only card is not an empty card");
+	assert.match(normal, /balance\.deepseek\.split/);
+	assert.doesNotMatch(normal, /dpu-provider-pct/, "no meaningless em-dash percentage");
+	const unavailable = render(wallet({ available: false }));
+	assert.match(unavailable, /balance\.deepseek\.unavailable/);
+});

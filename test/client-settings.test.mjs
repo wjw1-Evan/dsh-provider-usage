@@ -22,6 +22,8 @@ import {
 test("the GLM card on the settings page carries the referral link", () => {
 	const exports = loadExports();
 	const value = {
+		deepseekEnabled: true,
+		deepseekApiKeyEnv: "DEEPSEEK_API_KEY",
 		opencodeGoEnabled: true,
 		opencodeGoApiKeyEnv: "OPENCODE_GO_API_KEY",
 		commandCodeEnabled: true,
@@ -291,13 +293,21 @@ test("the settings page renders live usage in every provider card", () => {
 		kimiApiKeyEnv: "KIMI_API_KEY",
 		minimaxEnabled: true,
 		minimaxApiKeyEnv: "MINIMAX_API_KEY",
-		providerOrder: ["opencode-go", "command-code", "glm", "kimi", "minimax"]
+		providerOrder: ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]
 	};
 	const usage = {
 		phase: "ready",
 		at: 0,
 		data: {
 			providers: [
+				{
+					id: "deepseek",
+					name: "DeepSeek",
+					status: "ok",
+					balance: { amount: 123.45, currency: "CNY", source: "test", details: { toppedUp: 113.45, granted: 10 } },
+					windows: [],
+					meta: {}
+				},
 				{
 					id: "opencode-go",
 					name: "OpenCode GO",
@@ -331,7 +341,8 @@ test("the settings page renders live usage in every provider card", () => {
 	react.seed(5, usage);
 
 	const tree = JSON.stringify(exports.SettingsPage({ t: (key) => key }));
-	assert.equal((tree.match(/"key":"usage"/g) ?? []).length, 5, "each provider card embeds a usage section");
+	assert.equal((tree.match(/"key":"usage"/g) ?? []).length, 6, "each provider card embeds a usage section");
+	assert.match(tree, /"provider":\{"id":"deepseek"/, "the DeepSeek card gets its usage slice");
 	assert.match(tree, /"provider":\{"id":"opencode-go"/, "the OpenCode GO card gets its usage slice");
 	assert.match(tree, /"provider":\{"id":"command-code"/, "the Command Code card gets its usage slice");
 	assert.match(tree, /"provider":\{"id":"glm"/, "the GLM card gets its usage slice");

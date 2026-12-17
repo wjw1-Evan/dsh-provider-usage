@@ -1,16 +1,16 @@
 # dsh-multi-provider-usage
 
-**一屏查看 OpenCode GO、Command Code、GLM Code Plan、Kimi Code 与 MiniMax 的套餐
-用量——既是
+**一屏查看 DeepSeek 余额与 OpenCode GO、Command Code、GLM Code Plan、Kimi Code、
+MiniMax 的套餐用量——既是
 [DSH](https://github.com/deepseek-ai/deepseek-harness) 侧边栏组件，也是独立的
 macOS 面板，可悬浮在窗口上方或贴在桌面。**
 
-![macOS 桌面面板：五家套餐一屏掌握](docs/desktop.png)
+![macOS 桌面面板：套餐一屏掌握](docs/desktop.png)
 
 这个 DSH 插件把所有服务商堆叠在同一个侧边栏组件里。它以
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
 为蓝本——同样的双端包结构、同源代理、侧边栏插槽和 Plugins 面板设置页——从单一
-服务商扩展到五个。
+服务商扩展到六个。
 
 > npm 上 `dsh-provider-usage` 已被另一个插件占用，所以包名使用
 > `dsh-multi-provider-usage`。HTTP 路由（`/provider-usage/*`）和聊天命令
@@ -21,7 +21,7 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
 `~/.dsh-provider-usage/desktop.json` 或自身环境变量读取密钥，不依赖 DSH 进程
 或凭据库（见 [macOS 桌面版](#macos-桌面版)）。同样的数字也留在 DSH 侧边栏：
 
-![侧边栏组件：五个服务商堆叠显示](docs/widget.png)
+![侧边栏组件：服务商堆叠显示](docs/widget.png)
 
 ## 功能
 
@@ -30,11 +30,16 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   百分比和充值余额，服务商图标在不可用（报错、禁用或状态未知）时变灰。点击某一家标题
   即可折叠/展开该家的套餐窗口、
   额度条和时间条；折叠状态本地保存，可长期只展开需要看的几家。
+- **DeepSeek 余额** — 账户余额（`GET https://api.deepseek.com/user/balance`）作为第一
+  张卡显示，上方是余额徽章，下方一行标出「充值 / 赠送」的构成。DeepSeek 是按量付费、
+  没有 5 小时 / 周 / 月窗口，所以这张卡没有进度条，只占一行；余额 ≤ 5 时徽章转黄、
+  ≤ 1 转红，接口返回 `is_available: false`（余额不足以调用）时直接给出提示。默认显示，
+  可用 `deepseekEnabled` 关闭。
 - **OpenCode GO** — 5 小时窗口、周窗口、月窗口（API 中 5 小时字段名为 `rolling`）。优先读取
   `dsh-opencode-go` 插件当前账号的 `opencodeGoUsage` 宿主服务，失败时回退到官方
   `GET /v1/usage`。有 OpenCode 控制台登录时，卡片底部汇总行会显示当前套餐周期的
   token 消耗（`Token: …`，输入 + 输出 + 缓存，0.8.13 起），数据来自控制台的
-  `/console/api/usage/models` 明细；tooltip 还会带上账单周期、控制台工作区、缓存
+  `/console/api/v2/usage/export` CSV；tooltip 还会带上账单周期、控制台工作区、缓存
   命中率、主要模型及请求数。按当前速度会在重置前耗尽周/月窗口时，该行会显示线性
   推算的用尽日期。卡片底部还会标出 DeepSeek 模型的峰谷时段（工作日 09:00–12:00、
   14:00–18:00，UTC+8；0.29.0 起），并用「高峰中 / 非高峰」小标签实时显示状态：只有
@@ -74,12 +79,11 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   回答的版本（「国内版 / 国际版」）；先问哪个站点与 GLM 遵循同一套双站点规则（见
   [凭据](#凭据)），且只有被前一个站点**拒绝**的 Key 才会发给另一个站点。
 - **MiniMax Coding Plan / Token Plan（国际版 / 国内版）** — 5 小时与周两个窗口，数据
-  来自官方文档的 `GET /backend/account/token_plan/remains_percent`（已用/总额百分比），
-  站点不认识该路径时再读 Token Plan 的 `GET /v1/token_plan/remains`（剩余百分比）和
-  旧版 Coding Plan 的 `GET /v1/api/openplatform/coding_plan/remains`（按提示词次数计数）。
+  来自官方文档的 `GET /backend/account/token_plan/remains_percent`（已用/总额百分比与
+  各窗口重置时间）。
   只看文本通道（`general` 或套餐的文本模型），也就是编码请求实际消耗的那一路；厂商标为不包含或
   不限量的窗口不显示。卡片标出订阅名称和实际回答的版本（「国际版 / 国内版」），站点为
-  国际版 `api.minimax.io` 或国内版 `api.minimaxi.com`。
+  国际版 `api.minimax.io`，或国内版 `api.minimaxi.com` / 文档所称的 `api.minimax.cn`。
 - **重置卡到期前自动使用（0.27.0 起）** — GLM 重置卡快到期时由插件自动用掉，不再白白
   过期。距到期不超过设定的提前量（默认 5 分钟，可选 5 分钟 / 1 小时 / 6 小时 /
   24 小时 / 3 天）时，使用到期最早的一张——每次检查最多用一张，同时到期时周卡优先——
@@ -153,6 +157,9 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
   不修改 DSH 安装文件。
 - **中英文 UI** — 通过 DSH locale 服务。
+- **元素引用随包启用** — 同一个 bundle 还启用 `dsh-element-ref`：在右栏浏览器里点选
+  网页元素、逐项调样式，并把「哪一块、现在长什么样、想改成什么」作为上下文发给模型；
+  标注记录保存在 `~/.dsh/storages/element-ref/state.json`。
 - **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。设置页输入的密钥保存在 `desktop.json`（0600），并以环境变量兜底（不依赖 DSH 凭据库），并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记（OpenCode GO 只针对其 DeepSeek 模型）、折叠、即时且可点击固定的提示）；插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
@@ -179,6 +186,10 @@ dsh plugin --profile web add /path/to/dsh-provider-usage
 客户端 bundle 属于 profile 的 client-modules 启动图，因此**安装后重启一次 DSH**；
 运行中的宿主不会为新链接的包重建 `window.__DSH_BOOT__` 清单。
 
+本插件同时启用随包的 `dsh-element-ref`（元素引用）：它是本包 `dependencies` 里的
+依赖，并由同一个 bundle patch 插入 profile；DSH 会把这个条目绑定到本 bundle 的
+安装目录解析，不需要再单独安装。元素拾取只在 DSH 桌面版的右栏浏览器里可用。
+
 使用本地 `link:` 依赖时 pnpm 会提示 `@deepseek-ai/schemastery` /
 `@deepseek-ai/dsh` 的 peer 依赖警告。这是预期现象：开发时 checkout 从自己的
 `node_modules` 解析 schemastery；正式 npm 安装时 peer 由 DSH 运行时提供。
@@ -190,7 +201,7 @@ dsh plugin --profile web add /path/to/dsh-provider-usage
 并直接调用 `lib/providers.js` 里的服务商适配器。桌面版与 DSH 插件相互独立：
 安装其中一个不会安装另一个。
 
-**环境要求** — macOS 12 及以上、Node.js 18 及以上。安装或更新 app 都需要
+**环境要求** — macOS 12 及以上、Node.js 22 及以上。安装或更新 app 都需要
 Xcode Command Line Tools：每次安装都会在本机编译 Swift 外壳（缺少 `swiftc` 时
 先运行 `xcode-select --install`）。安装器优先选择独立的 Node（`PATH`、Homebrew、
 `/usr/local`、`/usr/bin`），都找不到时才回退到 DSH 内置的 Electron。可用
@@ -261,7 +272,7 @@ tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
 `desktop/cli.mjs install` 重新构建和替换，最后自动重新打开新 app（无需点击）。
 更新是常开的，没有开关；**设置 → 更新 → 检查并更新** 只是手动触发一次检查，
 发现新版本后同样直接安装。这条路径只更新 app，不会安装或修改 DSH 插件。构建
-仍需要 Node 18+ 与 Xcode Command Line Tools；缺少时 app 会提示并保持当前版本
+仍需要 Node 22+ 与 Xcode Command Line Tools；缺少时 app 会提示并保持当前版本
 运行。当前版本不包含预构建 app 资产，更新仍需在本机构建。
 
 <img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
@@ -342,11 +353,23 @@ Models 里 GLM 模型线路所用的凭据（`zai-coding-cn` → 国内版，`za
 插件配置」里填写引用名（例如 `OPENCODE_GO_API_KEY`），真正的密钥保存在 DSH
 凭据库中。
 
+### DeepSeek 余额
+
+DeepSeek 是按量付费，只有余额一个指标：`GET {deepseekBaseUrl}/user/balance`，
+用 `Authorization: Bearer <API Key>` 认证，返回 `is_available` 与
+`balance_infos[]`（`currency`、`total_balance`、`granted_balance`、
+`topped_up_balance`；金额是字符串，多币种时取第一行可用的）。
+凭据默认读 `DEEPSEEK_API_KEY`（可用 `deepseekApiKeyEnv` 改名），与 DSH 的
+`deepseek` 模型线路使用同一个凭据名；没有密钥时卡片按错误处理并提示要设置的
+引用名，而不是显示一张空卡片。`deepseekBaseUrl` 可覆盖接口地址（例如走代理）。
+
 ### OpenCode 控制台余额
 
 GO 额度接口不包含账户预付费余额。余额来自
 `GET https://opencode.ai/console/api/billing/status`，它需要 OpenCode **控制台**
 OAuth 令牌（GO API Key 访问会返回 403）。宿主按以下顺序解析：
+
+控制台 v2 没有余额接口，因此余额仍读这个旧接口，而 token 用量改走 v2 导出。
 
 1. `opencodeConsoleApiKeyEnv`（默认 `OPENCODE_CONSOLE_TOKEN`），通过 DSH 凭据解析；
 2. `~/.local/share/opencode/opencode.db` 的 `credential` 表（Node 支持
@@ -402,8 +425,8 @@ OpenCode 那样分叉：缺少 `COMMANDCODE_API_KEY` 且没有 `~/.commandcode/a
 **Kimi Code 与 MiniMax 卡片**的 `meta` 带 `region`（实际回答的站点）、
 `regionKind`（`cn`、`intl` 或 `custom`）；`auto` 模式下如果由线路或凭据名决定了先问
 哪个套餐，还会有 `meta.regionHint` 与 `meta.regionHintFrom`（`route:kimi-coding`、
-`credential` 等）；MiniMax 另带 `meta.quotaEndpoint`（`token-plan-percent`、
-`token-plan` 或 `coding-plan`）。两个站点都拒绝 Key 时，错误信息分别列出两个站点的返回，`meta.attempts`
+`credential` 等）；MiniMax 另带 `meta.quotaEndpoint`（`token-plan-percent`）。
+两个站点都拒绝 Key 时，错误信息分别列出两个站点的返回，`meta.attempts`
 逐个记录；先问的站点在网络上失败时错误标记为 `transient`，且不会联系第二个站点。
 
 **接口级失败与周期（0.8.7 起）**：Command Code 用 HTTP 200 + `{ success: false }`
@@ -457,6 +480,7 @@ GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成
 
 | 服务商 | 窗口 | 窗口长度 |
 |---|---|---|
+| DeepSeek | —（只有余额） | 没有套餐窗口 |
 | OpenCode GO | `rolling`、`weekly`、`monthly` | 5 小时、7 天、约 30 天 |
 | Command Code | `five-hour`、`weekly`、`monthly` | 5 小时、7 天、真实账单周期 |
 | GLM Code Plan | `five-hour`、`weekly`、`mcp` | 5 小时、7 天、月度 |
@@ -489,7 +513,7 @@ GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成
 OpenCode GO 提供，各自显示供应商原始口径的月窗口数据，不做跨服务商归一化：
 Command Code 的账单周期 `summary.totalTokens` 挂在 `monthly` 窗口上（供应商省略合并
 字段时回退为 `totalTokensIn + totalTokensOut`，其接口只有输入 + 输出，没有缓存字段）；
-OpenCode GO 则由控制台 `/console/api/usage/models` 按当前套餐周期汇总（只取
+OpenCode GO 则由控制台 `/console/api/v2/usage/export` 按当前套餐周期汇总（只取
 `provider: "opencode-go"` 的行，取输入 + 输出 + 缓存读写；0.8.13 起），即控制台自己的
 消耗总量，而不是历史总量。没有任何供应商为 5 小时/周窗口报告 token 数
 （Command Code 的 `windowLimits.used`/`cap` 计的是积分而非 token），因此这两行不显示
@@ -543,10 +567,13 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
+| `deepseekEnabled` | `true` | 显示 DeepSeek 余额 |
+| `deepseekApiKeyEnv` | `"DEEPSEEK_API_KEY"` | 凭据引用 |
+| `deepseekBaseUrl` | `""` | 可选接口地址覆盖；空 = `https://api.deepseek.com` |
 | `opencodeGoEnabled` | `true` | 显示 OpenCode GO |
 | `opencodeGoSource` | `"opencode-go"` | `opencode-go` 或 `builtin` |
 | `opencodeGoApiKeyEnv` | `"OPENCODE_GO_API_KEY"` | 凭据引用 |
-| `opencodeGoBaseUrl` | `"https://opencode.ai/inference/go"` | 网关地址（网关报告路径不存在时重试旧路径 `/zen/go`） |
+| `opencodeGoBaseUrl` | `"https://opencode.ai/inference/go"` | 网关地址 |
 | `opencodeConsoleEnabled` | `true` | 读取 OpenCode Zen 预付费余额 |
 | `opencodeConsoleApiKeyEnv` | `"OPENCODE_CONSOLE_TOKEN"` | 控制台令牌引用 |
 | `opencodeConsoleOrgId` | `""` | 可选 `x-org-id` |
@@ -711,11 +738,11 @@ MiniMax 出现之前保存的顺序仍然包含全部服务商。
 | 端 | 文件 | 职责 |
 |---|---|---|
 | 宿主（Node） | `lib/index.js` | 公开入口；再导出配置 schema 与服务商注册表，其余实现拆分到 `lib/host/*`（common、normalize、probe、registry、usage、render、routes、apply） |
-| 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 五个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、dual-host、registry、opencode-go、command-code、kimi、minimax）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants）。GLM、Kimi Code 与 MiniMax 共用的「双站点读取」在 `dual-host.js`：先问哪个站点，以及只有被拒绝的 Key 才会转到另一个站点 |
+| 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 六个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、dual-host、registry、deepseek、opencode-go、command-code、kimi、minimax）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants）。GLM、Kimi Code 与 MiniMax 共用的「双站点读取」在 `dual-host.js`：先问哪个站点，以及只有被拒绝的 Key 才会转到另一个站点 |
 | 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status；barrel，实体在 `lib/opencode-console/*`（constants、http、url、numeric、store、credentials、status、balance、usage） |
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
 | 浏览器 | `lib/client.js`（生成） | 手写 `window.__ModuleLoader__.load({ id, factory })` bundle：组件、设置页、i18n；由 `scripts/build-client.mjs` 按 `lib/client/index.js` 清单拼接 `lib/client/parts/*.js` 片段生成 |
-| bundle patch | `cordis.patch.yml` | 插入 profile 条目 |
+| bundle patch | `cordis.patch.yml` | 插入本插件与随包的 `dsh-element-ref` 条目 |
 | 桌面外壳 | `desktop/macos/*.swift` | AppKit 状态栏、悬浮面板、WebKit 宿主；启动并守护本地服务。`main.swift` 只放入口，其余按职责拆分（app-delegate、launch-plan、status-item、panel-window、panel-resize、web-view、token-bridge、server-process、shell-support），由 `desktop/build.mjs` 作为一个模块编译 |
 | 桌面宿主 | `desktop/server.mjs` | 回环 JSON 接口与静态面板 UI；复用服务商适配器 |
 | 桌面辅助 | `desktop/lib/*.mjs` | 路径、设置、凭据、登录项、运行时、独立用量缓存、app 专属更新器 |
@@ -734,12 +761,13 @@ base 开头时才添加 `x-opencode-session`。base 来自
 
 ## 兼容性
 
-- DSH `0.1.7` 及以上，不设上限（包含未来的 DSH 系列）；已在 `0.2.1-rc.5` 验证。
+- DSH `0.2.0-rc.2` 及以上，不设上限（包含未来的 DSH 系列）；这是随包的
+  `dsh-element-ref` 的最低要求（本插件已在 `0.2.1-rc.5` 验证）。
 - `@deepseek-ai/schemastery` `^3.18.4`（volatile 字段 / 设置页）。
 - Node.js ≥ 18（全局 `fetch`、`AbortSignal.timeout`）。
 - `dsh-opencode-go` 可选；未安装属于正常回退。
 - 设置 `COMMANDCODE_API_KEY` 时，Command Code CLI 登录文件可选。
-- macOS 桌面版需要 macOS 12+ 与 Node.js 18+；`desktop:build` 按运行它的 Mac 架构构建。
+- macOS 桌面版需要 macOS 12+ 与 Node.js 22+；`desktop:build` 按运行它的 Mac 架构构建。
 - 宿主不提供 `plugins.bundle.config` 时只会失去设置页；侧边栏组件和
   `/provider-usage` 命令仍可用。此时可在 profile patch 或自动生成表单中改配置。
 
@@ -758,7 +786,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
 调用 macOS API。共 563 个测试。
-测试套件本身需要 Node.js 22.5+（`node:sqlite`）；发布出去的插件仍支持 Node 18+。
+测试套件与插件都要求 Node.js 22+（测试里的 `node:sqlite` 需要 22.5+）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，
 自动跑测试并以 trusted publishing 发 npm，不需要本地 npm 登录；完整链路与验证步骤见

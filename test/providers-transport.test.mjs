@@ -107,7 +107,7 @@ test("a hanging console balance cannot hold the OpenCode GO quota", async () => 
 		config: {
 			source: "builtin",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: {
 				enabled: true,
 				apiKeyEnv: "OPENCODE_CONSOLE_TOKEN",
@@ -125,8 +125,8 @@ test("a hanging console balance cannot hold the OpenCode GO quota", async () => 
 					init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
 				});
 			}
-			if (String(url).includes("/console/api/usage/models")) {
-				return new Response(JSON.stringify({ items: [], pageInfo: { pageCount: 1 } }), { status: 200 });
+			if (String(url).includes("/console/api/v2/usage/export")) {
+				return new Response("day,user_type,user_id,user_name,provider,model,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents,cost_usd\r\n", { status: 200 });
 			}
 			return new Response(JSON.stringify(usagePayload()), { status: 200, headers: { "content-type": "application/json" } });
 		}

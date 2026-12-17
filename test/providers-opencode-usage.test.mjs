@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
+	consoleUsageFixture,
 	installWire,
 	jsonResponse,
 	loadProviders,
@@ -44,7 +45,7 @@ function opencodeGoConfig(consoleConfig) {
 	return {
 		source: "builtin",
 		apiKeyEnv: "OPENCODE_GO_API_KEY",
-		baseUrl: "https://opencode.ai/zen/go",
+		baseUrl: "https://opencode.ai/inference/go",
 		console: { enabled: true, apiKeyEnv: "MISSING_CONSOLE_REF", ...consoleConfig }
 	};
 }
@@ -53,7 +54,7 @@ test("a revoked OpenCode GO key stays actionable (the wrapper keeps its status)"
 	installWire({ opencodeStatus: 401 });
 	await assert.rejects(
 		providers.readOpencodeGo({
-			config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+			config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 			resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 			entry: null
 		}),
@@ -76,7 +77,7 @@ test("an account without the OpenCode GO subscription is its own setup state, wi
 	});
 	await assert.rejects(
 		providers.readOpencodeGo({
-			config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+			config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 			resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 			entry: null
 		}),
@@ -95,7 +96,7 @@ test("a rejected OpenCode GO key keeps its status even when the integration is a
 	installWire({ opencodeStatus: 401 });
 	await assert.rejects(
 		providers.readOpencodeGo({
-			config: { source: "opencode-go", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+			config: { source: "opencode-go", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 			resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 			entry: null
 		}),
@@ -111,7 +112,7 @@ test("a rejected OpenCode GO key keeps its status even when the integration is a
 test("readOpencodeGo uses the built-in endpoint with a resolved credential", async () => {
 	const wire = installWire({ opencode: usagePayload({ monthly: { status: "ok", percent: 42, resetsAt: null } }) });
 	const result = await providers.readOpencodeGo({
-		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 		entry: null
 	});
@@ -124,49 +125,11 @@ test("readOpencodeGo uses the built-in endpoint with a resolved credential", asy
 	assert.equal(call.headers.get("authorization"), "Bearer sk-go");
 });
 
-test("the documented gateway falls back to the legacy path when it is missing", async () => {
-	const calls = [];
-	const result = await providers.readOpencodeGo({
-		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: providers.DEFAULT_OPENCODE_BASE_URL, console: { enabled: false } },
-		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
-		entry: null,
-		fetchImpl: async (url) => {
-			calls.push(String(url));
-			if (String(url).startsWith(`${providers.DEFAULT_OPENCODE_BASE_URL}/`)) return jsonResponse({ error: "not found" }, 404);
-			return jsonResponse(usagePayload());
-		}
-	});
-
-	assert.deepEqual(calls, [
-		"https://opencode.ai/inference/go/v1/usage",
-		"https://opencode.ai/zen/go/v1/usage"
-	]);
-	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 56);
-});
-
-test("a rejected key is not retried on the legacy gateway", async () => {
-	const wire = installWire({ opencodeStatus: 401 });
-	await assert.rejects(
-		providers.readOpencodeGo({
-			config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: providers.DEFAULT_OPENCODE_BASE_URL, console: { enabled: false } },
-			resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
-			entry: null
-		}),
-		(error) => {
-			assert.equal(error.httpStatus, 401);
-			return true;
-		}
-	);
-	assert.deepEqual(wire.requests.filter((request) => request.url.includes("/v1/usage")).map((request) => request.url), [
-		"https://opencode.ai/inference/go/v1/usage"
-	]);
-});
-
 test("readOpencodeGo prefers the dsh-opencode-go service and skips the gateway", async () => {
 	const wire = installWire({});
 	const service = usageService(() => usagePayload({ monthly: { status: "ok", percent: 73, resetsAt: null } }));
 	const result = await providers.readOpencodeGo({
-		config: { source: "opencode-go", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		config: { source: "opencode-go", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 		service,
 		entry: {
@@ -190,7 +153,7 @@ test("the dsh-opencode-go service path also labels the monthly window with token
 		config: {
 			source: "opencode-go",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: { enabled: true, apiKeyEnv: "OPENCODE_CONSOLE_TOKEN", authFile: "/nonexistent/auth.json", dbFile: "/nonexistent/opencode.db" }
 		},
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "sk-console" }),
@@ -217,7 +180,7 @@ test("readOpencodeGo falls back to builtin when the service read throws", async 
 	const wire = installWire({ opencode: usagePayload({ monthly: { status: "ok", percent: 61, resetsAt: null } }) });
 	const service = usageService(() => { throw new Error("boom"); });
 	const result = await providers.readOpencodeGo({
-		config: { source: "opencode-go", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		config: { source: "opencode-go", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 		service,
 		entry: { found: true, enabled: true, account: { ref: "OPENCODE_API_KEY", name: "mekki" }, ref: "OPENCODE_API_KEY" }
@@ -237,7 +200,7 @@ test("readOpencodeGo attaches the console token total to the monthly window", as
 		config: {
 			source: "builtin",
 			apiKeyEnv: "OPENCODE_GO_API_KEY",
-			baseUrl: "https://opencode.ai/zen/go",
+			baseUrl: "https://opencode.ai/inference/go",
 			console: {
 				enabled: true,
 				apiKeyEnv: "OPENCODE_CONSOLE_TOKEN",
@@ -276,13 +239,10 @@ test("readOpencodeGo attaches the console token total to the monthly window", as
 	assert.equal(result.meta.opencodeUsage.ok, true);
 	assert.equal("tokensUsed" in result.windows.find((window) => window.key === "weekly"), false, "only the monthly row carries tokens");
 
-	// The fixture's monthly window resets at 2026-08-21T13:05:13Z, so the
-	// console query spans its 30-day length through the following midnight.
-	const usageCall = wire.requests.find((request) => request.url.includes("/console/api/usage/models"));
-	assert.equal(
-		usageCall.url,
-		"https://opencode.ai/console/api/usage/models?from=2026-07-22&to=2026-08-22&page=1&pageSize=100"
-	);
+	// The v2 export only takes a relative range, so the widest one is requested
+	// and the rows are filtered to the monthly window's plan period.
+	const usageCall = wire.requests.find((request) => request.url.includes("/console/api/v2/usage/export"));
+	assert.equal(usageCall.url, "https://opencode.ai/console/api/v2/usage/export?range=90d");
 	assert.equal(usageCall.headers.get("authorization"), "Bearer sk-console");
 	assert.equal(usageCall.headers.get("x-org-id"), "org-1");
 });
@@ -303,6 +263,67 @@ test("a failed console token read leaves the quota and balance intact", async ()
 	assert.equal(result.balance.amount, 5.01495352, "the balance read is independent");
 });
 
+test("an API-key login reads v2 usage even though the balance endpoint refuses it", async () => {
+	installWire({ console: null, consoleUsage: consoleUsageFixture() });
+	const result = await providers.readOpencodeGo({
+		config: opencodeGoConfig({ apiKeyEnv: "OPENCODE_CONSOLE_TOKEN", authFile: "/nonexistent/auth.json", dbFile: "/nonexistent/opencode.db" }),
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "oc_sk_service" }),
+		entry: null
+	});
+
+	assert.equal(result.status, "ok");
+	assert.equal(result.windows.find((window) => window.key === "monthly").tokensUsed, 10_350_000);
+	assert.equal(result.meta.opencodeUsage.ok, true);
+	// The balance read keeps its OAuth-only rule: the same API key is refused there.
+	assert.equal(result.balance, null);
+	assert.equal(result.meta.balanceSetup, "api-key");
+});
+
+test("the usage CSV is quoted-field safe and only counts rows in the plan period", async () => {
+	const header = "day,user_type,user_id,user_name,provider,model,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_5m_tokens,cache_write_1h_tokens,cost_micro_cents,cost_usd";
+	installWire({
+		consoleUsage: [
+			header,
+			'2026-08-01,member,user_1,"Doe, Jane ""JD""",opencode-go,deepseek-v4.1-flash,1,10,20,30,40,0,0,0.00',
+			'2026-06-01,member,user_1,Outside,opencode-go,deepseek-v4.1-flash,9,900,900,900,900,0,0,0.00',
+			'2026-08-01,member,user_1,Zen,opencode,gpt-6-luna,5,500,500,500,500,0,0,0.00'
+		].join("\r\n")
+	});
+	const result = await providers.readOpencodeGo({
+		config: {
+			source: "builtin",
+			apiKeyEnv: "OPENCODE_GO_API_KEY",
+			baseUrl: providers.DEFAULT_OPENCODE_BASE_URL,
+			console: { enabled: true, apiKeyEnv: "OPENCODE_CONSOLE_TOKEN", authFile: "/nonexistent/auth.json", dbFile: "/nonexistent/opencode.db" }
+		},
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "st-console" }),
+		entry: null
+	});
+
+	const monthly = result.windows.find((window) => window.key === "monthly");
+	assert.equal(monthly.tokensUsed, 100, "10 in + 20 out + 30 cache read + 40 cache write");
+	assert.equal(result.meta.totals.requests, 1);
+});
+
+test("a malformed usage export leaves the quota intact and records the read failure", async () => {
+	installWire({ consoleUsage: "day,provider,model\r\n2026-08-01,opencode-go,deepseek-v4.1-flash\r\n" });
+	const result = await providers.readOpencodeGo({
+		config: {
+			source: "builtin",
+			apiKeyEnv: "OPENCODE_GO_API_KEY",
+			baseUrl: providers.DEFAULT_OPENCODE_BASE_URL,
+			console: { enabled: true, apiKeyEnv: "OPENCODE_CONSOLE_TOKEN", authFile: "/nonexistent/auth.json", dbFile: "/nonexistent/opencode.db" }
+		},
+		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go", OPENCODE_CONSOLE_TOKEN: "st-console" }),
+		entry: null
+	});
+
+	assert.equal(result.status, "ok");
+	assert.equal("tokensUsed" in result.windows.find((window) => window.key === "monthly"), false);
+	assert.equal(result.meta.opencodeUsage.ok, false);
+	assert.equal(result.meta.opencodeUsage.reason, "invalid-response");
+});
+
 test("a disabled console read does not request token usage", async () => {
 	const wire = installWire();
 	const result = await providers.readOpencodeGo({
@@ -313,7 +334,7 @@ test("a disabled console read does not request token usage", async () => {
 
 	assert.equal(result.balance, null);
 	assert.equal("tokensUsed" in result.windows.find((window) => window.key === "monthly"), false);
-	assert.equal(wire.requests.filter((request) => request.url.includes("/console/api/usage/models")).length, 0);
+	assert.equal(wire.requests.filter((request) => request.url.includes("/console/api/v2/usage/export")).length, 0);
 });
 
 test("readOpencodeGo projects weekly and monthly run-out dates", async () => {
@@ -329,7 +350,7 @@ test("readOpencodeGo projects weekly and monthly run-out dates", async () => {
 		})
 	});
 	const result = await providers.readOpencodeGo({
-		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 		entry: null
 	});
@@ -353,7 +374,7 @@ test("a window on pace to outlast its reset gets no run-out projection", async (
 		})
 	});
 	const result = await providers.readOpencodeGo({
-		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/zen/go" },
+		config: { source: "builtin", apiKeyEnv: "OPENCODE_GO_API_KEY", baseUrl: "https://opencode.ai/inference/go" },
 		resolveCredential: resolver({ OPENCODE_GO_API_KEY: "sk-go" }),
 		entry: null
 	});

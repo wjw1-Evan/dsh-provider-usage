@@ -9,11 +9,16 @@ import { DEFAULT_DESKTOP_READERS, DESKTOP_PROVIDERS, createUsageCollector } from
 import { ProviderError } from "../lib/providers.js";
 import { installWire, kimiFixture } from "./support/harness.mjs";
 
-const IDS = ["opencode-go", "command-code", "glm", "kimi", "minimax"];
+const IDS = ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"];
 
 /** Per-provider read counts, with the given providers changed from zero. */
 function callsOf(counts = {}) {
 	return Object.fromEntries(IDS.map((id) => [id, counts[id] ?? 0]));
+}
+
+/** The provider with this id from a snapshot. */
+function providerById(providers, id) {
+	return providers.find((entry) => entry.id === id);
 }
 
 function config(overrides = {}) {
@@ -96,12 +101,12 @@ test("all enabled providers are collected once and reused inside the cache TTL",
 	assert.deepEqual(first.errors, []);
 	assert.equal(first.servedStale, false);
 	assert.equal(first.fetchedAt, new Date(1000).toISOString());
-	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }));
+	assert.deepEqual(harness.calls, callsOf({ deepseek: 1, "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }));
 
 	harness.advance(10);
 	const cached = await harness.collector.collect(false);
-	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }));
-	assert.equal(cached.providers[0].windows[0].percent, 11);
+	assert.deepEqual(harness.calls, callsOf({ deepseek: 1, "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }));
+	assert.equal(providerById(cached.providers, "opencode-go").windows[0].percent, 11);
 	assert.equal(cached.servedStale, false);
 });
 
@@ -109,14 +114,14 @@ test("a forced refresh bypasses a fresh cache entry", async () => {
 	const harness = makeHarness({ clock: 0 });
 	await harness.collector.collect(false);
 	const forced = await harness.collector.collect(true);
-	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 2, "command-code": 2, glm: 2, kimi: 2, minimax: 2 }));
-	assert.equal(forced.providers[0].windows[0].percent, 12);
+	assert.deepEqual(harness.calls, callsOf({ deepseek: 2, "opencode-go": 2, "command-code": 2, glm: 2, kimi: 2, minimax: 2 }));
+	assert.equal(providerById(forced.providers, "opencode-go").windows[0].percent, 12);
 });
 
 test("an expired entry is served stale while the background read refreshes it", async () => {
 	const harness = makeHarness({ clock: 0, config: { cacheMs: 100 } });
 	const first = await harness.collector.collect(false);
-	assert.equal(first.providers[0].windows[0].percent, 11);
+	assert.equal(providerById(first.providers, "opencode-go").windows[0].percent, 11);
 
 	// Expire every entry naturally, then gate only this provider's refresh so
 	// the stale answer must come from the previous snapshot, not the new read.
@@ -125,7 +130,7 @@ test("an expired entry is served stale while the background read refreshes it", 
 	harness.setClock(200);
 	const stale = await harness.collector.collect(false);
 	assert.equal(stale.servedStale, true);
-	assert.equal(stale.providers[0].windows[0].percent, 11);
+	assert.equal(providerById(stale.providers, "opencode-go").windows[0].percent, 11);
 	assert.equal(harness.calls["opencode-go"], 2, "the refresh starts immediately");
 
 	gate.resolve(provider("opencode-go", 13));
@@ -134,7 +139,7 @@ test("an expired entry is served stale while the background read refreshes it", 
 	harness.setClock(201);
 	const fresh = await harness.collector.collect(false);
 	assert.equal(fresh.servedStale, false);
-	assert.equal(fresh.providers[0].windows[0].percent, 13);
+	assert.equal(providerById(fresh.providers, "opencode-go").windows[0].percent, 13);
 });
 
 test("cacheMs 0 never serves stale data", async () => {
@@ -159,7 +164,7 @@ test("dataFetchedAt ages with the served data, not with each poll", async () => 
 	assert.equal(stale.fetchedAt, new Date(61_000).toISOString());
 	assert.equal(stale.dataFetchedAt, new Date(1_000).toISOString());
 	// Nothing in the wire payload leaks the internal stamp.
-	assert.equal("dataAt" in JSON.parse(JSON.stringify(stale.providers[0])), false);
+	assert.equal("dataAt" in JSON.parse(JSON.stringify(providerById(stale.providers, "opencode-go"))), false);
 
 	harness.advance(5_000);
 	const forced = await harness.collector.collect(true);
@@ -176,8 +181,8 @@ test("concurrent collections join the same in-flight provider read", async () =>
 	assert.equal(harness.calls["opencode-go"], 1);
 	gate.resolve(provider("opencode-go", 42));
 	const [a, b] = await Promise.all([first, second]);
-	assert.equal(a.providers[0].windows[0].percent, 42);
-	assert.equal(b.providers[0].windows[0].percent, 42);
+	assert.equal(providerById(a.providers, "opencode-go").windows[0].percent, 42);
+	assert.equal(providerById(b.providers, "opencode-go").windows[0].percent, 42);
 	assert.equal(harness.calls["opencode-go"], 1);
 });
 
@@ -185,14 +190,14 @@ test("a transient failure reuses the last good snapshot and marks it stale", asy
 	const harness = makeHarness({ clock: 0, config: { cacheMs: 0 } });
 	harness.modes["opencode-go"] = () => provider("opencode-go", 42);
 	const first = await harness.collector.collect(false);
-	assert.equal(first.providers[0].windows[0].percent, 42);
+	assert.equal(providerById(first.providers, "opencode-go").windows[0].percent, 42);
 
 	harness.modes["opencode-go"] = new ProviderError("network-error", "offline");
 	const fallback = await harness.collector.collect(true);
 	assert.equal(fallback.ok, true);
 	assert.equal(fallback.servedStale, true);
 	assert.deepEqual(fallback.errors, []);
-	const go = fallback.providers[0];
+	const go = providerById(fallback.providers, "opencode-go");
 	assert.equal(go.status, "ok");
 	assert.equal(go.servedStale, true);
 	assert.equal(go.windows[0].percent, 42);
@@ -200,15 +205,15 @@ test("a transient failure reuses the last good snapshot and marks it stale", asy
 	harness.modes["opencode-go"] = new ProviderError("no-credential", "missing key");
 	const hard = await harness.collector.collect(true);
 	assert.equal(hard.ok, true);
-	assert.equal(hard.providers[0].status, "error");
-	assert.equal(hard.providers[0].code, "no-credential");
-	assert.equal(hard.providers[0].servedStale, undefined);
+	assert.equal(providerById(hard.providers, "opencode-go").status, "error");
+	assert.equal(providerById(hard.providers, "opencode-go").code, "no-credential");
+	assert.equal(providerById(hard.providers, "opencode-go").servedStale, undefined);
 	assert.deepEqual(hard.errors, [{ id: "opencode-go", code: "no-credential", error: "missing key", transient: false }]);
 
 	// The hard failure cleared lastGood, so a later blip cannot resurrect it.
 	harness.modes["opencode-go"] = new ProviderError("network-error", "offline again");
 	const afterHard = await harness.collector.collect(true);
-	assert.equal(afterHard.providers[0].status, "error");
+	assert.equal(providerById(afterHard.providers, "opencode-go").status, "error");
 	assert.equal(afterHard.servedStale, false);
 });
 
@@ -236,8 +241,8 @@ test("carryBalance keeps the last balance when only the balance sub-request fail
 		meta: { balanceTransient: true }
 	});
 	const result = await harness.collector.collect(true);
-	assert.equal(result.providers[0].windows[0].percent, 11);
-	assert.deepEqual(result.providers[0].balance, { amount: 5.25, currency: "USD", labelKey: "balance.zen" });
+	assert.equal(providerById(result.providers, "opencode-go").windows[0].percent, 11);
+	assert.deepEqual(providerById(result.providers, "opencode-go").balance, { amount: 5.25, currency: "USD", labelKey: "balance.zen" });
 });
 
 test("invalidating a provider refreshes only that provider next time", async () => {
@@ -245,8 +250,8 @@ test("invalidating a provider refreshes only that provider next time", async () 
 	await harness.collector.collect(false);
 	harness.collector.invalidate("glm");
 	const result = await harness.collector.collect(false);
-	assert.deepEqual(harness.calls, callsOf({ "opencode-go": 1, "command-code": 1, glm: 2, kimi: 1, minimax: 1 }));
-	assert.equal(result.providers.length, 5);
+	assert.deepEqual(harness.calls, callsOf({ deepseek: 1, "opencode-go": 1, "command-code": 1, glm: 2, kimi: 1, minimax: 1 }));
+	assert.equal(result.providers.length, 6);
 	assert.equal(harness.collector.stats().find((entry) => entry.id === "glm").hasValue, true);
 });
 
@@ -282,6 +287,7 @@ test("read() answers one provider from the same cache, never stale when forced, 
 test("disabling every provider yields an empty, non-error snapshot", async () => {
 	const harness = makeHarness({
 		config: {
+			deepseekEnabled: false,
 			opencodeGoEnabled: false,
 			commandCodeEnabled: false,
 			glmEnabled: false,
@@ -296,7 +302,7 @@ test("disabling every provider yields an empty, non-error snapshot", async () =>
 	assert.deepEqual(result.enabled, []);
 	assert.deepEqual(result.errors, []);
 	// A partial order keeps what it names first and appends the other providers.
-	assert.deepEqual(result.providerOrder, ["glm", "command-code", "opencode-go", "kimi", "minimax"]);
+	assert.deepEqual(result.providerOrder, ["glm", "command-code", "opencode-go", "deepseek", "kimi", "minimax"]);
 	assert.deepEqual(harness.calls, callsOf());
 });
 
@@ -311,6 +317,7 @@ function wireHarness(options = {}) {
 	const wire = installWire(options.wire ?? {});
 	const collector = createUsageCollector({
 		getConfig: () => config({
+			deepseekEnabled: false,
 			opencodeGoEnabled: false,
 			commandCodeEnabled: false,
 			glmEnabled: false,
@@ -404,6 +411,7 @@ test("the region setting is part of a two-host provider's cache identity", async
 	const wire = installWire({ kimi: { cn: kimiFixture(), intl: kimiFixture({ user: { membership: { level: "LEVEL_PRO" } } }) } });
 	const collector = createUsageCollector({
 		getConfig: () => config({
+			deepseekEnabled: false,
 			opencodeGoEnabled: false,
 			commandCodeEnabled: false,
 			glmEnabled: false,

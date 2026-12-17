@@ -51,8 +51,8 @@ test("GET settings returns the descriptor value, revision and detection", async 
 	assert.equal(res.body.namespace, "dsh-multi-provider-usage");
 	assert.equal(res.body.revision, 7);
 	assert.equal(res.body.value.opencodeGoEnabled, true);
-	assert.deepEqual(res.body.detection.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
-	assert.deepEqual(res.body.detection.enabled, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(res.body.detection.providerOrder, ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(res.body.detection.enabled, ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
 
 	const detection = res.body.detection.providers;
 	assert.equal(detection["opencode-go"].configured, true);
@@ -86,6 +86,26 @@ test("GET settings returns the descriptor value, revision and detection", async 
 		region: "auto",
 		baseUrl: null
 	});
+	// DeepSeek has no region: detection reports the ref and the host only.
+	assert.deepEqual(detection.deepseek, {
+		id: "deepseek",
+		name: "DeepSeek",
+		enabled: true,
+		configured: false,
+		credentialRef: "DEEPSEEK_API_KEY",
+		source: null,
+		baseUrl: "https://api.deepseek.com"
+	});
+});
+
+test("GET settings marks DeepSeek configured when its key resolves", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({ settings, credentialMap: { ...CREDS, DEEPSEEK_API_KEY: "sk-deepseek" } });
+	const res = await callRoute(routes, "/provider-usage/settings");
+	const detection = res.body.detection.providers.deepseek;
+	assert.equal(detection.configured, true);
+	assert.equal(detection.source, "credential");
+	assert.equal(detection.credentialRef, "DEEPSEEK_API_KEY");
 });
 
 test("GET settings reports the Kimi Code and MiniMax plan their model routes name", async () => {
@@ -304,11 +324,11 @@ test("POST settings writes only whitelisted fields and answers with the new revi
 	assert.equal(settings.updates.length, 1);
 	assert.deepEqual(settings.updates[0].patch, {
 		commandCodeEnabled: false,
-		// An order that names three providers still lists the other two at the end.
-		providerOrder: ["glm", "opencode-go", "command-code", "kimi", "minimax"]
+		// An order that names three providers still lists the others at the end.
+		providerOrder: ["glm", "opencode-go", "deepseek", "command-code", "kimi", "minimax"]
 	});
-	assert.deepEqual(res.body.detection.enabled, ["opencode-go", "glm", "kimi", "minimax"]);
-	assert.deepEqual(res.body.detection.providerOrder, ["glm", "opencode-go", "command-code", "kimi", "minimax"]);
+	assert.deepEqual(res.body.detection.enabled, ["deepseek", "opencode-go", "glm", "kimi", "minimax"]);
+	assert.deepEqual(res.body.detection.providerOrder, ["glm", "opencode-go", "deepseek", "command-code", "kimi", "minimax"]);
 });
 
 test("POST settings accepts the Kimi Code and MiniMax fields and drops what is not theirs", async () => {
@@ -802,4 +822,16 @@ test("a save during an upstream blip keeps the last good read", async () => {
 	assert.equal(cc.servedStale, true);
 	assert.equal(cc.windows.find((window) => window.key === "monthly").percent, monthly);
 	assert.equal(JSON.stringify(after.body).includes("fetch failed"), false);
+});
+
+test("GET settings reports the signed-in DSH DeepSeek account", async () => {
+	const settings = makeSettings({ value: DEFAULTS, revision: 1 });
+	const { routes } = boot({
+		settings,
+		services: { deepseekAccount: { getBalance: async () => null, getState: async () => ({ status: "credential-stored" }) } }
+	});
+	const detection = (await callRoute(routes, "/provider-usage/settings")).body.detection.providers.deepseek;
+	assert.equal(detection.configured, true);
+	assert.equal(detection.source, "account");
+	assert.equal(detection.credentialRef, "deepseek-account");
 });

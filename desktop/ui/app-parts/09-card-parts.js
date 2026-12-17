@@ -102,6 +102,26 @@
 		return null;
 	}
 
+	/**
+	 * One-line balance summary for a provider without quota windows
+	 * (DeepSeek): the top-up/granted split, or the vendor's "balance too low"
+	 * flag. Null when there is nothing to add.
+	 */
+	function providerBalanceNote(provider) {
+		const balance = provider && provider.balance && typeof provider.balance === "object" ? provider.balance : null;
+		if (balance === null) return null;
+		const details = balance.details && typeof balance.details === "object" ? balance.details : null;
+		if (details === null) return null;
+		if (details.available === false) return el("p", "provider-meta", t("balance.deepseek.unavailable"));
+		if (typeof details.toppedUp === "number" || typeof details.granted === "number") {
+			return el("p", "provider-meta", t("balance.deepseek.split", {
+				toppedUp: formatMoney(typeof details.toppedUp === "number" ? details.toppedUp : 0, balance.currency),
+				granted: formatMoney(typeof details.granted === "number" ? details.granted : 0, balance.currency)
+			}));
+		}
+		return null;
+	}
+
 	/** The monthly token count, when a provider reports it. */
 	function monthlyTokenWindow(provider) {
 		const windows = Array.isArray(provider && provider.windows) ? provider.windows : [];
@@ -303,4 +323,3 @@
 			type: t(last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
 		}));
 	}
-

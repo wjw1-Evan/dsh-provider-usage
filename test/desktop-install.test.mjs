@@ -32,7 +32,7 @@ test("parseNodeVersion reads major versions and rejects junk", () => {
 	assert.equal(parseNodeVersion("18"), null);
 	assert.equal(parseNodeVersion("not a version"), null);
 	assert.equal(parseNodeVersion(""), null);
-	assert.equal(MIN_NODE_MAJOR, 18);
+	assert.equal(MIN_NODE_MAJOR, 22);
 });
 
 test("pickNodeRuntime skips missing and too-old candidates in order", () => {
@@ -43,13 +43,13 @@ test("pickNodeRuntime skips missing and too-old candidates in order", () => {
 		{ path: "/ok/node" }
 	], {
 		isExecutable: (path) => path !== "/missing/node",
-		probe: (path) => path === "/old/node" ? "v16.20.0" : "v20.11.1"
+		probe: (path) => path === "/old/node" ? "v16.20.0" : "v22.11.1"
 	});
 	assert.deepEqual(picked, {
 		nodePath: "/ok/node",
 		nodeKind: "node",
-		nodeMajor: 20,
-		nodeVersion: "v20.11.1"
+		nodeMajor: 22,
+		nodeVersion: "v22.11.1"
 	});
 });
 
@@ -75,7 +75,7 @@ test("pickNodeRuntime reports a useful error when nothing qualifies", () => {
 			isExecutable: () => true,
 			probe: () => "v16.1.0"
 		}),
-		/Node.js 18\+ was not found/
+		/Node.js 22\+ was not found/
 	);
 });
 
@@ -217,9 +217,9 @@ test("pickNodeRuntime's default isExecutable hook honours the mode bits", () => 
 		writeFileSync(exec, "");
 		chmodSync(plain, 0o644);
 		chmodSync(exec, 0o755);
-		const picked = pickNodeRuntime([{ path: plain }, { path: exec }], { probe: () => "v20.0.0" });
+		const picked = pickNodeRuntime([{ path: plain }, { path: exec }], { probe: () => "v22.0.0" });
 		assert.equal(picked.nodePath, exec);
-		assert.throws(() => pickNodeRuntime([{ path: plain }], { probe: () => "v20.0.0" }), /missing or not executable/);
+		assert.throws(() => pickNodeRuntime([{ path: plain }], { probe: () => "v22.0.0" }), /missing or not executable/);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

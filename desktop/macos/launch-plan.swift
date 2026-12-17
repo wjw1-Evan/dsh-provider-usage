@@ -157,8 +157,8 @@ func resolveLaunchPlan() throws -> LaunchPlan {
 	}
 	guard !nodePath.isEmpty else {
 		throw LaunchFailure(message: localized(
-			"找不到 Node.js。请安装 Node 18 或更新版本，然后重新运行 npx dsh-multi-provider-usage install。\nNode.js was not found.",
-			"Node.js was not found. Install Node 18 or newer, then re-run npx dsh-multi-provider-usage install."
+			"找不到 Node.js。请安装 Node 22 或更新版本，然后重新运行 npx dsh-multi-provider-usage install。\nNode.js was not found.",
+			"Node.js was not found. Install Node 22 or newer, then re-run npx dsh-multi-provider-usage install."
 		))
 	}
 	let electron = runtime?.nodeKind == "electron"

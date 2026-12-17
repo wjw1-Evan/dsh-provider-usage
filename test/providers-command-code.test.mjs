@@ -42,7 +42,7 @@ function opencodeGoConfig(consoleConfig) {
 	return {
 		source: "builtin",
 		apiKeyEnv: "OPENCODE_GO_API_KEY",
-		baseUrl: "https://opencode.ai/zen/go",
+		baseUrl: "https://opencode.ai/inference/go",
 		console: { enabled: true, apiKeyEnv: "MISSING_CONSOLE_REF", ...consoleConfig }
 	};
 }

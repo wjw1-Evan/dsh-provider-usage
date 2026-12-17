@@ -68,7 +68,7 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	assert.equal(defaults.refreshMs, DESKTOP_DEFAULTS.refreshMs);
 	assert.equal(defaults.cacheMs, DESKTOP_DEFAULTS.cacheMs);
 	assert.equal(defaults.panelMode, "floating");
-	assert.deepEqual(defaults.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(defaults.providerOrder, ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
 	assert.deepEqual(defaults.credentials, {});
 
 	const normalized = normalizeDesktopConfig({
@@ -90,7 +90,7 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	assert.equal(normalized.locale, "auto");
 	assert.equal(normalized.glmRegion, "auto");
 	assert.equal(normalized.opencodeGoSource, "builtin");
-	assert.deepEqual(normalized.providerOrder, ["glm", "opencode-go", "command-code", "kimi", "minimax"]);
+	assert.deepEqual(normalized.providerOrder, ["glm", "deepseek", "opencode-go", "command-code", "kimi", "minimax"]);
 	assert.equal(normalized.opencodeGoBaseUrl, "https://example.com");
 	assert.equal(normalized.glmBaseUrl, "https://glm.example");
 	assert.equal(normalized.showBalances, false);

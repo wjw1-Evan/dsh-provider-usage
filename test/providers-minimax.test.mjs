@@ -59,39 +59,33 @@ test("the MiniMax hosts, regions, endpoints and credential names are the documen
 	assert.deepEqual([...providers.MINIMAX_KNOWN_REFS], ["MINIMAX_API_KEY", "MINIMAX_CN_API_KEY", "MINIMAX_API_TOKEN"]);
 	assert.deepEqual([...providers.MINIMAX_REGIONS], ["auto", "intl", "cn", "custom"]);
 	assert.deepEqual({ ...providers.MINIMAX_HOSTS }, { intl: "https://api.minimax.io", cn: "https://api.minimaxi.com" });
-	assert.deepEqual([...providers.MINIMAX_QUOTA_PATHS], [
-		"/backend/account/token_plan/remains_percent",
-		"/v1/token_plan/remains",
-		"/v1/api/openplatform/coding_plan/remains"
-	]);
+	assert.deepEqual([...providers.MINIMAX_QUOTA_PATHS], ["/backend/account/token_plan/remains_percent"]);
 });
 
-test("the quota URLs try the documented percentage endpoint, then the two older paths", () => {
+test("the quota URL is the documented percentage endpoint", () => {
 	const urls = providers.minimaxQuotaUrls;
 	assert.deepEqual(urls("https://api.minimax.io"), [
-		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains",
-		"https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
+		"https://api.minimax.io/backend/account/token_plan/remains_percent"
 	]);
 	// A base that carries the chat API's `/v1` must not grow a second `/v1`.
 	assert.deepEqual(urls("https://api.minimaxi.com/v1/"), [
-		"https://api.minimaxi.com/backend/account/token_plan/remains_percent",
-		"https://api.minimaxi.com/v1/token_plan/remains",
-		"https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains"
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent"
 	]);
 	// A base that already names a quota endpoint is used as it is.
-	assert.deepEqual(urls("https://proxy.example/v1/api/openplatform/coding_plan/remains"), [
-		"https://proxy.example/v1/api/openplatform/coding_plan/remains"
+	assert.deepEqual(urls("https://proxy.example/backend/account/token_plan/remains_percent"), [
+		"https://proxy.example/backend/account/token_plan/remains_percent"
 	]);
 });
 
 test("MiniMax endpoints, routes and credential names sort into the two plan versions", () => {
 	assert.equal(providers.minimaxBaseKind("https://api.minimax.io"), "intl");
 	assert.equal(providers.minimaxBaseKind("https://api.minimaxi.com/"), "cn");
+	assert.equal(providers.minimaxBaseKind("https://api.minimax.cn"), "cn", "the docs' China host is the same plan version");
 	assert.equal(providers.minimaxBaseKind("https://proxy.example"), "custom");
 
 	// Model routes point at `/anthropic` or `/v1` rather than the bare host.
 	assert.equal(providers.minimaxEndpointKind("https://api.minimaxi.com/anthropic"), "cn");
+	assert.equal(providers.minimaxEndpointKind("https://api.minimax.cn/backend"), "cn");
 	assert.equal(providers.minimaxEndpointKind("https://api.minimax.io/v1"), "intl");
 	assert.equal(providers.minimaxEndpointKind("https://api.minimaxi.com.evil.example"), null, "a look-alike host is not the vendor's");
 	assert.equal(providers.minimaxEndpointKind(""), null);
@@ -378,44 +372,6 @@ test("a China-named key or a minimax-cn route asks the China host first", async 
 	assert.equal(minimaxCalls(routed)[0].url, "https://api.minimaxi.com/backend/account/token_plan/remains_percent");
 });
 
-test("the older coding-plan endpoint is asked only when the token plan is absent", async () => {
-	const wire = installWire({ minimax: { intl: codingPlanFixture(), cn: null }, minimaxTokenPlanAbsent: true });
-	const result = await providers.readMinimax({
-		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "auto" },
-		resolveCredential: resolver({ MINIMAX_API_KEY: "sk-minimax" }),
-		now: NOW
-	});
-	assert.equal(result.status, "ok");
-	assert.equal(result.meta.quotaEndpoint, "coding-plan");
-	assert.equal(result.plan.name, "MiniMax Coding Plan Plus");
-	assert.deepEqual(result.windows.map((window) => [window.key, window.percent, window.used, window.cap]), [
-		["five-hour", 75, 750, 1000],
-		["weekly", 12, 600, 5000]
-	]);
-	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), [
-		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains",
-		"https://api.minimax.io/v1/api/openplatform/coding_plan/remains"
-	]);
-});
-
-test("a token plan that answers without quota also falls back to the older endpoint", async () => {
-	const urls = [];
-	const fetchImpl = async (url) => {
-		urls.push(String(url));
-		// The newer path knows the account but reports no lanes yet.
-		return jsonResponse(/\/token_plan\/remains(_percent)?$/.test(String(url)) ? { base_resp: { status_code: 0 }, model_remains: [] } : codingPlanFixture());
-	};
-	const result = await providers.readMinimax({
-		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "auto" },
-		resolveCredential: resolver({ MINIMAX_API_KEY: "sk-minimax" }),
-		fetchImpl,
-		now: NOW
-	});
-	assert.equal(result.meta.quotaEndpoint, "coding-plan");
-	assert.equal(urls.length, 3);
-});
-
 test("the documented percentage endpoint reads used/total percentages and end times", async () => {
 	installWire({
 		minimax: {
@@ -449,30 +405,8 @@ test("the documented percentage endpoint reads used/total percentages and end ti
 	assert.equal(result.windows.find((window) => window.key === "weekly").resetsAt, new Date(MINIMAX_EPOCH + 604_800_000).toISOString());
 });
 
-test("a 1016 refusal from the newest path still lets the legacy token plan answer", async () => {
-	const urls = [];
-	const result = await providers.readMinimax({
-		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "intl" },
-		resolveCredential: resolver({ MINIMAX_API_KEY: "sk-minimax" }),
-		now: NOW,
-		fetchImpl: async (url) => {
-			urls.push(String(url));
-			if (String(url).includes("/backend/account/")) return jsonResponse({ base_resp: { status_code: 1016, status_msg: "invalid api key" } });
-			return jsonResponse(minimaxFixture());
-		}
-	});
-
-	assert.equal(result.meta.quotaEndpoint, "token-plan");
-	assert.deepEqual(urls, [
-		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains"
-	]);
-});
-
-test("a refused key on the newest path still asks the legacy token plan, but not the coding plan", async () => {
-	// Each host answers the percentage path and the legacy token-plan path with
-	// 401. The coding-plan path of the same host is not tried: the key was
-	// refused, not the endpoint found missing.
+test("a refused key on one host moves on to the other, without retrying paths", async () => {
+	// Each host answers its one quota endpoint with 401.
 	const wire = installWire({ minimax: { intl: null, cn: null } });
 	await assert.rejects(providers.readMinimax({
 		config: { apiKeyEnv: "MINIMAX_API_KEY", region: "auto" },
@@ -486,9 +420,7 @@ test("a refused key on the newest path still asks the legacy token plan, but not
 	});
 	assert.deepEqual(minimaxCalls(wire).map((request) => request.url), [
 		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains",
-		"https://api.minimaxi.com/backend/account/token_plan/remains_percent",
-		"https://api.minimaxi.com/v1/token_plan/remains"
+		"https://api.minimaxi.com/backend/account/token_plan/remains_percent"
 	]);
 });
 
@@ -503,7 +435,6 @@ test("only a refused key moves on to the other host; a wire failure does not", a
 	assert.equal(result.meta.regionKind, "cn", "the badge names the host that answered");
 	assert.deepEqual(minimaxCalls(refused).map((request) => request.url), [
 		"https://api.minimax.io/backend/account/token_plan/remains_percent",
-		"https://api.minimax.io/v1/token_plan/remains",
 		"https://api.minimaxi.com/backend/account/token_plan/remains_percent"
 	]);
 

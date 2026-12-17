@@ -41,7 +41,7 @@ function opencodeGoConfig(consoleConfig) {
 	return {
 		source: "builtin",
 		apiKeyEnv: "OPENCODE_GO_API_KEY",
-		baseUrl: "https://opencode.ai/zen/go",
+		baseUrl: "https://opencode.ai/inference/go",
 		console: { enabled: true, apiKeyEnv: "MISSING_CONSOLE_REF", ...consoleConfig }
 	};
 }
@@ -280,7 +280,7 @@ test("P-L5 isValidApiKeyEnvName and isValidBaseUrl are the pure validators the s
 		assert.equal(providers.isValidApiKeyEnvName(invalid), false, String(invalid));
 	}
 	for (const valid of [
-		"https://opencode.ai/zen/go", "https://opencode.ai/zen/go/", "http://localhost:4096", "http://127.0.0.1:8080/api",
+		"https://opencode.ai/inference/go", "https://opencode.ai/inference/go/", "http://localhost:4096", "http://127.0.0.1:8080/api",
 		"http://[::1]:8080/x", "HTTPS://OPENCODE.AI", " https://glm.example/// ", "http://localhost"
 	]) {
 		assert.equal(providers.isValidBaseUrl(valid), true, valid);

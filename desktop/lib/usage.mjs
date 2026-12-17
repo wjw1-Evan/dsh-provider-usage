@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { createCredentialResolver } from "./credentials.mjs";
 import { normalizeDesktopConfig } from "./config.mjs";
 import {
+	DEEPSEEK_KNOWN_REFS,
 	GLM_KNOWN_REFS,
 	KIMI_KNOWN_REFS,
 	MINIMAX_KNOWN_REFS,
@@ -33,6 +34,7 @@ import {
 	isTransientProviderError,
 	providerInfo,
 	readCommandCode,
+	readDeepSeek,
 	readGlm,
 	readKimi,
 	readMinimax,
@@ -98,6 +100,9 @@ function providerCacheKey(id, config) {
 			config.commandCodeAuthFile,
 			credentials
 		].join("|");
+	}
+	if (id === "deepseek") {
+		return ["deepseek", config.deepseekApiKeyEnv, config.deepseekBaseUrl, credentials].join("|");
 	}
 	if (id === "kimi" || id === "minimax") {
 		// No DSH model routes in this process: the ref, the base URL and the
@@ -205,6 +210,22 @@ function readCommandCodeForDesktop({ config, resolveCredential, fetchImpl }) {
 /**
  * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
  */
+function readDeepSeekForDesktop({ config, resolveCredential, fetchImpl }) {
+	const refs = uniqueStrings([config.deepseekApiKeyEnv, ...DEEPSEEK_KNOWN_REFS]).filter(isCredentialRefName);
+	return readDeepSeek({
+		config: {
+			apiKeyEnv: config.deepseekApiKeyEnv,
+			baseUrl: config.deepseekBaseUrl
+		},
+		refs,
+		resolveCredential,
+		fetchImpl
+	});
+}
+
+/**
+ * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
+ */
 function readGlmForDesktop({ config, resolveCredential, fetchImpl }) {
 	const refs = uniqueStrings([
 		config.glmApiKeyEnv,
@@ -250,6 +271,7 @@ function twoHostReaderForDesktop(vendor, read, knownRefs) {
 
 /** Adapters keyed by provider id; injectable for offline tests. */
 export const DEFAULT_DESKTOP_READERS = {
+	deepseek: readDeepSeekForDesktop,
 	"opencode-go": readOpencodeGoForDesktop,
 	"command-code": readCommandCodeForDesktop,
 	glm: readGlmForDesktop,
@@ -262,6 +284,7 @@ export const DEFAULT_DESKTOP_READERS = {
  * @param {ReturnType<typeof normalizeDesktopConfig>} config
  */
 function isEnabled(id, config) {
+	if (id === "deepseek") return config.deepseekEnabled === true;
 	if (id === "opencode-go") return config.opencodeGoEnabled === true;
 	if (id === "command-code") return config.commandCodeEnabled === true;
 	if (id === "glm") return config.glmEnabled === true;

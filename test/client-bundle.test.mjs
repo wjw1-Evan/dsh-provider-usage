@@ -144,9 +144,9 @@ test("formFromValue keeps only values of the default type", () => {
 	assert.equal(form.opencodeGoEnabled, true, "a string \"false\" never reads as an explicit choice");
 	assert.equal(form.commandCodeEnabled, true);
 	assert.equal(form.glmApiKeyEnv, "");
-	assert.deepEqual(form.providerOrder, ["opencode-go", "command-code", "glm", "kimi", "minimax"]);
+	assert.deepEqual(form.providerOrder, ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"]);
 	assert.equal(form.glmRegion, "zai", "a well-typed value is kept");
-	assert.deepEqual(exports.formFromValue({ providerOrder: ["glm", 3, "glm", "nope"] }).providerOrder, ["glm", "opencode-go", "command-code", "kimi", "minimax"], "the order is canonicalised like the form does on save");
+	assert.deepEqual(exports.formFromValue({ providerOrder: ["glm", 3, "glm", "nope"] }).providerOrder, ["glm", "deepseek", "opencode-go", "command-code", "kimi", "minimax"], "the order is canonicalised like the form does on save");
 	// Kimi Code and MiniMax follow the same rules with their own fields.
 	assert.equal(form.kimiEnabled, true);
 	assert.equal(form.kimiApiKeyEnv, "", "a non-string ref reads as the auto default");
@@ -159,7 +159,7 @@ test("formFromValue keeps only values of the default type", () => {
 test("formatMoney never renders an object currency", () => {
 	const exports = loadExports();
 	assert.equal(exports.formatMoney({ amount: 1.5, currency: {} }), "$1.50");
-	assert.equal(exports.formatMoney({ amount: 1.5, currency: "CNY" }), "1.50 CNY");
+	assert.equal(exports.formatMoney({ amount: 1.5, currency: "CNY" }), "¥1.50");
 	assert.equal(exports.formatMoney({ amount: Number.NaN }), "");
 });
 

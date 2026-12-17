@@ -1,17 +1,17 @@
 # dsh-multi-provider-usage
 
-**OpenCode GO, Command Code, GLM Code Plan, Kimi Code and MiniMax quotas in
-one view — as a
+**DeepSeek balance plus OpenCode GO, Command Code, GLM Code Plan, Kimi Code and
+MiniMax quotas in one view — as a
 [DSH](https://github.com/deepseek-ai/deepseek-harness) sidebar widget and as a
 standalone macOS panel that floats above other windows or sits on the desktop.**
 
-![DSH Quota panel showing all five providers](docs/desktop.png)
+![DSH Quota panel showing the provider cards](docs/desktop.png)
 
 The DSH plugin stacks every provider in one sidebar widget. It is modelled
 on
 [`@astervolans/dsh-opencode-go-usage`](https://github.com/Astervolans/dsh-opencode-go-usage)
 — same dual-half package, same-origin proxy, same sidebar slot, same Plugins
-panel settings page — extended from one provider to five.
+panel settings page — extended from one provider to six.
 
 > The package name is `dsh-multi-provider-usage` because the unscoped
 > `dsh-provider-usage` name is already taken on npm by a different plugin. The
@@ -25,7 +25,7 @@ reads keys from `~/.dsh-provider-usage/desktop.json` or its own environment
 [macOS desktop companion](#macos-desktop-companion)). The same numbers stay in
 the DSH sidebar:
 
-![Sidebar widget with the five stacked providers](docs/widget.png)
+![Sidebar widget with the stacked providers](docs/widget.png)
 
 ## Features
 
@@ -36,12 +36,20 @@ the DSH sidebar:
   (error, disabled or unknown). Click a provider header to collapse/expand that
   provider's plan windows, quota bars and time bars; the collapse state is
   remembered locally, so any subset can stay folded.
+- **DeepSeek balance** — the account balance
+  (`GET https://api.deepseek.com/user/balance`) is the first card: a balance
+  chip in its header and one line splitting **topped up / granted** below it.
+  DeepSeek is pay-as-you-go and has no 5-hour / weekly / monthly windows, so
+  the card has no progress bars and costs one row; the chip turns amber at
+  ≤ 5 and red at ≤ 1, and `is_available: false` (the vendor's "cannot pay for
+  calls") is called out directly. Shown by default; turn it off with
+  `deepseekEnabled`.
 - **OpenCode GO** — 5-hour, weekly and monthly windows (the API calls the 5-hour field `rolling`). Prefers the live
   `dsh-opencode-go` plugin's active account through its `opencodeGoUsage`
   host service, then falls back to the official `GET /v1/usage` endpoint. When
   the OpenCode console sign-in is available, the card's bottom summary line
   shows the plan period's token consumption (`Token: …`, input + output + cache,
-  since 0.8.13) from the console's `/console/api/usage/models` breakdown, and
+  since 0.8.13) from the console's v2 `/console/api/v2/usage/export` CSV, and
   its tooltip adds the billing period, console workspace, cache hit rate, top
   models and request count. When the current pace would exhaust a weekly or
   monthly window before it resets, the row also shows a linear run-out date.
@@ -108,16 +116,13 @@ the DSH sidebar:
   to the other one.
 - **MiniMax Coding Plan / Token Plan, international and China** — 5-hour and
   weekly windows read from the documented
-  `GET /backend/account/token_plan/remains_percent` (used/total percentages), or
-  from the token plan's `GET /v1/token_plan/remains` (remaining percentages)
-  and the older coding plan's
-  `GET /v1/api/openplatform/coding_plan/remains` (which counts prompts) when a
-  host does not know the newer path. The
+  `GET /backend/account/token_plan/remains_percent` (used/total percentages and
+  each window's reset time). The
   text lane (`general`, or the plan's text model) is the one coding requests
   drain; a window the vendor marks as excluded or unlimited is not shown. The
   card badges the subscription title and the version that answered
   (**International** / **China**) on the international host (`api.minimax.io`)
-  or the China one (`api.minimaxi.com`).
+  or a China one (`api.minimaxi.com`, or `api.minimax.cn` as the docs name it).
 - **Automatic reset-card use (since 0.27.0)** — a GLM reset card that is about
   to expire is used instead of being lost. Once no more than the configured
   lead remains (5 minutes by default; 5 minutes, 1 hour, 6 hours, 24 hours or
@@ -226,6 +231,11 @@ the DSH sidebar:
 - **`x-opencode-session` fix** — injects the real per-conversation harness
   session id into OpenCode GO chat requests at runtime, without patching DSH.
 - **Chinese and English UI** through the DSH locale service.
+- **Element reference included** — the same bundle enables
+  `dsh-element-ref`: pick page elements in the right-sidebar browser, tune
+  their styles item by item, and hand the model "which element, what it looks
+  like now, what to change" as context. Its annotation records live in
+  `~/.dsh/storages/element-ref/state.json`.
 - **Standalone macOS panel** — the same numbers in a menu-bar app that floats
   above other windows or sits on the desktop, can start at login, and keeps
   refreshing when DSH is closed. Keys entered in Settings are saved in
@@ -263,6 +273,12 @@ part of the profile's client-modules graph, so **restart DSH once** after
 installing (a running host does not rebuild its `window.__DSH_BOOT__` manifest
 for a newly linked package).
 
+The bundle also enables the bundled `dsh-element-ref` (element reference): it
+is a `dependencies` entry of this package and the same bundle patch inserts its
+profile row. DSH binds that row to this bundle's installation directory, so it
+needs no separate install. Element picking works in the right-sidebar browser
+of the DSH desktop app.
+
 For a local `link:` dependency pnpm prints a peer-dependency warning
 (`@deepseek-ai/schemastery`, `@deepseek-ai/dsh`). That is expected: the linked
 checkout resolves schemastery from its own `node_modules` in development; a
@@ -276,7 +292,7 @@ starts a small local Node server on a random loopback port; that server serves
 the panel UI and calls the vendor adapters in `lib/providers.js` directly. The
 panel is separate from the DSH plugin: installing one does not install the other.
 
-**Requirements** — macOS 12 or newer and Node.js 18 or newer. Xcode Command
+**Requirements** — macOS 12 or newer and Node.js 22 or newer. Xcode Command
 Line Tools are required to install or update the app: every install compiles
 the Swift shell locally (run `xcode-select --install` if `swiftc` is missing).
 The installer prefers a standalone Node (`PATH`, Homebrew, `/usr/local`,
@@ -367,7 +383,7 @@ automatically. No click is needed, and there is no switch to turn it off.
 **Settings → Updates → Check and update** only triggers one check on demand; a
 discovered update installs immediately. This is an app-only path: it never
 installs or changes the DSH plugin. The build uses
-the same Node 18+ and Xcode Command Line Tools requirements as `desktop:install`;
+the same Node 22+ and Xcode Command Line Tools requirements as `desktop:install`;
 if they are missing the app reports it and leaves the current app running.
 There are no prebuilt app assets in this version; updates are still built
 locally.
@@ -441,6 +457,7 @@ returned by the settings route and never reach the browser.
 
 | Provider | Default ref | Resolution order | Fallback source |
 |---|---|---|---|
+| DeepSeek | `DEEPSEEK_API_KEY` | `deepseekApiKeyEnv`, `DEEPSEEK_API_KEY` | — |
 | OpenCode GO | `OPENCODE_GO_API_KEY` | `opencodeGoApiKeyEnv`, the `dsh-opencode-go` active-account ref (only when that entry is enabled), `OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY` | `GET {baseUrl}/v1/usage` |
 | Command Code | `COMMANDCODE_API_KEY` | `commandCodeApiKeyEnv`, `COMMANDCODE_API_KEY`, then the CLI auth file | `~/.commandcode/auth.json` (`apiKey`) |
 | GLM Code Plan | `ZAI_API_KEY` | `glmApiKeyEnv`, `ZAI_CODING_CN_API_KEY`, `ZAI_API_KEY`, `ZHIPU_API_KEY`, `GLM_API_KEY`, `BIGMODEL_API_KEY` | — |
@@ -473,12 +490,28 @@ auto-generated **Settings → Plugins → Plugin configuration** form). A ref is
 name such as `OPENCODE_GO_API_KEY`; the secret itself lives in DSH's credential
 store.
 
+### DeepSeek balance
+
+DeepSeek is pay-as-you-go: the balance is its only metric.
+`GET {deepseekBaseUrl}/user/balance` authenticates with
+`Authorization: Bearer <API key>` and answers `is_available` plus
+`balance_infos[]` (`currency`, `total_balance`, `granted_balance`,
+`topped_up_balance`; amounts are strings, and the first usable row wins when the
+vendor sends several currencies). The credential defaults to
+`DEEPSEEK_API_KEY` (rename it with `deepseekApiKeyEnv`) — the same name DSH's
+`deepseek` model route reads. Without a key the card is an error that names the
+ref to set, not an empty card. `deepseekBaseUrl` overrides the endpoint (for a
+proxy, for example).
+
 ### OpenCode console balance
 
 The GO quota API does not include the account's prepaid balance. That comes from
 `GET https://opencode.ai/console/api/billing/status`, which needs the OpenCode
 **console** OAuth token (the GO API key returns 403 there). The host resolves it
 in this order:
+
+Console v2 has no balance endpoint, so this legacy read is kept for the balance
+while token usage uses the v2 export.
 
 1. `opencodeConsoleApiKeyEnv` (`OPENCODE_CONSOLE_TOKEN` by default), resolved
    through DSH credentials;
@@ -607,6 +640,7 @@ transient, so stale numbers never hide it.
 
 | Provider | Windows | Window length |
 |---|---|---|
+| DeepSeek | — (balance only) | no plan windows |
 | OpenCode GO | `rolling`, `weekly`, `monthly` | 5 h, 7 d, ~30 d |
 | Command Code | `five-hour`, `weekly`, `monthly` | 5 h, 7 d, real billing period |
 | GLM Code Plan | `five-hour`, `weekly`, `mcp` | 5 h, 7 d, monthly |
@@ -648,7 +682,7 @@ Command Code's billing-period `summary.totalTokens` rides on the `monthly`
 window (falling back to `totalTokensIn + totalTokensOut` when the vendor omits
 the combined field); its API reports input + output and exposes no cache
 fields. OpenCode GO's monthly row sums the console's
-`/console/api/usage/models` breakdown for the current plan period
+`/console/api/v2/usage/export` CSV for the current plan period
 (`provider: "opencode-go"` rows only, input + output + cache reads/writes;
 since 0.8.13), which is the console's own consumption total, not all-time
 usage. No vendor reports tokens for the 5-hour or weekly windows
@@ -720,10 +754,13 @@ the settings page and the auto-generated form hot-apply.
 
 | Field | Default | Meaning |
 |---|---|---|
+| `deepseekEnabled` | `true` | Show the DeepSeek balance |
+| `deepseekApiKeyEnv` | `"DEEPSEEK_API_KEY"` | Credential ref |
+| `deepseekBaseUrl` | `""` | Optional base override; empty = `https://api.deepseek.com` |
 | `opencodeGoEnabled` | `true` | Show OpenCode GO |
 | `opencodeGoSource` | `"opencode-go"` | `opencode-go` or `builtin` |
 | `opencodeGoApiKeyEnv` | `"OPENCODE_GO_API_KEY"` | Credential ref |
-| `opencodeGoBaseUrl` | `"https://opencode.ai/inference/go"` | Gateway base (the legacy `/zen/go` path is retried when the gateway reports the path missing) |
+| `opencodeGoBaseUrl` | `"https://opencode.ai/inference/go"` | Gateway base |
 | `opencodeConsoleEnabled` | `true` | Read the Zen prepaid balance |
 | `opencodeConsoleApiKeyEnv` | `"OPENCODE_CONSOLE_TOKEN"` | Console token ref |
 | `opencodeConsoleOrgId` | `""` | Optional `x-org-id` |
@@ -838,7 +875,7 @@ Kimi Code and MiniMax cards carry `meta.region` (the host that answered),
 `meta.regionKind` (`cn`, `intl` or `custom`) and — when `auto` mode was told
 which plan to ask first — `meta.regionHint` with `meta.regionHintFrom`
 (`route:kimi-coding`, `credential`, …); MiniMax also names
-`meta.quotaEndpoint` (`token-plan-percent`, `token-plan` or `coding-plan`). When both hosts refuse
+`meta.quotaEndpoint` (`token-plan-percent`). When both hosts refuse
 the key, the card's error names each host's answer and `meta.attempts` lists
 them; when the first host asked failed on the wire, the error is `transient`
 and no second host was contacted.
@@ -909,11 +946,11 @@ Cross-origin writes are refused with `403`. The usage route is read-only.
 | Half | File | Role |
 |---|---|---|
 | host (Node) | `lib/index.js` | Public entry; re-exports the config schema and registry, delegates to the modules in `lib/host/*` (common, normalize, probe, registry, usage, render, routes, apply) |
-| host adapters | `lib/providers.js` | Canonical window shape and the five vendor adapters; barrel over `lib/providers/*` (catalog, common, dual-host, registry, opencode-go, command-code, kimi, minimax) and `lib/providers/glm/*` (bases, regions, messages, limits, monitor, account, read, constants). `dual-host.js` owns the two-host read GLM, Kimi Code and MiniMax share: which host is asked first, and that only a refused key moves on to the other one |
+| host adapters | `lib/providers.js` | Canonical window shape and the six vendor adapters; barrel over `lib/providers/*` (catalog, common, dual-host, registry, deepseek, opencode-go, command-code, kimi, minimax) and `lib/providers/glm/*` (bases, regions, messages, limits, monitor, account, read, constants). `dual-host.js` owns the two-host read GLM, Kimi Code and MiniMax share: which host is asked first, and that only a refused key moves on to the other one |
 | console balance | `lib/opencode-console.js` | OpenCode console token discovery + billing status; barrel over `lib/opencode-console/*` (constants, http, url, numeric, store, credentials, status, balance, usage) |
 | session fix | `lib/opencode-session.js` | `globalThis.fetch` wrapper + `llm/stream` ALS context |
 | browser | `lib/client.js` (generated) | Hand-authored `window.__ModuleLoader__.load({ id, factory })` bundle: widget, settings page, locale dictionaries. Generated by `scripts/build-client.mjs` from the ordered fragments in `lib/client/parts/*.js` (manifest: `lib/client/index.js`) |
-| bundle patch | `cordis.patch.yml` | Inserts the profile entry |
+| bundle patch | `cordis.patch.yml` | Inserts this plugin's profile entry and the bundled `dsh-element-ref` row |
 | desktop shell | `desktop/macos/*.swift` | AppKit status item, floating panel, WebKit host; spawns and watches the local server. `main.swift` holds the entry point, the rest is split by role (app-delegate, launch-plan, status-item, panel-window, panel-resize, web-view, token-bridge, server-process, shell-support) and compiled by `desktop/build.mjs` as one module |
 | desktop host | `desktop/server.mjs` | Loopback JSON API and static panel UI; reuses the provider adapters |
 | desktop helpers | `desktop/lib/*.mjs` | Paths, settings, credentials, login item, runtime, standalone usage cache, app-only updater |
@@ -935,12 +972,14 @@ by the current `llm/stream` call. The base comes from
 
 ## Compatibility
 
-- DSH `0.1.7` and above, with no upper bound (future DSH lines included); verified on `0.2.1-rc.5`.
+- DSH `0.2.0-rc.2` and above, with no upper bound (future DSH lines
+  included); that floor comes from the bundled `dsh-element-ref` (this plugin
+  was verified on `0.2.1-rc.5`).
 - `@deepseek-ai/schemastery` `^3.18.4` (volatile fields / settings page).
 - Node.js ≥ 18 (global `fetch`, `AbortSignal.timeout`).
 - `dsh-opencode-go` is optional; its absence is a normal fallback.
 - Command Code's CLI auth file is optional if `COMMANDCODE_API_KEY` is set.
-- The macOS desktop companion needs macOS 12+, Node.js 18+ and the Xcode
+- The macOS desktop companion needs macOS 12+, Node.js 22+ and the Xcode
   Command Line Tools (the app is compiled during install/update);
   `desktop:build` targets the architecture of the Mac that runs it.
 - A DSH runtime that does not expose `plugins.bundle.config` loses only the
@@ -966,7 +1005,7 @@ session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
 it uses temporary homes and never calls macOS APIs. 563 tests, all offline.
 The suite itself needs Node.js 22.5+ (`node:sqlite`); the published plugin
-runs on Node 18+.
+runs on Node 22+.
 
 Releasing is automated: publishing a GitHub Release triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which runs the
