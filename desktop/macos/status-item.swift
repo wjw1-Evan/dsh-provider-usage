@@ -94,7 +94,9 @@ extension AppDelegate {
 				: localized("显示面板", "Show Panel")
 			toggleItem.image = symbolImage(visible ? "eye.slash" : "eye")
 		}
-		let serverReady = serverPort != nil && webView?.url != nil
+		// The error page is loaded as about:blank, so a non-nil URL alone does
+		// not prove the panel UI is live; only the local http page is ready.
+		let serverReady = serverPort != nil && webView?.url?.scheme == "http"
 		refreshItem?.isEnabled = serverReady
 		settingsItem?.isEnabled = true
 		updateItem?.isEnabled = serverReady
@@ -111,7 +113,7 @@ extension AppDelegate {
 	}
 
 	@objc private func refreshUsage() {
-		guard webView?.url != nil else {
+		guard webView?.url?.scheme == "http" else {
 			restartServer()
 			return
 		}

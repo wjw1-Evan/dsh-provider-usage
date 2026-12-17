@@ -18,6 +18,10 @@ const PACKAGE_NAME = "dsh-multi-provider-usage";
 const REGISTRY_URL = "https://registry.npmjs.org/dsh-multi-provider-usage/latest";
 const MAX_METADATA_BYTES = 256 * 1024;
 const MAX_TARBALL_BYTES = 20 * 1024 * 1024;
+/** Upper bound for what one tarball may unpack to, checked before extraction. */
+const MAX_EXTRACTED_BYTES = 100 * 1024 * 1024;
+/** Upper bound on the number of entries in one tarball. */
+const MAX_TAR_ENTRIES = 20_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const TARBALL_TIMEOUT_MS = 60_000;
 const APP_EXECUTABLE = join("Contents", "MacOS", "DSHProviderUsage");
@@ -120,8 +124,23 @@ async function downloadTarball(url, integrity) {
 	if (!response.ok) throw new Error(`tarball answered HTTP ${response.status}`);
 	const length = Number(response.headers.get("content-length"));
 	if (Number.isFinite(length) && length > MAX_TARBALL_BYTES) throw new Error("tarball is too large");
-	const buffer = Buffer.from(await response.arrayBuffer());
-	if (buffer.length > MAX_TARBALL_BYTES) throw new Error("tarball is too large");
+	// Count while streaming: a missing or lying content-length must not let the
+	// whole body land in memory before it is checked.
+	const chunks = [];
+	let total = 0;
+	const reader = response.body?.getReader();
+	if (reader === undefined) throw new Error("tarball has no body");
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > MAX_TARBALL_BYTES) {
+			await reader.cancel().catch(() => {});
+			throw new Error("tarball is too large");
+		}
+		chunks.push(Buffer.from(value));
+	}
+	const buffer = Buffer.concat(chunks, total);
 	const digest = createHash("sha512").update(buffer).digest("base64");
 	if (digest !== integrity) throw new Error("tarball integrity check failed");
 	mkdirSync(stageRoot, { recursive: true, mode: 0o700 });
@@ -143,11 +162,19 @@ function validateTar() {
 		encoding: "utf8",
 		maxBuffer: 8 * 1024 * 1024
 	}).split("\n").filter(Boolean);
+	let extracted = 0;
+	let entries = 0;
 	for (const line of verbose) {
 		const type = line[0];
 		if (type === "l" || type === "h" || type === "c" || type === "b" || type === "p") {
 			throw new Error("tarball contains a link or special file");
 		}
+		const size = Number(line.trim().split(/\s+/)[4]);
+		if (!Number.isSafeInteger(size) || size < 0) throw new Error("tarball entry has no readable size");
+		entries += 1;
+		extracted += size;
+		if (entries > MAX_TAR_ENTRIES) throw new Error("tarball has too many entries");
+		if (extracted > MAX_EXTRACTED_BYTES) throw new Error("tarball expands to too much data");
 	}
 }
 

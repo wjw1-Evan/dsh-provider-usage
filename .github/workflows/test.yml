@@ -26,6 +26,10 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - name: Install
-        run: npm ci --no-audit --no-fund
+        # DSH and schemastery are peer dependencies the running DSH provides;
+        # the committed lock file predates the current peer ranges, so a plain
+        # `npm ci` refuses to install. Ignoring peers keeps the install
+        # deterministic against the lock without pulling a second DSH copy.
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
       - name: Test
         run: npm test

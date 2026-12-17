@@ -181,6 +181,7 @@
 			"balance.none.title": "充值余额不可用：{error}",
 			"balance.setup": "配置余额",
 			"balance.setup.title": "没有可用的 OpenCode 控制台 OAuth 登录，无法读取充值余额（API Key 登录不含余额，令牌过期也会如此）。点击打开设置，按说明配置控制台令牌。",
+			"balance.deepseek.setup.title": "没有可用的 DeepSeek 凭据：既未登录 DSH 账户，也没有 API Key。点击打开设置，或设置 DEEPSEEK_API_KEY。",
 			"balance.missing": "无充值额度",
 			"balance.missing.title": "Command Code 的 credits 接口未返回购买或免费额度，因此没有充值余额可显示。",
 			"provider.noData": "没有可显示的额度窗口",
@@ -400,6 +401,7 @@
 			"balance.none.title": "Top-up balance unavailable: {error}",
 			"balance.setup": "Set up",
 			"balance.setup.title": "No usable OpenCode console OAuth login, so the top-up balance cannot be read (API-key logins carry no balance, and expired sessions fail too). Click to open Settings for the console-token setup.",
+			"balance.deepseek.setup.title": "No usable DeepSeek credential: neither a DSH account sign-in nor an API key. Open Settings, or set DEEPSEEK_API_KEY.",
 			"balance.missing": "No top-up",
 			"balance.missing.title": "Command Code's credits response carried no purchased or free credits, so there is no top-up balance to show.",
 			"provider.noData": "No quota windows to show",
@@ -1890,9 +1892,10 @@
 		}
 		if (typeof meta.balanceSetup === "string" && meta.balanceSetup !== "") {
 			const setup = el("span", "provider-balance is-setup", t("balance.setup"));
+			const setupTitle = t(provider.id === "deepseek" ? "balance.deepseek.setup.title" : "balance.setup.title");
 			const reason = typeof meta.balanceError === "string" && meta.balanceError !== ""
-				? t("balance.setup.title") + " · " + meta.balanceError
-				: t("balance.setup.title");
+				? setupTitle + " · " + meta.balanceError
+				: setupTitle;
 			attachTip(setup, reason);
 			setup.addEventListener("click", () => {
 				hideTip();

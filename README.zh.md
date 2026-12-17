@@ -627,8 +627,8 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 ```json
 {
   "ok": true,
-  "enabled": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
-  "providerOrder": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
+  "enabled": ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"],
+  "providerOrder": ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"],
   "providers": [
     {
       "id": "opencode-go",
@@ -681,7 +681,7 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 
 **缓存与刷新语义（0.8.1 起）**：宿主为每家服务商维护 TTL 缓存（`cacheMs`，默认
 30 s）。缓存过期后，下一次请求**立即返回上一次的结果**（顶层与对应 provider 带
-`servedStale: true` 标记），同时在后台重新读取上游——慢供应商（最长 15 s 超时）
+`servedStale: true` 标记），同时在后台重新读取上游——慢供应商（最长 20 s 超时）
 不再阻塞侧栏 Widget 和 `/provider-usage` 命令；Widget 收到 `servedStale` 后数秒
 内自动跟进新数据。`?refresh=1` 仍是阻塞式新读（手动刷新与保存设置后的行为不
 变）；账号/来源切换不会拿到旧账号的数据。只在网络层失败的读取会返回上一次的好
@@ -703,8 +703,8 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
   "revision": 0,
   "value": { "opencodeGoEnabled": true },
   "detection": {
-    "providerOrder": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
-    "enabled": ["opencode-go", "command-code", "glm", "kimi", "minimax"],
+    "providerOrder": ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"],
+    "enabled": ["deepseek", "opencode-go", "command-code", "glm", "kimi", "minimax"],
     "providers": {
       "opencode-go": { "configured": true, "entryFound": false, "fallback": { "...": "..." } },
       "command-code": { "configured": true, "source": "auth-file" },
@@ -737,7 +737,7 @@ MiniMax 出现之前保存的顺序仍然包含全部服务商。
 
 | 端 | 文件 | 职责 |
 |---|---|---|
-| 宿主（Node） | `lib/index.js` | 公开入口；再导出配置 schema 与服务商注册表，其余实现拆分到 `lib/host/*`（common、normalize、probe、registry、usage、render、routes、apply） |
+| 宿主（Node） | `lib/index.js` | 公开入口；再导出配置 schema 与服务商注册表，其余实现拆分到 `lib/host/*`（common、normalize、probe、registry、usage、render、routes、apply、auto-redeem、update-info） |
 | 宿主适配器 | `lib/providers.js` | 统一窗口结构 + 六个服务商适配器；barrel，实体在 `lib/providers/*`（catalog、common、dual-host、registry、deepseek、opencode-go、command-code、kimi、minimax）与 `lib/providers/glm/*`（bases、regions、messages、limits、monitor、account、read、constants）。GLM、Kimi Code 与 MiniMax 共用的「双站点读取」在 `dual-host.js`：先问哪个站点，以及只有被拒绝的 Key 才会转到另一个站点 |
 | 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status；barrel，实体在 `lib/opencode-console/*`（constants、http、url、numeric、store、credentials、status、balance、usage） |
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
@@ -749,7 +749,7 @@ MiniMax 出现之前保存的顺序仍然包含全部服务商。
 | 桌面构建/安装 | `desktop/build.mjs`、`desktop/install.mjs`、`desktop/cli.mjs` | Swift 构建、应用安装、LaunchAgent、CLI |
 | 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板；`app.js` 与 `style.css` 由 `scripts/build-desktop-ui.mjs` 按 `desktop/ui/app-parts/*`、`desktop/ui/style-parts/*` 顺序拼接生成 |
 
-桌面服务只与插件共用 `lib/providers.js`；它的凭据、UI、缓存与设置都是独立的。
+桌面服务只与插件共用 `lib/providers.js` 与 `lib/glm-auto-redeem.js`；它的凭据、UI、缓存与设置都是独立的。
 
 浏览器 bundle 由 DSH 官方 client-modules 扫描通过 `dsh.client` +
 `exports["./client"]` 组合，并注册到 `sidebar.footer.action` 和
@@ -764,7 +764,7 @@ base 开头时才添加 `x-opencode-session`。base 来自
 - DSH `0.2.0-rc.2` 及以上，不设上限（包含未来的 DSH 系列）；这是随包的
   `dsh-element-ref` 的最低要求（本插件已在 `0.2.1-rc.5` 验证）。
 - `@deepseek-ai/schemastery` `^3.18.4`（volatile 字段 / 设置页）。
-- Node.js ≥ 18（全局 `fetch`、`AbortSignal.timeout`）。
+- Node.js ≥ 22（`package.json` 的 `engines`；全局 `fetch`、`AbortSignal.timeout`，测试里的 `node:sqlite` 还需要 22.5+）。
 - `dsh-opencode-go` 可选；未安装属于正常回退。
 - 设置 `COMMANDCODE_API_KEY` 时，Command Code CLI 登录文件可选。
 - macOS 桌面版需要 macOS 12+ 与 Node.js 22+；`desktop:build` 按运行它的 Mac 架构构建。
@@ -785,7 +785,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 563 个测试。
+调用 macOS API。共 587 个测试。
 测试套件与插件都要求 Node.js 22+（测试里的 `node:sqlite` 需要 22.5+）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，

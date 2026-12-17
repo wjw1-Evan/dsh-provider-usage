@@ -11,6 +11,9 @@ private func htmlEscape(_ text: String) -> String {
 extension AppDelegate {
 	func loadUI(port: Int) {
 		guard webView != nil, let url = URL(string: "http://127.0.0.1:\(port)/"), let healthURL = URL(string: "http://127.0.0.1:\(port)/api/health") else { return }
+		// A reload must be able to surface a failure again; the flag only stops
+		// the first successful page from being re-revealed on every navigation.
+		hasRevealedPanel = false
 		guard !serverToken.isEmpty else {
 			showErrorPage(localized("本地服务没有提供访问令牌，请重新启动服务。", "The local service did not provide an access token. Restart the server."))
 			return
@@ -83,7 +86,7 @@ extension AppDelegate {
 			return
 		}
 		let scheme = url.scheme?.lowercased() ?? ""
-		if scheme == "about" {
+		if scheme == "about" && url.absoluteString == "about:blank" && navigationAction.targetFrame?.isMainFrame != false {
 			decisionHandler(.allow)
 			return
 		}

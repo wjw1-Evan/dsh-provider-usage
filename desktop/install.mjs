@@ -464,7 +464,9 @@ export function uninstallDesktop(options = {}) {
 		// DSH_PROVIDER_USAGE_HOME pointing at Documents (or any other real
 		// directory) must be refused unless it looks like this app's state.
 		const isDefault = resolve(settingsDir) === join(resolve(home), ".dsh-provider-usage");
-		const markers = ["desktop.json", "runtime.json", "update-state.json", "glm-auto-redeem.json", "settings.json", "desktop.log"];
+		// Only files this app itself writes count as evidence: `settings.json` and
+		// `desktop.log` are too common to justify deleting a whole directory.
+		const markers = ["runtime.json", "update-state.json", "glm-auto-redeem.json"];
 		if (!isDefault && !markers.some((name) => existsSync(join(settingsTarget, name)))) {
 			throw new Error("refusing to remove settings " + settingsTarget + ": it does not contain this app's files");
 		}

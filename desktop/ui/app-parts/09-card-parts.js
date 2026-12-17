@@ -71,9 +71,10 @@
 		}
 		if (typeof meta.balanceSetup === "string" && meta.balanceSetup !== "") {
 			const setup = el("span", "provider-balance is-setup", t("balance.setup"));
+			const setupTitle = t(provider.id === "deepseek" ? "balance.deepseek.setup.title" : "balance.setup.title");
 			const reason = typeof meta.balanceError === "string" && meta.balanceError !== ""
-				? t("balance.setup.title") + " · " + meta.balanceError
-				: t("balance.setup.title");
+				? setupTitle + " · " + meta.balanceError
+				: setupTitle;
 			attachTip(setup, reason);
 			setup.addEventListener("click", () => {
 				hideTip();

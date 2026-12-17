@@ -627,6 +627,8 @@ test("glmWallClockMs reads the vendor's UTC+8 stamps as instants", () => {
 	assert.equal(providers.glmWallClockMs("2026-11-25"), Date.parse("2026-11-24T16:00:00Z"));
 	assert.equal(providers.glmWallClockMs(" 2027-01-03T23:59:59 "), Date.parse("2027-01-03T15:59:59Z"));
 	assert.equal(providers.glmWallClockMs("2026-13-01"), null);
+	assert.equal(providers.glmWallClockMs("2026-02-31"), null, "an impossible day is not rolled into March");
+	assert.equal(providers.glmWallClockMs("2026-04-31 12:00:00"), null);
 	assert.equal(providers.glmWallClockMs("2026-11-25 25:00:00"), null);
 	assert.equal(providers.glmWallClockMs(7), null);
 	assert.equal(providers.glmWallClockMs(null), null);

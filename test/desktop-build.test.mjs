@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -73,6 +73,16 @@ test("infoPlistStrings carries the display name for each system language", () =>
 test("the icon artwork the build renders into AppIcon.icns is part of the package", () => {
 	assert.equal(existsSync(appIconSource(PACKAGE_DIR, 15)), true);
 	assert.equal(existsSync(appIconSource(PACKAGE_DIR, 27)), true);
+});
+
+test("the desktop bundle copies every shared provider module", () => {
+	const source = readFileSync(new URL("../desktop/build.mjs", import.meta.url), "utf8");
+	for (const directory of ["lib/providers", "lib/opencode-console"]) {
+		for (const name of readdirSync(new URL(`../${directory}`, import.meta.url))) {
+			if (!name.endsWith(".js")) continue;
+			assert.ok(source.includes(`"${name}"`), `${directory}/${name} is imported by the shared barrel but missing from the build copy list`);
+		}
+	}
 });
 
 test("appIconSource uses edge-to-edge artwork on macOS 26 and later only", () => {

@@ -24,6 +24,20 @@ test("withSession runs an async iterator inside the session context", async () =
 	assert.deepEqual(seen, ["a", "b"]);
 });
 
+test("withSession keeps the iterator protocol when return and throw are missing", async () => {
+	const iterator = {
+		index: 0,
+		next() {
+			this.index += 1;
+			return Promise.resolve(this.index <= 2 ? { done: false, value: this.index } : { done: true, value: void 0 });
+		}
+	};
+	const wrapped = session.withSession({ [Symbol.asyncIterator]() { return iterator; } }, { sessionId: "s", base: "https://opencode.ai/inference/go" });
+	assert.deepEqual(await wrapped.next(), { done: false, value: 1 });
+	assert.deepEqual(await wrapped.return(), { done: true, value: void 0 });
+	await assert.rejects(wrapped.throw(new Error("boom")), /boom/);
+});
+
 test("recordStream and sessionDiag expose the last llm/stream observation", () => {
 	const before = session.sessionDiag().streamSeen;
 	session.recordStream({ provider: "opencode-go", hasSessionId: true, base: "https://opencode.ai/inference/go", baseFrom: "settings" });

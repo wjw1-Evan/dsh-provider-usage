@@ -34,6 +34,11 @@ private func appendLog(_ data: Data, to file: URL, rotate: Bool) {
 		close(descriptor)
 		return
 	}
+	// O_CREAT's mode only applies to a new file: an older log left at 0644
+	// keeps its wider permissions unless the open descriptor is tightened.
+	if (info.st_mode & 0o777) != 0o600 {
+		_ = fchmod(descriptor, 0o600)
+	}
 	if Int(info.st_size) + data.count > logRotationBytes {
 		close(descriptor)
 		guard rotate else { return }

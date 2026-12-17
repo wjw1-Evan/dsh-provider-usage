@@ -38,12 +38,18 @@ import {
 	readGlm,
 	readKimi,
 	readMinimax,
-	readOpencodeGo
+	readOpencodeGo,
+	withTimeout
 } from "../../lib/providers.js";
 import { isCredentialRefName, uniqueStrings } from "../../lib/util.js";
 
 /** Provider metadata, in the order the panel shows tabs by default. */
 export const DESKTOP_PROVIDERS = PROVIDERS;
+
+/** Bound one provider read; mirrors PROVIDER_READ_TIMEOUT_MS in lib/host/common.js. */
+const PROVIDER_READ_TIMEOUT_MS = 20_000;
+/** Bound the error text echoed to the panel; mirrors USAGE_ERROR_TEXT_MAX in lib/host/common.js. */
+const USAGE_ERROR_TEXT_MAX = 500;
 
 /** @typedef {{ ref: string, value: string, source?: string } | null} CredentialHit */
 /** @typedef {(refs: string[]) => Promise<CredentialHit>} CredentialResolver */
@@ -132,7 +138,10 @@ function errorResult(id, error) {
 	return {
 		...info,
 		status: "error",
-		error: error instanceof Error ? error.message : String(error),
+		error: (() => {
+			const text = error instanceof Error ? error.message : String(error);
+			return text.length > USAGE_ERROR_TEXT_MAX ? `${text.slice(0, USAGE_ERROR_TEXT_MAX)}…` : text;
+		})(),
 		code: error instanceof ProviderError ? error.code : "read-failed",
 		...(isTransientProviderError(error) ? { transient: true } : {}),
 		account: failure?.account ?? null,
@@ -345,7 +354,13 @@ export function createUsageCollector(options = {}) {
 		const promise = (async () => {
 			try {
 				if (typeof reader !== "function") throw new Error(`unknown provider: ${id}`);
-				return await reader({ config, resolveCredential: resolver, fetchImpl });
+				// A reader that never settles must not pin this provider (and its
+				// cached promise) for the lifetime of the panel process.
+				return await withTimeout(
+					reader({ config, resolveCredential: resolver, fetchImpl }),
+					PROVIDER_READ_TIMEOUT_MS,
+					`${providerInfo(id).name} did not answer within ${PROVIDER_READ_TIMEOUT_MS / 1000} s`
+				);
 			} catch (error) {
 				return errorResult(id, error);
 			}

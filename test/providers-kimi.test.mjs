@@ -238,6 +238,14 @@ test("an answer without any quota is an error, not three empty windows", () => {
 	assert.throws(() => providers.normalizeKimiUsage({}), (thrown) => thrown.code === "invalid-response");
 });
 
+test("a numeric reset timestamp in a counter window is kept", () => {
+	const at = Date.parse("2099-02-07T12:32:50Z");
+	const [fiveHour] = providers.normalizeKimiUsage({
+		limits: [{ window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" }, detail: { limit: "100", used: "60", resetTime: at } }]
+	});
+	assert.equal(fiveHour.resetsAt, new Date(at).toISOString());
+});
+
 test("a lone weekly counter is the weekly window, never a five-hour one", () => {
 	const windows = providers.normalizeKimiUsage({
 		limits: [
