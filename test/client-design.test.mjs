@@ -185,6 +185,29 @@ test("one stale card is named with its own time while the others stay current", 
 	}
 });
 
+test("the low-balance tone follows the host's thresholds", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const doc = twoProviders();
+	doc.providers[0] = {
+		...doc.providers[0],
+		balance: { amount: 8, currency: "USD", source: "test" },
+		windows: []
+	};
+	doc.thresholds = { warn: 10, critical: 3 };
+	const net = installFetch([{ status: 200, etag: '"t"', body: doc }]);
+	try {
+		await engine.mount(exports.Widget, { wide: true, t: withLocale("zh") });
+		const badge = findClassName(engine.tree, "dpu-provider-balance");
+		assert.ok(badge !== null, "the balance chip rendered");
+		assert.match(badge.props.className, /dpu-low/, "8 is amber when the host sets warn at 10");
+	} finally {
+		net.restore();
+		resetTimers();
+	}
+});
+
 test("several stale cards are listed with one time each", () => {
 	const data = {
 		providers: [

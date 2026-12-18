@@ -95,6 +95,9 @@
 			UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
 		}
 
+		LOW_BALANCE_WARN.value = String(numberOf(config.lowBalanceWarn) ?? 5);
+		LOW_BALANCE_CRITICAL.value = String(numberOf(config.lowBalanceCritical) ?? 1);
+
 		const modeInputs = document.getElementsByName("panelMode");
 		const panelMode = normalizePanelMode(config.panelMode);
 		for (const input of modeInputs) {

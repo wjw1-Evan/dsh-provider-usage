@@ -31,6 +31,8 @@
 	const REFRESH_SELECT = document.getElementById("refresh-select");
 	const CACHE_SELECT = document.getElementById("cache-select");
 	const SHOW_BALANCES = document.getElementById("show-balances");
+	const LOW_BALANCE_WARN = document.getElementById("low-balance-warn");
+	const LOW_BALANCE_CRITICAL = document.getElementById("low-balance-critical");
 	const LOCALE_SELECT = document.getElementById("locale-select");
 	const LAUNCH_TOGGLE = document.getElementById("launch-toggle");
 	const LAUNCH_NOTE = document.getElementById("launch-note");

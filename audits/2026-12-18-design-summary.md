@@ -44,7 +44,6 @@ git diff --check                # 无空白错误
 
 ## 3. 延后 / 后续
 
-- **D-17 低额阈值可配置**：≤5 / ≤1 目前按货币单位固定，成熟产品允许配置；需要宿主新增配置项。
 - **D 组 #2/#3（增强，非缺陷）**：每服务商 `readAt`（让「上次更新」用宿主的读取时间）与 `servedStale` 应答携带 `retryAfterMs`（客户端据此调整 4 s 跟进）。
 - **C 组 C-3（可选）**：`desktop/server.mjs` 显式传 `lock:`；默认「journal 所在目录」已使两端锁同一文件，故未改。
 - **U-3 自动更新的用户可见性（设计决策）**：发布说明、跳过此版本、安装时机（面板隐藏后再装），对照 Sparkle / electron-updater。
@@ -62,7 +61,8 @@ ccusage、CodexBar（按服务商适配、逐卡新鲜度）、Sparkle 与 elect
 1. **U-1 桌面面板周期检查更新**：`desktop/ui/app-parts/18-update.js` 在常驻面板里每 6 小时再请求一次 `/api/update`（页面隐藏时跳过；服务端仍只在缓存过期时才真正访问 registry）。周期检查是「安静」的：发现新版本只点亮徽标，不会在用户正看着面板时自动安装并重启；启动检查和用户点击仍保持原先的「发现即安装」。
 2. **U-2 桌面设置页**：`400 { error: "invalid-setting", field, message }` 会把对应控件标红（`aria-invalid`）并把焦点移过去；保存后只在服务商开关真的变化时才强制刷新用量，其余设置让服务端缓存继续生效；设置文件里被规则拒绝并回退的值显示在「设置文件中被忽略的值」列表里。
 3. **D-18 tooltip 可移入**：`InstantTip` 在指针离开触发器后保留 150 ms，进入弹出的 tooltip 会取消关闭，离开它才重新计时；tooltip 不再 `pointer-events:none`，其中的工作区名和模型名可以选中复制。
-4. 回归：`desktop-ui` 57 项通过；全量 `npm test` **703 通过 / 0 失败**。
+4. **D-17 低额阈值可配置**：宿主新增 `lowBalanceWarn`（默认 5）与 `lowBalanceCritical`（默认 1），随用量文档下发给客户端；桌面 `desktop.json` 同样支持，并在面板设置里提供两个数字输入。critical 永远被夹到不高于 warn。
+5. 回归：`desktop-ui` 58 项通过；全量 `npm test` **707 通过 / 0 失败**。
 
 ## 6. 文件索引
 

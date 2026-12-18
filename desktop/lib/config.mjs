@@ -88,6 +88,10 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	// Widget behaviour
 	cacheMs: 30000,
 	refreshMs: 60000,
+	// Low-balance tone, in the plan's currency unit (5 / 1 are the historic
+	// fixed values; the DSH widget has the same settings).
+	lowBalanceWarn: 5,
+	lowBalanceCritical: 1,
 	providerOrder: [...DESKTOP_PROVIDER_IDS],
 	locale: "auto",
 	panelMode: "floating",
@@ -136,10 +140,16 @@ const STRING_KEYS = new Set([
 	"panelMode"
 ]);
 
-const NUMBER_KEYS = new Set(["cacheMs", "refreshMs"]);
+const NUMBER_KEYS = new Set(["cacheMs", "refreshMs", "lowBalanceWarn", "lowBalanceCritical"]);
 
 /** Ranges the numeric settings are clamped into (file) and checked against (API). */
-const NUMBER_RANGES = { cacheMs: [0, 300000], refreshMs: [15000, 1800000] };
+const NUMBER_RANGES = {
+	cacheMs: [0, 300000],
+	refreshMs: [15000, 1800000],
+	// A balance threshold: any non-negative amount, no practical upper bound.
+	lowBalanceWarn: [0, 1000000],
+	lowBalanceCritical: [0, 1000000]
+};
 
 /** Closed sets for the free-looking string settings. */
 const CHOICE_KEYS = {
@@ -447,6 +457,12 @@ export function normalizeDesktopConfig(raw) {
 		minimaxRegion: MINIMAX_REGIONS.includes(minimaxRegion) ? minimaxRegion : defaults.minimaxRegion,
 		cacheMs: normalizeInteger(input.cacheMs, defaults.cacheMs, ...NUMBER_RANGES.cacheMs),
 		refreshMs: normalizeInteger(input.refreshMs, defaults.refreshMs, ...NUMBER_RANGES.refreshMs),
+		lowBalanceWarn: normalizeInteger(input.lowBalanceWarn, defaults.lowBalanceWarn, ...NUMBER_RANGES.lowBalanceWarn),
+		// Never above the amber threshold: red must be at least as strict.
+		lowBalanceCritical: Math.min(
+			normalizeInteger(input.lowBalanceCritical, defaults.lowBalanceCritical, ...NUMBER_RANGES.lowBalanceCritical),
+			normalizeInteger(input.lowBalanceWarn, defaults.lowBalanceWarn, ...NUMBER_RANGES.lowBalanceWarn)
+		),
 		providerOrder: normalizeProviderOrder(input.providerOrder),
 		locale: ["auto", "zh", "en"].includes(locale) ? locale : defaults.locale,
 		panelMode: panelMode === "desktop" ? "desktop" : "floating",

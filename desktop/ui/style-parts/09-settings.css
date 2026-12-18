@@ -142,6 +142,16 @@ select:disabled {
 	cursor: default;
 }
 
+.number-input {
+	width: 84px;
+	padding: 4px 8px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--control);
+	font-size: var(--text-sm);
+	color: var(--fg);
+}
+
 .switch {
 	appearance: none;
 	-webkit-appearance: none;

@@ -213,8 +213,10 @@ the DSH sidebar:
   honours the system reduce-motion setting, and screen readers announce only
   the final value.
 - **Low-balance tone** — a balance at or below 5 renders amber and at or below 1
-  renders red (thresholds are in the currency unit and apply to USD and CNY
-  plans alike), in both the sidebar and the settings page's live-usage sections.
+  renders red by default (`lowBalanceWarn` / `lowBalanceCritical` change both;
+  the thresholds are in the currency unit and apply to USD and CNY plans
+  alike), in the sidebar, the settings page's live-usage sections and the
+  macOS panel.
 - **Click-to-retry failures** — an error line in the widget is itself clickable
   (and keyboard-activatable, with a visible focus ring) and forces one fresh
   upstream read.
@@ -866,6 +868,8 @@ the settings page and the auto-generated form hot-apply.
 | `minimaxBaseUrl` | `""` | Optional base override: the host, optionally ending in `/v1`; a path still badges the actual China/international version, not "custom" |
 | `minimaxRegion` | `"auto"` | `auto`, `intl`, `cn`, `custom` |
 | `cacheMs` | `30000` | Per-provider host cache TTL |
+| `lowBalanceWarn` | `5` | A balance at or below this turns amber (currency unit) |
+| `lowBalanceCritical` | `1` | A balance at or below this turns red; clamped to `lowBalanceWarn` |
 | `updateCheck` | `true` | npm newer-version hint (24 h): a release never moves to a prerelease, a prerelease only moves within the same x.y.z |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | every provider id | Provider display order in the widget; drag the cards in the plugin settings to reorder |

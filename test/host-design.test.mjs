@@ -26,6 +26,7 @@ import { renderUsageText } from "../lib/host/render.js";
 import { carryOpencodeUsage, readProvider, retryDelayMs } from "../lib/host/usage.js";
 import { makeConfigReader } from "../lib/host/probe.js";
 import { RETRY_BACKOFF_MAX_MS, STALE_SERVE_MAX_MS } from "../lib/host/common.js";
+import { balanceThresholds } from "../lib/host/normalize.js";
 import { glmMonitorStamp } from "../lib/providers.js";
 import { desktopHome } from "../desktop/lib/paths.mjs";
 import {
@@ -229,6 +230,21 @@ test("a slow console token read keeps the previous Token summary instead of drop
 	// A setup failure is a different story, and a first read has nothing to carry.
 	assert.equal(carryOpencodeUsage({ ...current, meta: { opencodeUsage: { ok: false, reason: "no-credential" } } }, previous).meta.totals, undefined);
 	assert.equal(carryOpencodeUsage(current, undefined), current);
+});
+
+test("the low-balance thresholds are settings: normalized and shipped with the usage document", async () => {
+	assert.deepEqual(balanceThresholds({}), { warn: 5, critical: 1 }, "the schema defaults");
+	assert.deepEqual(balanceThresholds({ lowBalanceWarn: 10, lowBalanceCritical: 3 }), { warn: 10, critical: 3 });
+	assert.deepEqual(balanceThresholds({ lowBalanceWarn: 2, lowBalanceCritical: 3 }), { warn: 2, critical: 2 }, "critical is clamped to warn");
+	assert.deepEqual(balanceThresholds({ lowBalanceWarn: -1, lowBalanceCritical: "x" }), { warn: 5, critical: 1 }, "malformed values fall back");
+	const { routes, disposeAll } = await boot({ credentialMap: CREDS, config: { lowBalanceWarn: 10, lowBalanceCritical: 3 } });
+	try {
+		const response = await callRoute(routes, "/provider-usage/usage");
+		assert.equal(response.status, 200);
+		assert.deepEqual(response.body.thresholds, { warn: 10, critical: 3 }, "the client paints with the host's settings");
+	} finally {
+		disposeAll();
+	}
 });
 
 test("a vendor that keeps failing on the wire is retried on a growing delay, not on every poll", async () => {

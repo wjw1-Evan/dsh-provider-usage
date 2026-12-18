@@ -33,6 +33,8 @@
 	const REFRESH_SELECT = document.getElementById("refresh-select");
 	const CACHE_SELECT = document.getElementById("cache-select");
 	const SHOW_BALANCES = document.getElementById("show-balances");
+	const LOW_BALANCE_WARN = document.getElementById("low-balance-warn");
+	const LOW_BALANCE_CRITICAL = document.getElementById("low-balance-critical");
 	const LOCALE_SELECT = document.getElementById("locale-select");
 	const LAUNCH_TOGGLE = document.getElementById("launch-toggle");
 	const LAUNCH_NOTE = document.getElementById("launch-note");
@@ -234,6 +236,8 @@
 			"settings.mode.floating": "悬浮在窗口上方",
 			"settings.mode.desktop": "贴在桌面上",
 			"settings.showBalances": "显示余额",
+			"settings.lowBalanceWarn": "余额≤此值转黄",
+			"settings.lowBalanceCritical": "余额≤此值转红",
 			"settings.language": "语言",
 			"settings.startup": "启动",
 			"settings.launchAtLogin": "登录时打开",
@@ -455,6 +459,8 @@
 			"settings.mode.floating": "Float above windows",
 			"settings.mode.desktop": "On the desktop",
 			"settings.showBalances": "Show balances",
+			"settings.lowBalanceWarn": "Amber at balance",
+			"settings.lowBalanceCritical": "Red at balance",
 			"settings.language": "Language",
 			"settings.startup": "Startup",
 			"settings.launchAtLogin": "Open at login",
@@ -818,14 +824,19 @@
 	}
 
 	/**
-	 * Balance tone: at or below 1 reads as critical (red), at or below 5 as low
-	 * (amber), otherwise the normal green. Thresholds are in the currency unit.
+	 * Balance tone: at or below the critical threshold reads as critical (red),
+	 * at or below the warn threshold as low (amber), otherwise the normal green.
+	 * The thresholds are settings (desktop.json), in the currency unit; the
+	 * defaults are the historic fixed 5 / 1.
 	 */
 	function balanceTone(balance) {
 		const amount = balance ? numberOf(balance.amount) : null;
 		if (amount === null) return "";
-		if (amount <= 1) return "is-critical";
-		if (amount <= 5) return "is-low";
+		const config = state.config && typeof state.config === "object" ? state.config : {};
+		const warn = numberOf(config.lowBalanceWarn) ?? 5;
+		const critical = Math.min(numberOf(config.lowBalanceCritical) ?? 1, warn);
+		if (amount <= critical) return "is-critical";
+		if (amount <= warn) return "is-low";
 		return "";
 	}
 
@@ -2577,6 +2588,9 @@
 			UPDATE_VERSION.textContent = app && app.version ? app.version : "—";
 		}
 
+		LOW_BALANCE_WARN.value = String(numberOf(config.lowBalanceWarn) ?? 5);
+		LOW_BALANCE_CRITICAL.value = String(numberOf(config.lowBalanceCritical) ?? 1);
+
 		const modeInputs = document.getElementsByName("panelMode");
 		const panelMode = normalizePanelMode(config.panelMode);
 		for (const input of modeInputs) {
@@ -2944,6 +2958,12 @@
 			showBalances: SHOW_BALANCES.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
+		// An emptied number field keeps the saved value instead of becoming 0.
+		for (const [key, input] of [["lowBalanceWarn", LOW_BALANCE_WARN], ["lowBalanceCritical", LOW_BALANCE_CRITICAL]]) {
+			if (input.value.trim() === "") continue;
+			const value = Number(input.value);
+			if (Number.isFinite(value)) patch[key] = value;
+		}
 		for (const row of PROVIDER_SWITCHES) patch[row.enabledKey] = row.toggle.checked;
 
 		state.saving = true;

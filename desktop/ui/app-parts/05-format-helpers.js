@@ -169,14 +169,19 @@
 	}
 
 	/**
-	 * Balance tone: at or below 1 reads as critical (red), at or below 5 as low
-	 * (amber), otherwise the normal green. Thresholds are in the currency unit.
+	 * Balance tone: at or below the critical threshold reads as critical (red),
+	 * at or below the warn threshold as low (amber), otherwise the normal green.
+	 * The thresholds are settings (desktop.json), in the currency unit; the
+	 * defaults are the historic fixed 5 / 1.
 	 */
 	function balanceTone(balance) {
 		const amount = balance ? numberOf(balance.amount) : null;
 		if (amount === null) return "";
-		if (amount <= 1) return "is-critical";
-		if (amount <= 5) return "is-low";
+		const config = state.config && typeof state.config === "object" ? state.config : {};
+		const warn = numberOf(config.lowBalanceWarn) ?? 5;
+		const critical = Math.min(numberOf(config.lowBalanceCritical) ?? 1, warn);
+		if (amount <= critical) return "is-critical";
+		if (amount <= warn) return "is-low";
 		return "";
 	}
 

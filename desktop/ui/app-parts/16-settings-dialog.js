@@ -138,6 +138,12 @@
 			showBalances: SHOW_BALANCES.checked,
 			locale: normalizeLocale(LOCALE_SELECT.value)
 		};
+		// An emptied number field keeps the saved value instead of becoming 0.
+		for (const [key, input] of [["lowBalanceWarn", LOW_BALANCE_WARN], ["lowBalanceCritical", LOW_BALANCE_CRITICAL]]) {
+			if (input.value.trim() === "") continue;
+			const value = Number(input.value);
+			if (Number.isFinite(value)) patch[key] = value;
+		}
 		for (const row of PROVIDER_SWITCHES) patch[row.enabledKey] = row.toggle.checked;
 
 		state.saving = true;

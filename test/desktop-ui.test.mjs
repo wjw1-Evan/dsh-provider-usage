@@ -1024,6 +1024,24 @@ test("the provider header carries the primary percentage and a toned balance bad
 	assert.match(low.className, /is-low/);
 });
 
+test("the balance tone follows the saved thresholds", async () => {
+	const payload = usagePayload();
+	payload.providers = [
+		{ id: "command-code", status: "ok", windows: [], balance: { amount: 8, currency: "USD", labelKey: "balance.extra", source: "test" } },
+		{ id: "glm", status: "ok", windows: [], balance: { amount: 2, currency: "USD", labelKey: "balance.generic", source: "test" } }
+	];
+	const harness = createHarness({
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings"
+			? settingsPayload({ lowBalanceWarn: 10, lowBalanceCritical: 3 })
+			: ok(payload))
+	});
+	await settle();
+	// 8 would be healthy under the default 5/1; the saved 10 makes it amber.
+	assert.match(findByClass(providerCard(harness, "command-code"), "provider-balance").className, /is-low/);
+	assert.match(findByClass(providerCard(harness, "glm"), "provider-balance").className, /is-critical/);
+});
+
 test("the balance badge shares the second line with plan and account", async () => {
 	const payload = usagePayload();
 	payload.providers = [{

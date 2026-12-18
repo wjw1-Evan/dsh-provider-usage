@@ -286,6 +286,22 @@ test("URL, env-name and path fields reject values that would redirect credential
 	assert.equal(applyDesktopSettings(normalizeDesktopConfig({}), { cacheMs: 12345 }).cacheMs, 12345, "a valid field applies on its own");
 });
 
+test("the low-balance thresholds normalize, clamp and refuse", () => {
+	const defaults = normalizeDesktopConfig({});
+	assert.equal(defaults.lowBalanceWarn, 5);
+	assert.equal(defaults.lowBalanceCritical, 1);
+	const clamped = normalizeDesktopConfig({ lowBalanceWarn: 2, lowBalanceCritical: 9 });
+	assert.equal(clamped.lowBalanceWarn, 2);
+	assert.equal(clamped.lowBalanceCritical, 2, "red is never above amber");
+	assert.throws(
+		() => applyDesktopSettings(normalizeDesktopConfig({}), { lowBalanceWarn: -1 }),
+		(error) => error instanceof DesktopSettingsError && error.field === "lowBalanceWarn"
+	);
+	const applied = applyDesktopSettings(normalizeDesktopConfig({}), { lowBalanceWarn: 12, lowBalanceCritical: 4 });
+	assert.equal(applied.lowBalanceWarn, 12);
+	assert.equal(applied.lowBalanceCritical, 4);
+});
+
 test("a provider credential may only come from, and go to, that vendor", () => {
 	// Official hosts pass without any opt-in, on any path (the reader appends its own).
 	assert.equal(isOfficialBaseUrl("kimi", "https://api.kimi.com/coding/v1"), true);
