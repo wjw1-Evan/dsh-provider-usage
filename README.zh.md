@@ -157,9 +157,6 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
   不修改 DSH 安装文件。
 - **中英文 UI** — 通过 DSH locale 服务。
-- **元素引用随包启用** — 同一个 bundle 还启用 `dsh-element-ref`：在右栏浏览器里点选
-  网页元素、逐项调样式，并把「哪一块、现在长什么样、想改成什么」作为上下文发给模型；
-  标注记录保存在 `~/.dsh/storages/element-ref/state.json`。
 - **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。设置页输入的密钥保存在 `desktop.json`（0600），并以环境变量兜底（不依赖 DSH 凭据库），并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记（OpenCode GO 只针对其 DeepSeek 模型）、折叠、即时且可点击固定的提示）；插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
@@ -185,10 +182,6 @@ dsh plugin --profile web add /path/to/dsh-provider-usage
 包内声明了 `dsh.bundle.patch`，CLI 会自动把它合并进 profile 的 bundle 层。
 客户端 bundle 属于 profile 的 client-modules 启动图，因此**安装后重启一次 DSH**；
 运行中的宿主不会为新链接的包重建 `window.__DSH_BOOT__` 清单。
-
-本插件同时启用随包的 `dsh-element-ref`（元素引用）：它是本包 `dependencies` 里的
-依赖，并由同一个 bundle patch 插入 profile；DSH 会把这个条目绑定到本 bundle 的
-安装目录解析，不需要再单独安装。元素拾取只在 DSH 桌面版的右栏浏览器里可用。
 
 使用本地 `link:` 依赖时 pnpm 会提示 `@deepseek-ai/schemastery` /
 `@deepseek-ai/dsh` 的 peer 依赖警告。这是预期现象：开发时 checkout 从自己的
@@ -742,7 +735,7 @@ MiniMax 出现之前保存的顺序仍然包含全部服务商。
 | 控制台余额 | `lib/opencode-console.js` | OpenCode 控制台令牌发现 + billing status；barrel，实体在 `lib/opencode-console/*`（constants、http、url、numeric、store、credentials、status、balance、usage） |
 | 会话修复 | `lib/opencode-session.js` | `globalThis.fetch` 包装 + `llm/stream` ALS 上下文 |
 | 浏览器 | `lib/client.js`（生成） | 手写 `window.__ModuleLoader__.load({ id, factory })` bundle：组件、设置页、i18n；由 `scripts/build-client.mjs` 按 `lib/client/index.js` 清单拼接 `lib/client/parts/*.js` 片段生成 |
-| bundle patch | `cordis.patch.yml` | 插入本插件与随包的 `dsh-element-ref` 条目 |
+| bundle patch | `cordis.patch.yml` | 插入 profile 条目 |
 | 桌面外壳 | `desktop/macos/*.swift` | AppKit 状态栏、悬浮面板、WebKit 宿主；启动并守护本地服务。`main.swift` 只放入口，其余按职责拆分（app-delegate、launch-plan、status-item、panel-window、panel-resize、web-view、token-bridge、server-process、shell-support），由 `desktop/build.mjs` 作为一个模块编译 |
 | 桌面宿主 | `desktop/server.mjs` | 回环 JSON 接口与静态面板 UI；复用服务商适配器 |
 | 桌面辅助 | `desktop/lib/*.mjs` | 路径、设置、凭据、登录项、运行时、独立用量缓存、app 专属更新器 |
@@ -761,8 +754,7 @@ base 开头时才添加 `x-opencode-session`。base 来自
 
 ## 兼容性
 
-- DSH `0.2.0-rc.2` 及以上，不设上限（包含未来的 DSH 系列）；这是随包的
-  `dsh-element-ref` 的最低要求（本插件已在 `0.2.1-rc.5` 验证）。
+- DSH `0.1.7` 及以上，不设上限（包含未来的 DSH 系列）；已在 `0.2.1-rc.5` 验证。
 - `@deepseek-ai/schemastery` `^3.18.4`（volatile 字段 / 设置页）。
 - Node.js ≥ 22（`package.json` 的 `engines`；全局 `fetch`、`AbortSignal.timeout`，测试里的 `node:sqlite` 还需要 22.5+）。
 - `dsh-opencode-go` 可选；未安装属于正常回退。

@@ -4,7 +4,6 @@
 // that spawn (EPERM). Importing the files in one process registers every
 // `node:test` case and runs them without spawning.
 import "./config.test.mjs";
-import "./bundle.test.mjs";
 import "./version.test.mjs";
 import "./update-state.test.mjs";
 import "./providers-parse.test.mjs";

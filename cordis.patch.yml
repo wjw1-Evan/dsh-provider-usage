@@ -3,11 +3,9 @@
 # `dsh plugin --profile <name> add dsh-multi-provider-usage` installs this package
 # and, because package.json declares `dsh.bundle.patch`, reconciles it into the
 # profile's `dsh.profile.bundles` layer stack automatically. This file is that
-# bundle layer: it inserts this plugin's entry with schema defaults, plus the
-# companion dsh-element-ref entry (declared in package.json dependencies, so
-# DSH binds that row to this bundle's own installation and resolves it from
-# here). User overrides live in each entry's config (Settings → Plugins →
-# Plugin configuration, or the bundle's own settings page).
+# bundle layer: it inserts the plugin entry with schema defaults; user
+# overrides live in the entry's config (Settings → Plugins → Plugin
+# configuration, or the bundle's own settings page).
 #
 # `name` MUST be the package's resolvable module specifier: the cordis loader
 # imports exactly this string from the profile directory, where the package
@@ -15,5 +13,3 @@
 - insert:
     - id: dsh-multi-provider-usage
       name: "dsh-multi-provider-usage"
-    - id: dsh-element-ref
-      name: "dsh-element-ref"
