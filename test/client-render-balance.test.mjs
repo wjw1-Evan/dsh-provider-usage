@@ -9,6 +9,8 @@ import {
 	pkg,
 	code,
 	react,
+	fakeTimers,
+	resetTimers,
 	loadExports,
 	renderWidgetData,
 	firstProviderRows,
@@ -321,11 +323,39 @@ test("a metric tooltip opens on hover and pins on click", () => {
 	assert.equal(node.props["aria-expanded"], true, "a pinned tooltip survives mouse-out");
 	assert.equal(node.props.children[1].props.className, "dpu-tip");
 
-	// Clicking again while not hovered closes it.
+	// Clicking again while not hovered closes it, once the leave delay passes.
 	node.props.onClick();
+	for (const timer of [...fakeTimers.values()]) timer.fn();
 	react.rewind();
 	node = exports.MetricTip(props);
 	assert.equal(node.props.children[1], null, "unpinning with no hover closes the popover");
+});
+
+test("a tooltip can be entered to select and copy its text", () => {
+	const exports = loadExports();
+	react.reset();
+	resetTimers();
+	const props = { className: "dpu-row-tokens", text: "workspace: acme · model: deepseek-v4-pro", children: "tokens" };
+	let node = exports.MetricTip(props);
+	node.props.onMouseEnter();
+	react.rewind();
+	node = exports.MetricTip(props);
+	const tip = node.props.children[1];
+	assert.equal(typeof tip.props.onMouseEnter, "function", "the popover itself is hoverable");
+	// Leaving the trigger schedules a close; entering the popover cancels it,
+	// so the text can be selected and copied.
+	node.props.onMouseLeave();
+	tip.props.onMouseEnter();
+	for (const timer of [...fakeTimers.values()]) timer.fn();
+	react.rewind();
+	node = exports.MetricTip(props);
+	assert.equal(node.props["aria-expanded"], true, "the popover stays while the pointer is inside it");
+	// Leaving the popover closes it after the same delay.
+	node.props.children[1].props.onMouseLeave();
+	for (const timer of [...fakeTimers.values()]) timer.fn();
+	react.rewind();
+	node = exports.MetricTip(props);
+	assert.equal(node.props["aria-expanded"], false, "the popover closes once the pointer leaves it");
 });
 
 test("the Command Code monthly tooltip adds the period and remaining credits", () => {
