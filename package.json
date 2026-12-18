@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.38.2",
+  "version": "0.39.0",
   "description": "DeepSeek balance plus OpenCode GO, Command Code, GLM Code Plan, Kimi Code and MiniMax quotas and top-up balances in one view: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
   "type": "module",
   "main": "lib/index.js",
