@@ -10,13 +10,18 @@
  *   status [--json]
  *   login on|off [--json]
  *   open
+ *   stop
+ *
+ * Exit codes: 0 success, 1 failure, 2 a usage error (unknown command, a
+ * missing argument). The message is on stderr; with --json it is a JSON
+ * object.
  */
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { APP_DISPLAY_NAME, buildDesktopApp } from "./build.mjs";
+import { APP_DISPLAY_NAME, buildDesktopApp, PACKAGE_DIR } from "./build.mjs";
 import { installDesktop, uninstallDesktop, installStatus, stopRunningApp } from "./install.mjs";
 import { disableLaunchAgent, enableLaunchAgent } from "./lib/launch-agent.mjs";
 import { appExecutablePath, appInstallPath, desktopLogPath } from "./lib/paths.mjs";
@@ -34,6 +39,7 @@ const HELP = [
 	"  dsh-provider-usage-desktop open",
 	"  dsh-provider-usage-desktop stop",
 	"  dsh-provider-usage-desktop help",
+	"  dsh-provider-usage-desktop --version",
 	"",
 	"The app lives in ~/Applications, floats above the desktop (or normal windows),",
 	"and starts at login through a per-user LaunchAgent. Provider credentials are",
@@ -100,10 +106,16 @@ function printStatus(status) {
 	lines.push(APP_DISPLAY_NAME + (status.version ? " " + status.version : ""));
 	lines.push("App:        " + status.appPath + (status.appInstalled ? "" : " (not installed)"));
 	if (status.runtime) {
-		lines.push("Server:     " + status.runtime.serverPath);
+		lines.push("Server:     " + status.runtime.serverPath + " (entry point)");
 		lines.push("Node:       " + status.runtime.nodePath + (status.runtime.nodeKind === "electron" ? " (Electron as Node)" : ""));
 	} else {
 		lines.push("Runtime:    not configured");
+	}
+	if (status.server && status.server.running) {
+		const since = status.server.startedAt ? ", since " + status.server.startedAt : "";
+		lines.push("Running:    " + status.server.url + " (pid " + status.server.pid + since + ")");
+	} else {
+		lines.push("Running:    not running");
 	}
 	lines.push("Login item: " + (status.launchAtLogin.enabled ? "enabled" : "disabled"));
 	lines.push("Settings:   " + status.configPath);
@@ -111,9 +123,22 @@ function printStatus(status) {
 	console.log(lines.join("\n"));
 }
 
+/** A command line the CLI cannot act on; exits with status 2. */
+class UsageError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "UsageError";
+	}
+}
+
 export async function main(argv) {
 	const { command, rest, flags, values } = parseArgv(argv);
 	const json = flags.has("--json");
+
+	if (flags.has("--version") || flags.has("-v")) {
+		console.log(readPackageVersion());
+		return;
+	}
 
 	if (flags.has("--help") || flags.has("-h") || command === "help") {
 		console.log(HELP);
@@ -140,7 +165,8 @@ export async function main(argv) {
 	if (command === "uninstall") {
 		const result = uninstallDesktop({ home: homedir(), purge: flags.has("--purge"), quiet: json });
 		if (json) console.log(JSON.stringify(result, null, 2));
-		else console.log("Removed " + result.appPath + (result.purged ? " and its settings" : ""));
+		else if (result.removed) console.log("Removed " + result.appPath + (result.purged ? " and its settings" : ""));
+		else console.log(result.appPath + " was not installed; removed the login item" + (result.purged ? " and the settings" : ""));
 		return;
 	}
 
@@ -160,7 +186,7 @@ export async function main(argv) {
 
 	if (command === "login") {
 		const mode = rest.find((argument) => argument === "on" || argument === "off");
-		if (mode === undefined) throw new Error("usage: dsh-provider-usage-desktop login on|off");
+		if (mode === undefined) throw new UsageError("usage: dsh-provider-usage-desktop login on|off");
 		const home = homedir();
 		const appPath = appInstallPath({ home });
 		if (mode === "on") {
@@ -208,7 +234,16 @@ export async function main(argv) {
 		return;
 	}
 
-	throw new Error("unknown command: " + command + "\n\n" + HELP);
+	throw new UsageError("unknown command: " + command + "\n\n" + HELP);
+}
+
+/** The package version, for --version. */
+function readPackageVersion() {
+	try {
+		return JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8")).version ?? "0.0.0";
+	} catch {
+		return "0.0.0";
+	}
 }
 
 // Only execute when this file IS the process entry point. A bare import (the
@@ -216,7 +251,7 @@ export async function main(argv) {
 // argv: an empty argv silently ran "install", and on non-macOS that failure
 // set process.exitCode = 1 and failed the whole test step with 0 failing
 // tests.
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const invokedDirectly = (() => {
 	try {
@@ -230,7 +265,11 @@ if (invokedDirectly) {
 	try {
 		await main(process.argv.slice(2));
 	} catch (error) {
-		console.error("[desktop] " + (error instanceof Error ? error.message : String(error)));
-		process.exitCode = 1;
+		const message = error instanceof Error ? error.message : String(error);
+		// A script that asked for JSON gets a JSON error too.
+		if (process.argv.slice(2).includes("--json")) console.error(JSON.stringify({ error: "command-failed", command: process.argv.slice(2)[0] ?? "install", message }));
+		else console.error((error instanceof UsageError ? "" : "[desktop] ") + message);
+		// 2 is the conventional status for a usage error (as in git, curl).
+		process.exitCode = error instanceof UsageError ? 2 : 1;
 	}
 }

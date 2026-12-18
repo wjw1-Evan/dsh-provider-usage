@@ -14,6 +14,7 @@ import {
 	parseVersion
 } from "../desktop/lib/update.mjs";
 import { appExecutablePath, appInstallPath, desktopHome } from "../desktop/lib/paths.mjs";
+import { isNewerVersion as hostIsNewerVersion, parseVersion as hostParseVersion } from "../lib/version.js";
 
 function tempHome() {
 	return mkdtempSync(join(tmpdir(), "dsh-desktop-update-"));
@@ -83,9 +84,105 @@ test("update versions compare without the DSH semver module", () => {
 	assert.equal(isNewerVersion("0.18.0", "0.17.9"), true);
 	assert.equal(isNewerVersion("0.17.0", "0.17.0"), false);
 	assert.equal(isNewerVersion("0.16.9", "0.17.0"), false);
+	// One semver implementation for both surfaces: the updater takes the host's.
+	assert.equal(parseVersion, hostParseVersion);
+	assert.equal(isNewerVersion, hostIsNewerVersion);
 	assert.equal(isUpdateVersion("0.18.0"), true);
 	assert.equal(isUpdateVersion("0.18.0-beta.1"), true);
+	assert.equal(isUpdateVersion("0.18.0+build.7"), true, "build metadata is valid semver and npm accepts it");
 	assert.equal(isUpdateVersion("0.18"), false);
+	assert.equal(isUpdateVersion("0.18.0 "), true, "surrounding space is trimmed");
+	assert.equal(isUpdateVersion("v0.18.0"), false);
+});
+
+test("a pre-release on the registry is not offered to a stable install", async () => {
+	const stable = createService({ fetchImpl: async () => metadataResponse("0.19.0-rc.1") });
+	const result = await stable.service.check(false);
+	assert.equal(result.prerelease, true);
+	assert.equal(result.available, false, "0.19.0-rc.1 is newer than 0.17.0 but a stable install skips it");
+	assert.equal(result.latest, "0.19.0-rc.1", "the version is still reported, for the diagnostics");
+	rmSync(stable.home, { recursive: true, force: true });
+
+	// A pre-release install (a tester) is kept on the pre-release track.
+	const testerHome = tempHome();
+	const testerApp = installFakeApp(testerHome, "0.19.0-rc.1");
+	const tester = createUpdateService({
+		home: testerHome,
+		env: {},
+		version: "0.19.0-rc.1",
+		appPath: testerApp,
+		runtime: null,
+		platform: "darwin",
+		buildTools: () => true,
+		loginEnabled: true,
+		fetchImpl: async () => metadataResponse("0.19.0-rc.2")
+	});
+	const tracked = await tester.check(false);
+	assert.equal(tracked.prerelease, true);
+	assert.equal(tracked.available, true, "the next pre-release is offered to a pre-release install");
+	rmSync(testerHome, { recursive: true, force: true });
+
+	// Build metadata on the registry must not break the check.
+	const built = createService({ fetchImpl: async () => metadataResponse("0.18.0+build.5") });
+	const withBuild = await built.service.check(false);
+	assert.equal(withBuild.error, null);
+	rmSync(built.home, { recursive: true, force: true });
+});
+
+test("isStale tells the server when a long-lived panel should check again", async () => {
+	let calls = 0;
+	let now = 3_000_000;
+	const { service, home } = createService({
+		now: () => now,
+		fetchImpl: async () => {
+			calls += 1;
+			return metadataResponse("0.18.0");
+		}
+	});
+	assert.equal(service.isStale(), true, "nothing checked yet");
+	await service.check(false);
+	assert.equal(service.isStale(), false);
+	now += 23 * 60 * 60 * 1000;
+	assert.equal(service.isStale(), false, "a success is trusted for a day");
+	now += 60 * 60 * 1000;
+	assert.equal(service.isStale(), true);
+	await service.check(false);
+	assert.equal(calls, 2);
+	rmSync(home, { recursive: true, force: true });
+});
+
+test("a failed update is reported once; the retry (a forced check) starts a fresh attempt and counts it", async () => {
+	let spawned = 0;
+	const { service, home } = createService({
+		spawnImpl: () => { spawned += 1; return fakeChild(); }
+	});
+	await service.check(false);
+	await service.apply("0.18.0");
+	// The runner failed (download, build, start): it records the failure and
+	// the previous app is reopened. This service is what that app runs.
+	const failedAt = new Date().toISOString();
+	writeFileSync(service.stateFile, JSON.stringify({ phase: "failed", version: "0.18.0", attempts: 1, startedAt: failedAt, updatedAt: failedAt, finishedAt: failedAt, message: "tarball integrity check failed" }));
+
+	// At launch the badge shows the failure and nothing is started again.
+	const launch = await service.check(false);
+	assert.equal(launch.available, true);
+	const shown = service.status();
+	assert.equal(shown.job.phase, "failed");
+	assert.equal(shown.job.message, "tarball integrity check failed");
+	assert.equal(shown.job.attempts, 1);
+
+	// The user clicks the badge: the UI sends a forced check, which
+	// acknowledges the failure, and then applies.
+	const retry = await service.check(true);
+	assert.equal(retry.available, true);
+	assert.equal(service.status().job, null, "the old failure no longer answers for the retry");
+	const second = await service.apply("0.18.0");
+	assert.equal(second.ok, true);
+	assert.equal(spawned, 2, "a second runner was started");
+	const journal = JSON.parse(readFileSync(service.stateFile, "utf8"));
+	assert.equal(journal.phase, "starting");
+	assert.equal(journal.attempts, 2, "the second attempt for the same version is counted");
+	rmSync(home, { recursive: true, force: true });
 });
 
 test("the update check caches success and failure and reports availability", async () => {

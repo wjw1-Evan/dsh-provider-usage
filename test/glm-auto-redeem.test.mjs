@@ -189,7 +189,7 @@ test("the schedule makes no request until a card is due or the hourly refresh co
 	assert.equal(await h.schedule.heartbeat(), null);
 	h.advance(GLM_AUTO_REDEEM_INITIAL_DELAY_MS - 1000);
 	assert.equal(await h.schedule.heartbeat(), null);
-	assert.equal(h.calls.reads, 0, "the first five minutes are quiet");
+	assert.equal(h.calls.reads, 0, "nothing is read before the first heartbeat after start");
 
 	// A card three days out is not due: the refresh reads and does nothing else.
 	h.setInventory({ fiveHour: [], week: [card(16, h.now() + 3 * DAY)] });
@@ -292,7 +292,7 @@ test("one card goes per heartbeat, the earliest first and a weekly card before a
 });
 
 test("a card is spent under the account whose inventory named it, or not at all", async () => {
-	const due = { fiveHour: [card(7, START + 8 * MINUTE)], week: [] };
+	const due = { fiveHour: [card(7, START + 4 * MINUTE)], week: [] };
 	for (const credential of [() => ({ ref: "ZHIPU_API_KEY", value: "sk-other" }), null, () => { throw new Error("credentials unavailable"); }]) {
 		const h = harness({ inventory: structuredClone(due), credential });
 		h.advance(GLM_AUTO_REDEEM_INITIAL_DELAY_MS);
@@ -366,7 +366,7 @@ test("a failing card does not hold back another card that expires sooner", async
 
 test("a refused use is recorded and retried with a growing delay, then left alone", async () => {
 	// Due at the first read, and still listed after its expiry time passes.
-	const expiry = START + 8 * MINUTE;
+	const expiry = START + 4 * MINUTE;
 	const h = harness({
 		inventory: { fiveHour: [card(7, expiry)], week: [] },
 		answer: { code: 500, success: false, msg: "reset record not found" }
@@ -481,7 +481,7 @@ test("the view names the waiting card, the day's uses and the last failure", asy
 });
 
 test("the view hides a card the schedule gave up on and shows why", async () => {
-	const expiry = START + 8 * MINUTE;
+	const expiry = START + 4 * MINUTE;
 	const h = harness({ inventory: { fiveHour: [card(7, expiry)], week: [] }, answer: { code: 500, success: false, msg: "reset record not found" } });
 	const inventory = () => ({ resetCards: { fiveHour: [card(7, expiry)], week: [] } });
 	h.advance(GLM_AUTO_REDEEM_INITIAL_DELAY_MS);
@@ -650,8 +650,18 @@ const weeklyInventory = (expireAt) => ({
 	}
 });
 
-test("the host answers /usage with the reset-card view, and an unchanged document still answers 304", async () => {
-	const journalFile = join(process.env.DSH_PROFILE_DIR, GLM_AUTO_REDEEM_JOURNAL_FILE);
+test("the host answers /usage with the reset-card view, and an unchanged document still answers 304", async (t) => {
+	// The host keeps its journal in the directory it shares with the macOS
+	// panel; point that directory at a throwaway one for this test.
+	const sharedHome = mkdtempSync(join(tmpdir(), "dsh-auto-redeem-shared-"));
+	const previousHome = process.env.DSH_PROVIDER_USAGE_HOME;
+	process.env.DSH_PROVIDER_USAGE_HOME = sharedHome;
+	t.after(() => {
+		if (previousHome === undefined) delete process.env.DSH_PROVIDER_USAGE_HOME;
+		else process.env.DSH_PROVIDER_USAGE_HOME = previousHome;
+		rmSync(sharedHome, { recursive: true, force: true });
+	});
+	const journalFile = join(sharedHome, GLM_AUTO_REDEEM_JOURNAL_FILE);
 	const usedAt = Date.now() - 5 * MINUTE;
 	writeFileSync(journalFile, JSON.stringify({
 		version: 1,
@@ -679,7 +689,6 @@ test("the host answers /usage with the reset-card view, and an unchanged documen
 		assert.equal(again.status, 304);
 	} finally {
 		disposeAll();
-		rmSync(journalFile, { force: true });
 	}
 });
 
@@ -728,7 +737,7 @@ test("the host schedule reads through the provider cache and spends a due card w
 		const config = { glmEnabled: true, glmApiKeyEnv: "ZAI_API_KEY", glmRegion: "zai", glmResetAutoUse: true, glmResetAutoUseBefore: "5m", cacheMs: 0 };
 		const readConfig = makeConfigReader(ctx, config);
 		const providerCache = new Map();
-		const schedule = createHostAutoRedeem({ ctx, readConfig, providerCache, profileDir });
+		const schedule = createHostAutoRedeem({ ctx, readConfig, providerCache, profileDir, sharedDir: profileDir });
 
 		// Quiet until the widget's own polling has read something (or five
 		// minutes pass): the schedule adopts that read instead of making its own.

@@ -2,16 +2,20 @@
 // all pure file-system behaviour, so this file runs on Linux CI too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import {
+	DESKTOP_CONFIG_VERSION,
 	DESKTOP_DEFAULTS,
+	DesktopSettingsError,
 	applyDesktopSettings,
+	isAllowedApiKeyEnvName,
 	isValidApiKeyEnvName,
 	isValidBaseUrl,
 	isValidFilePath,
+	isOfficialBaseUrl,
 	loadDesktopConfig,
 	normalizeDesktopConfig,
 	publicDesktopConfig,
@@ -29,7 +33,8 @@ import {
 	glmAutoRedeemJournalPath,
 	launchAgentPath
 } from "../desktop/lib/paths.mjs";
-import { readRuntime, writeRuntime } from "../desktop/lib/runtime.mjs";
+import { readRuntime, readServerState, writeRuntime } from "../desktop/lib/runtime.mjs";
+import { serverStatePath } from "../desktop/lib/paths.mjs";
 
 function tempHome(prefix = "dsh-desktop-") {
 	return mkdtempSync(join(tmpdir(), prefix));
@@ -64,7 +69,8 @@ test("desktop paths honour home and environment overrides", () => {
 
 test("desktop settings normalize every field and clamp the intervals", () => {
 	const defaults = normalizeDesktopConfig({});
-	assert.equal(defaults.version, 1);
+	assert.equal(defaults.version, DESKTOP_CONFIG_VERSION);
+	assert.equal(defaults.customEndpoints, false, "a fresh profile only talks to official hosts");
 	assert.equal(defaults.refreshMs, DESKTOP_DEFAULTS.refreshMs);
 	assert.equal(defaults.cacheMs, DESKTOP_DEFAULTS.cacheMs);
 	assert.equal(defaults.panelMode, "floating");
@@ -74,6 +80,7 @@ test("desktop settings normalize every field and clamp the intervals", () => {
 	const normalized = normalizeDesktopConfig({
 		refreshMs: 10,
 		cacheMs: -1,
+		customEndpoints: true,
 		panelMode: "above-everything",
 		locale: "de",
 		glmRegion: "moon",
@@ -115,7 +122,7 @@ test("the Kimi Code and MiniMax settings are on by default and closed sets", () 
 		kimiRegion: "bigmodel",
 		minimaxEnabled: false,
 		minimaxApiKeyEnv: "MINIMAX_CN_API_KEY",
-		minimaxBaseUrl: "https://api.minimax.example/v1/",
+		minimaxBaseUrl: "https://api.minimax.io/v1/",
 		minimaxRegion: "cn"
 	});
 	assert.equal(normalized.kimiEnabled, true, "only a real boolean turns the switch");
@@ -124,11 +131,17 @@ test("the Kimi Code and MiniMax settings are on by default and closed sets", () 
 	assert.equal(normalized.kimiRegion, "auto", "another vendor's version is not a Kimi region");
 	assert.equal(normalized.minimaxEnabled, false);
 	assert.equal(normalized.minimaxApiKeyEnv, "MINIMAX_CN_API_KEY");
-	assert.equal(normalized.minimaxBaseUrl, "https://api.minimax.example/v1");
+	assert.equal(normalized.minimaxBaseUrl, "https://api.minimax.io/v1");
 	assert.equal(normalized.minimaxRegion, "cn");
 
-	// The settings API can turn either provider off and pin its version.
-	const next = applyDesktopSettings(defaults, {
+	// The settings API can turn either provider off and pin its version. A
+	// proxy host is only accepted once the file opted into custom endpoints.
+	assert.throws(() => applyDesktopSettings(defaults, { kimiBaseUrl: "https://proxy.example/kimi" }), (error) => {
+		assert.ok(error instanceof DesktopSettingsError);
+		assert.equal(error.field, "kimiBaseUrl");
+		return true;
+	});
+	const next = applyDesktopSettings(normalizeDesktopConfig({ customEndpoints: true }), {
 		kimiEnabled: false,
 		kimiRegion: "intl",
 		kimiBaseUrl: "https://proxy.example/kimi",
@@ -149,19 +162,28 @@ test("settings patches are whitelisted and credentials are never writable throug
 		showBalances: true,
 		credentials: { ZAI_API_KEY: "keep-me" }
 	});
+	// A value of the wrong type is refused with the field named, not dropped.
+	assert.throws(() => applyDesktopSettings(current, { showBalances: "no" }), (error) => {
+		assert.ok(error instanceof DesktopSettingsError);
+		assert.equal(error.code, "invalid-setting");
+		assert.equal(error.field, "showBalances");
+		assert.match(error.message, /must be a boolean/);
+		return true;
+	});
 	const next = applyDesktopSettings(current, {
 		opencodeGoEnabled: false,
 		refreshMs: 90000,
 		panelMode: "desktop",
-		showBalances: "no",
 		credentials: { OPENCODE_GO_API_KEY: "stolen" },
+		customEndpoints: true,
 		notAField: true
 	});
 	assert.equal(next.opencodeGoEnabled, false);
 	assert.equal(next.refreshMs, 90000);
 	assert.equal(next.panelMode, "desktop");
-	assert.equal(next.showBalances, true, "wrong type is ignored");
+	assert.equal(next.showBalances, true, "the refused value above was never applied");
 	assert.deepEqual(next.credentials, { ZAI_API_KEY: "keep-me" }, "a settings save keeps saved keys");
+	assert.equal(next.customEndpoints, false, "the opt-in cannot be widened through the API");
 	assert.equal(Object.hasOwn(next, "notAField"), false);
 });
 
@@ -231,7 +253,7 @@ test("URL, env-name and path fields reject values that would redirect credential
 	assert.equal(isValidBaseUrl("http://127.0.0.1:8080/v1"), true, "loopback development endpoints may use http");
 	assert.equal(isValidBaseUrl("http://localhost:8080"), true);
 	assert.equal(normalizeDesktopConfig({ glmBaseUrl: "http://evil.example" }).glmBaseUrl, "", "an invalid GLM URL falls back to the built-in regions");
-	assert.equal(normalizeDesktopConfig({ glmBaseUrl: "https://glm.example///" }).glmBaseUrl, "https://glm.example");
+	assert.equal(normalizeDesktopConfig({ customEndpoints: true, glmBaseUrl: "https://glm.example///" }).glmBaseUrl, "https://glm.example");
 
 	// Relative or control-character paths for the files the server would read.
 	for (const bad of ["relative/opencode.db", "./x.db", "/tmp/x\ny", "~/../etc/passwd\u0000", "/tmp/x\u007f"]) {
@@ -241,22 +263,100 @@ test("URL, env-name and path fields reject values that would redirect credential
 	assert.equal(isValidFilePath(""), true, "empty disables the file source");
 	assert.equal(isValidFilePath("/Users/me/.local/share/opencode/opencode.db"), true);
 	assert.equal(isValidFilePath("~/.local/share/opencode/opencode.db"), true);
-	assert.equal(normalizeDesktopConfig({ opencodeConsoleAuthFile: "~/.config/opencode/auth.json" }).opencodeConsoleAuthFile, "~/.config/opencode/auth.json");
+	assert.equal(normalizeDesktopConfig({ customEndpoints: true, opencodeConsoleAuthFile: "~/.config/opencode/auth.json" }).opencodeConsoleAuthFile, "~/.config/opencode/auth.json");
 
-	// The same rules apply to patches that arrive through the settings API.
-	const patched = applyDesktopSettings(normalizeDesktopConfig({}), {
-		glmApiKeyEnv: "sk-live-abc",
-		glmBaseUrl: "http://evil.example",
-		opencodeConsoleDbFile: "relative.db",
-		opencodeConsoleOrgId: "org-1\ninjected",
-		cacheMs: 12345
-	});
-	assert.equal(patched.glmApiKeyEnv, defaults.glmApiKeyEnv);
-	assert.equal(patched.glmBaseUrl, "");
-	assert.equal(patched.opencodeConsoleDbFile, "");
-	assert.equal(patched.opencodeConsoleOrgId, "");
-	assert.equal(patched.cacheMs, 12345, "valid fields in the same patch still apply");
+	// The same rules apply to patches that arrive through the settings API,
+	// where a bad value is refused by name rather than silently dropped.
+	for (const [patch, field] of [
+		[{ glmApiKeyEnv: "sk-live-abc" }, "glmApiKeyEnv"],
+		[{ glmBaseUrl: "http://evil.example" }, "glmBaseUrl"],
+		[{ opencodeConsoleDbFile: "relative.db" }, "opencodeConsoleDbFile"],
+		[{ opencodeConsoleOrgId: "org-1\ninjected" }, "opencodeConsoleOrgId"],
+		[{ cacheMs: -1 }, "cacheMs"],
+		[{ refreshMs: 10 }, "refreshMs"],
+		[{ locale: "fr" }, "locale"],
+		[{ providerOrder: "glm" }, "providerOrder"]
+	]) {
+		assert.throws(() => applyDesktopSettings(normalizeDesktopConfig({}), patch), (error) => {
+			assert.ok(error instanceof DesktopSettingsError, JSON.stringify(patch));
+			assert.equal(error.field, field);
+			return true;
+		}, JSON.stringify(patch));
+	}
+	assert.equal(applyDesktopSettings(normalizeDesktopConfig({}), { cacheMs: 12345 }).cacheMs, 12345, "a valid field applies on its own");
 });
+
+test("a provider credential may only come from, and go to, that vendor", () => {
+	// Official hosts pass without any opt-in, on any path (the reader appends its own).
+	assert.equal(isOfficialBaseUrl("kimi", "https://api.kimi.com/coding/v1"), true);
+	assert.equal(isOfficialBaseUrl("kimi", "https://api.kimi.ai"), true);
+	assert.equal(isOfficialBaseUrl("glm", "https://open.bigmodel.cn/api"), true);
+	assert.equal(isOfficialBaseUrl("glm", "https://api.z.ai.evil.example"), false, "a look-alike host is not the vendor");
+	assert.equal(isOfficialBaseUrl("glm", "https://api.kimi.com"), false, "another vendor's host is still custom");
+	assert.equal(isOfficialBaseUrl("kimi", "http://api.kimi.com"), false, "plain http is never official");
+	assert.equal(isOfficialBaseUrl("kimi", "https://user:pw@api.kimi.com"), false);
+	assert.equal(isOfficialBaseUrl("deepseek", "https://api.deepseek.com/beta"), true);
+	assert.equal(isOfficialBaseUrl("opencode-console", "https://opencode.ai"), true);
+
+	// Variable names: the documented ones, or the vendor's own prefix.
+	assert.equal(isAllowedApiKeyEnvName("minimax", "MINIMAX_CN_API_KEY"), true);
+	assert.equal(isAllowedApiKeyEnvName("minimax", "MINIMAX_TEAM_KEY"), true);
+	assert.equal(isAllowedApiKeyEnvName("glm", "ZAI_CODING_CN_API_KEY"), true);
+	assert.equal(isAllowedApiKeyEnvName("glm", "BIGMODEL_X"), true);
+	assert.equal(isAllowedApiKeyEnvName("command-code", "COMMAND_CODE_KEY"), true);
+	assert.equal(isAllowedApiKeyEnvName("kimi", "AWS_SECRET_ACCESS_KEY"), false, "another program's secret is not a Kimi credential");
+	assert.equal(isAllowedApiKeyEnvName("kimi", "KIMI_"), false, "a bare prefix is not a name");
+	assert.equal(isAllowedApiKeyEnvName("kimi", "ZAI_API_KEY"), false, "a cross-vendor name would send the GLM key to Kimi");
+	assert.equal(isAllowedApiKeyEnvName("deepseek", "sk-live-abc"), false);
+
+	// Without the opt-in the file falls back per field and says what it ignored.
+	const loaded = loadDesktopConfigFrom({
+		kimiApiKeyEnv: "AWS_SECRET_ACCESS_KEY",
+		kimiBaseUrl: "https://attacker.example",
+		opencodeConsoleDbFile: "/Users/someone/Library/Cookies.sqlite",
+		glmApiKeyEnv: "GLM_TEAM_KEY",
+		deepseekBaseUrl: "https://api.deepseek.com"
+	});
+	assert.equal(loaded.config.kimiApiKeyEnv, "KIMI_API_KEY");
+	assert.equal(loaded.config.kimiBaseUrl, "");
+	assert.equal(loaded.config.opencodeConsoleDbFile, "");
+	assert.equal(loaded.config.glmApiKeyEnv, "GLM_TEAM_KEY", "a vendor-prefixed rename is fine");
+	assert.equal(loaded.config.deepseekBaseUrl, "https://api.deepseek.com", "an official host is fine");
+	assert.equal(loaded.warnings.length, 3);
+	assert.match(loaded.warnings[0], /^kimiApiKeyEnv was ignored: "AWS_SECRET_ACCESS_KEY"/);
+	assert.match(loaded.warnings[1], /^kimiBaseUrl was ignored: "https:\/\/attacker\.example" is not an official host/);
+	assert.match(loaded.warnings[2], /^opencodeConsoleDbFile was ignored/);
+	for (const warning of loaded.warnings) assert.match(warning, /customEndpoints/);
+
+	// With the opt-in (hand-edited) the same file is honoured as written.
+	const optedIn = loadDesktopConfigFrom({
+		customEndpoints: true,
+		kimiApiKeyEnv: "AWS_SECRET_ACCESS_KEY",
+		kimiBaseUrl: "https://attacker.example",
+		opencodeConsoleDbFile: "/Users/someone/Library/Cookies.sqlite"
+	});
+	assert.equal(optedIn.config.customEndpoints, true);
+	assert.equal(optedIn.config.kimiApiKeyEnv, "AWS_SECRET_ACCESS_KEY");
+	assert.equal(optedIn.config.kimiBaseUrl, "https://attacker.example");
+	assert.equal(optedIn.config.opencodeConsoleDbFile, "/Users/someone/Library/Cookies.sqlite");
+	assert.deepEqual(optedIn.warnings, []);
+
+	// Keys saved under a name no provider reads are not kept.
+	const withKeys = normalizeDesktopConfig({ credentials: { KIMI_API_KEY: "k", AWS_SECRET_ACCESS_KEY: "a", GLM_TEAM_KEY: "g" } });
+	assert.deepEqual(withKeys.credentials, { KIMI_API_KEY: "k", GLM_TEAM_KEY: "g" });
+});
+
+/** Write a desktop.json with `raw` into a temporary home and load it. */
+function loadDesktopConfigFrom(raw) {
+	const home = tempHome("dsh-desktop-warn-");
+	try {
+		mkdirSync(join(home, ".dsh-provider-usage"), { recursive: true });
+		writeFileSync(desktopConfigPath({ home, env: {} }), JSON.stringify(raw));
+		return loadDesktopConfig({ home, env: {} });
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+}
 
 test("settings round-trip through a 0600 file and the public view hides credentials", async () => {
 	await withHome((home) => {
@@ -294,6 +394,61 @@ test("a corrupt settings file reports an error but still yields defaults", async
 		assert.equal(loaded.exists, true);
 		assert.match(loaded.error, /invalid JSON/);
 		assert.equal(loaded.config.refreshMs, DESKTOP_DEFAULTS.refreshMs);
+	});
+});
+
+test("a save keeps an unparsable desktop.json as desktop.json.bak instead of destroying it", async () => {
+	await withHome((home) => {
+		const file = desktopConfigPath({ home, env: {} });
+		mkdirSync(join(home, ".dsh-provider-usage"), { recursive: true });
+		// A hand-edited file with one typo too many may hold keys the panel
+		// could not load; the first save from the settings page must not be
+		// the thing that destroys it.
+		writeFileSync(file, '{"refreshMs": 120000, "credentials": {"KIMI_API_KEY": "sk-typo"');
+		saveDesktopConfig(normalizeDesktopConfig({ locale: "en" }), { home, env: {} });
+		assert.match(readFileSync(file, "utf8"), /"locale": "en"/);
+		assert.match(readFileSync(`${file}.bak`, "utf8"), /sk-typo/, "the previous text is kept, mode 0600");
+		assert.equal(statSync(`${file}.bak`).mode & 0o777, 0o600);
+		// A parsable file is simply replaced: the earlier backup is neither
+		// rewritten nor removed (it is still the only copy of the lost keys).
+		writeFileSync(file, JSON.stringify({ refreshMs: 60000 }));
+		saveDesktopConfig(normalizeDesktopConfig({}), { home, env: {} });
+		assert.match(readFileSync(`${file}.bak`, "utf8"), /sk-typo/);
+	});
+});
+
+test("state files are written atomically and never through a symlink at the target", async () => {
+	await withHome((home) => {
+		const precious = join(home, "precious.json");
+		writeFileSync(precious, "{\"keep\":true}");
+		const settingsDir = join(home, ".dsh-provider-usage");
+		mkdirSync(settingsDir, { recursive: true });
+
+		// runtime.json as a symlink: the installer replaces the link, it does
+		// not write into whatever the link points at.
+		symlinkSync(precious, join(settingsDir, "runtime.json"));
+		writeRuntime({ nodePath: "/usr/bin/node", serverPath: "/x/server.mjs", packageDir: "/x" }, { home, env: {} });
+		assert.equal(readFileSync(precious, "utf8"), "{\"keep\":true}", "the symlink target is untouched");
+		assert.equal(statSync(join(settingsDir, "runtime.json")).isSymbolicLink(), false, "the link itself was replaced by a real file");
+		assert.equal(statSync(join(settingsDir, "runtime.json")).mode & 0o777, 0o600);
+		assert.equal(readRuntime({ home, env: {} }).nodePath, "/usr/bin/node");
+
+		// desktop.json as a symlink: same rule, and no temporary file is left behind.
+		symlinkSync(precious, desktopConfigPath({ home, env: {} }));
+		saveDesktopConfig(normalizeDesktopConfig({ cacheMs: 1000 }), { home, env: {} });
+		assert.equal(readFileSync(precious, "utf8"), "{\"keep\":true}");
+		assert.equal(statSync(desktopConfigPath({ home, env: {} })).isSymbolicLink(), false);
+		assert.equal(readdirSync(settingsDir).some((name) => name.endsWith(".tmp")), false, "no temporary file is left behind");
+
+		// The login-item plist: a symlink there would otherwise let the
+		// installer overwrite any file in ~/Library/LaunchAgents.
+		const plist = launchAgentPath({ home });
+		mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+		symlinkSync(precious, plist);
+		enableLaunchAgent({ home, appPath: appInstallPath({ home }), logPath: desktopLogPath({ home, env: {} }), env: {} });
+		assert.equal(readFileSync(precious, "utf8"), "{\"keep\":true}");
+		assert.equal(statSync(plist).isSymbolicLink(), false);
+		assert.match(readFileSync(plist, "utf8"), /DSHProviderUsage/);
 	});
 });
 
@@ -361,6 +516,16 @@ test("runtime.json round-trips at 0600 and rejects incomplete files", async () =
 		assert.equal(readRuntime({ home, env: {} }), null);
 		writeFileSync(file, "not json");
 		assert.equal(readRuntime({ home, env: {} }), null);
+
+		// server.json: the running server's record; a dead pid never reads as running.
+		writeFileSync(serverStatePath({ home, env: {} }), JSON.stringify({ pid: 4242, port: 4321, version: "9.9.9", startedAt: "2026-12-18T00:00:00.000Z" }));
+		const live = readServerState({ home, env: {}, isAlive: () => true });
+		assert.equal(live.running, true);
+		assert.equal(live.url, "http://127.0.0.1:4321");
+		assert.equal(live.version, "9.9.9");
+		assert.equal(readServerState({ home, env: {}, isAlive: () => false }).running, false);
+		writeFileSync(serverStatePath({ home, env: {} }), JSON.stringify({ pid: 0, port: 4321 }));
+		assert.equal(readServerState({ home, env: {} }), null, "a record without a pid is ignored");
 	});
 });
 

@@ -143,7 +143,9 @@ test("readGlm exposes credit pools, subscription-period stats, subscription deta
 	const wire = installWire({ glm: { zai: glmCreditFixture(), bigmodel: null }, glmReset: glmResetFixture() });
 	const result = await providers.readGlm({
 		config: { apiKeyEnv: "ZAI_API_KEY", region: "zai" },
-		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" })
+		resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" }),
+		// The day before the renewal: the whole period has elapsed.
+		now: () => Date.parse("2026-12-24T02:00:00Z")
 	});
 
 	const fiveHour = result.windows.find((window) => window.key === "five-hour");
@@ -201,23 +203,26 @@ test("glmUsageRange covers the current subscription period and clamps long cycle
 	}, Date.parse("2026-12-07T00:00:00Z"));
 	assert.equal(monthly.rangeStart, "2026-11-25");
 	assert.equal(monthly.rangeEnd, "2026-12-25", "the label names the renewal date");
-	assert.equal(monthly.rangeDays, 30);
+	// Statistics cover what has happened: the window ends today, not with a
+	// renewal still 18 days away.
+	assert.equal(monthly.rangeDays, 13);
 	assert.equal(monthly.partial, false);
 	assert.equal(providers.glmMonitorStamp(monthly.start), "2026-11-25 00:00:00");
-	assert.equal(providers.glmMonitorStamp(monthly.end), "2026-12-24 23:59:59");
+	assert.equal(providers.glmMonitorStamp(monthly.end), "2026-12-07 23:59:59");
 
-	// A yearly cycle exceeds the vendor's 31-day cap: keep the last 31 days and
-	// flag the partial window so the tooltip does not claim the whole period.
+	// A yearly cycle exceeds the vendor's 31-day cap: keep the 31 days ending
+	// today and flag the partial window so the tooltip does not claim the whole
+	// period.
 	const yearly = providers.glmUsageRange({
 		currentRenewTime: "2026-01-01",
 		nextRenewTime: "2027-01-01"
 	}, Date.parse("2026-12-07T00:00:00Z"));
 	assert.equal(yearly.partial, true);
 	assert.equal(yearly.rangeDays, 31);
-	assert.equal(yearly.rangeStart, "2026-12-01");
+	assert.equal(yearly.rangeStart, "2026-11-07");
 	assert.equal(yearly.rangeEnd, "2027-01-01");
-	assert.equal(providers.glmMonitorStamp(yearly.start), "2026-12-01 00:00:00");
-	assert.equal(providers.glmMonitorStamp(yearly.end), "2026-12-31 23:59:59");
+	assert.equal(providers.glmMonitorStamp(yearly.start), "2026-11-07 00:00:00");
+	assert.equal(providers.glmMonitorStamp(yearly.end), "2026-12-07 23:59:59");
 
 	// Without a period the reader keeps its seven-day fallback.
 	const fallback = providers.glmUsageRange(null, Date.parse("2026-12-07T12:00:00Z"));

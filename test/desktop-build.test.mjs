@@ -85,6 +85,55 @@ test("the desktop bundle copies every shared provider module", () => {
 	}
 });
 
+test("every module the server's import closure reaches is on a copy list", () => {
+	const source = readFileSync(new URL("../desktop/build.mjs", import.meta.url), "utf8");
+	const listAfter = (anchor) => {
+		const start = source.indexOf(anchor);
+		assert.notEqual(start, -1, `copy list "${anchor}" not found`);
+		const open = source.indexOf("[", start);
+		return source.slice(open + 1, source.indexOf("]", open)).match(/"([^"]+)"/g).map((name) => name.replace(/"/g, ""));
+	};
+	const copied = new Set([
+		...listAfter('for (const name of ["atomic-write.mjs"').map((name) => "desktop/lib/" + name),
+		...listAfter('for (const name of ["providers.js"').map((name) => "lib/" + name),
+		...listAfter('mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });').map((name) => "lib/providers/" + name),
+		...listAfter('mkdirSync(join(resourceDir, "lib", "providers", "glm"), { recursive: true });').map((name) => "lib/providers/glm/" + name),
+		...listAfter('mkdirSync(join(resourceDir, "lib", "opencode-console"), { recursive: true });').map((name) => "lib/opencode-console/" + name)
+	]);
+	assert.ok(copied.has("lib/version.js"), "the updater imports lib/version.js");
+	assert.ok(copied.has("desktop/lib/atomic-write.mjs"), "the server, config, runtime and login-item writes use atomic-write.mjs");
+
+	// Walk relative imports from the bundled roots; nothing reached may be
+	// missing from the lists, or the installed app would fail on import.
+	const seen = new Set();
+	const queue = ["desktop/server.mjs", ...[...copied].filter((name) => name.startsWith("desktop/lib/"))];
+	while (queue.length > 0) {
+		const file = queue.pop();
+		if (seen.has(file)) continue;
+		seen.add(file);
+		const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+		for (const match of text.matchAll(/(?:from\s+|import\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g)) {
+			const target = normalizePath(file, match[1]);
+			if (target.startsWith("lib/") || target.startsWith("desktop/")) {
+				assert.ok(copied.has(target), `${file} imports ${target}, which is not copied into the bundle`);
+				queue.push(target);
+			}
+		}
+	}
+	assert.ok(seen.has("lib/version.js") && seen.has("desktop/lib/atomic-write.mjs"), "the walk actually reached the new modules");
+});
+
+/** Resolve a relative specifier against its importing file, as a POSIX path from the package root. */
+function normalizePath(from, specifier) {
+	const parts = from.split("/").slice(0, -1);
+	for (const segment of specifier.split("/")) {
+		if (segment === ".") continue;
+		if (segment === "..") parts.pop();
+		else parts.push(segment);
+	}
+	return parts.join("/");
+}
+
 test("appIconSource uses edge-to-edge artwork on macOS 26 and later only", () => {
 	assert.equal(appIconSource("/repo", 15).endsWith("/desktop/macos/" + APP_ICON_CLASSIC), true);
 	assert.equal(appIconSource("/repo", 26).endsWith("/desktop/macos/" + APP_ICON_MODERN), true);
@@ -171,4 +220,19 @@ test("the build CLI exits non-zero with a clear message for a bad --output", () 
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /^\[desktop:build\] refusing output \/: /);
 	assert.equal(result.stdout, "");
+});
+
+test("the build CLI still runs when it is launched through a symlinked path", () => {
+	// macOS /tmp and symlinked checkouts hand argv[1] its symlinks while the
+	// module has its real path; comparing the two literally made `node
+	// <link>/desktop/build.mjs` exit 0 without building anything.
+	const dir = mkdtempSync(join(tmpdir(), "dsh-desktop-build-link-"));
+	try {
+		symlinkSync(PACKAGE_DIR, join(dir, "link"));
+		const result = spawnSync(process.execPath, [join(dir, "link", "desktop", "build.mjs"), "--output", "/"], { encoding: "utf8" });
+		assert.notEqual(result.status, 0, "the entry check must recognise the launch");
+		assert.match(result.stderr, /^\[desktop:build\] refusing output \/: /);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

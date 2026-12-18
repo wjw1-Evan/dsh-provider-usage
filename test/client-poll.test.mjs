@@ -22,13 +22,13 @@ import {
 	findRetryControl,
 } from "./support/client-runtime.mjs";
 
-test("a failed read recovers when the next poll is answered with 304", async () => {
+test("a failed read keeps the last document under the cached badge until the host answers again", async () => {
 	const engine = createHookEngine();
 	const exports = loadExportsWith(engine);
 	resetTimers();
 	const net = installFetch([
 		{ status: 200, etag: '"v1"', body: usageBody() },
-		{ throw: "upstream hiccup" },
+		{ throw: "host restarting" },
 		{ status: 304, etag: '"v1"' },
 		{ status: 200, etag: '"v1"', body: usageBody() }
 	]);
@@ -36,45 +36,56 @@ test("a failed read recovers when the next poll is answered with 304", async () 
 		await engine.mount(exports.Widget, { wide: true, t: (key) => key });
 		assert.notEqual(engine.peek(0), null, "the first document renders");
 		assert.equal(net.requests[0].init.headers, undefined, "the first read carries no validator");
+		assert.equal(engine.peek(8), false, "a fresh document is not marked cached");
 
-		// A poll tick fails: the panel drops to the error line.
+		// A poll tick fails while a document is on screen: the cards stay, the
+		// error line goes beneath them and the cached badge explains why — the
+		// settings page keeps its snapshot the same way, and a restarting host
+		// no longer blanks the widget.
 		await fireTimer(engine, timersWithDelay(30_000)[0]);
-		assert.equal(engine.peek(0), null, "a failed read clears the document");
-		assert.equal(typeof engine.peek(1), "string", "a failed read surfaces the error");
+		assert.notEqual(engine.peek(0), null, "a failed read keeps the document");
+		assert.equal(engine.peek(0).providers.length, 1, "with its providers");
+		assert.equal(engine.peek(1), "host restarting", "and the error beneath it");
+		assert.equal(engine.peek(8), true, "under the cached badge");
 		assert.equal(net.requests[1].init.headers["if-none-match"], '"v1"', "the poll keeps the validator");
 
-		// The next poll is answered 304 although nothing is on screen: the
-		// client must drop the validator and refetch instead of staying empty.
+		// The host answers 304: the document on screen is still the current one,
+		// so the error line and the cached mark go away — without a refetch.
 		await fireTimer(engine, timersWithDelay(30_000)[0]);
-		const recovery = net.requests[3];
-		assert.ok(recovery !== undefined, "a 304 without data triggers one unconditional refetch");
-		assert.match(recovery.url, /\?refresh=1/, "the recovery read is forced");
-		assert.equal(recovery.init.headers, undefined, "a forced read carries no if-none-match");
-		assert.notEqual(engine.peek(0), null, "the recovery read renders the document");
-		assert.equal(engine.peek(1), null, "and clears the error");
+		assert.equal(net.requests.length, 3, "a 304 for a kept document needs no refetch");
+		assert.equal(engine.peek(1), null, "the error line is cleared");
+		assert.equal(engine.peek(8), false, "and the cached mark with it");
 	} finally {
 		net.restore();
 		resetTimers();
 	}
 });
 
-test("a 304 for a stale document keeps chasing and does not back off", async () => {
+test("a 304 with nothing on screen is refetched unconditionally", async () => {
 	const engine = createHookEngine();
 	const exports = loadExportsWith(engine);
 	resetTimers();
-	const stale = { ...usageBody(), servedStale: true };
 	const net = installFetch([
-		{ status: 200, etag: '"s1"', body: stale },
-		{ status: 304, etag: '"s1"' },
-		{ status: 200, etag: '"s2"', body: usageBody(43) }
+		{ throw: "upstream hiccup" },
+		{ status: 304, etag: '"v1"' },
+		{ status: 200, etag: '"v1"', body: usageBody() },
+		{ status: 200, etag: '"v1"', body: usageBody() }
 	]);
 	try {
 		await engine.mount(exports.Widget, { wide: true, t: (key) => key });
-		assert.equal(timersWithDelay(4_000).length, 1, "the stale document schedules its follow-up");
-		await fireTimer(engine, timersWithDelay(4_000)[0]);
-		assert.equal(timersWithDelay(4_000).length, 1, "the unchanged stale answer keeps the follow-up armed");
-		assert.equal(timersWithDelay(30_000).length, 1, "and the poll stays at the base delay");
-		assert.equal(timersWithDelay(45_000).length, 0, "the backoff does not step up while the host is refreshing");
+		assert.equal(engine.peek(0), null, "a failed first read leaves no document");
+		assert.equal(typeof engine.peek(1), "string", "and surfaces the error");
+		assert.equal(net.requests[0].init.headers, undefined, "the first read carries no validator");
+
+		// The next poll is answered 304 although nothing is on screen: the
+		// client must drop the validator and refetch instead of staying empty.
+		await fireTimer(engine, timersWithDelay(30_000)[0]);
+		const recovery = net.requests[2];
+		assert.ok(recovery !== undefined, "a 304 without data triggers one unconditional refetch");
+		assert.match(recovery.url, /\?refresh=1/, "the recovery read is forced");
+		assert.equal(recovery.init.headers, undefined, "a forced read carries no if-none-match");
+		assert.notEqual(engine.peek(0), null, "the recovery read renders the document");
+		assert.equal(engine.peek(1), null, "and clears the error");
 	} finally {
 		net.restore();
 		resetTimers();
@@ -94,14 +105,17 @@ test("a failed read recovers when the recovery answer repeats the old body byte 
 	try {
 		await engine.mount(exports.Widget, { wide: true, t: (key) => key });
 		await fireTimer(engine, timersWithDelay(30_000)[0]);
-		assert.equal(engine.peek(0), null, "the failed read clears the document");
+		assert.notEqual(engine.peek(0), null, "the failed read keeps the document");
+		assert.equal(engine.peek(1), "upstream hiccup", "under the error line");
 
 		// A host that ignores If-None-Match answers with the identical document:
-		// the byte-compare shortcut must not swallow the recovery.
+		// the byte-compare shortcut must not swallow the recovery — the kept
+		// document is confirmed current and the error line goes away.
 		await fireTimer(engine, timersWithDelay(30_000)[0]);
 		assert.equal(net.requests.length, 3);
-		assert.notEqual(engine.peek(0), null, "the identical document is rendered again");
+		assert.notEqual(engine.peek(0), null, "the identical document stays rendered");
 		assert.equal(engine.peek(1), null, "and the error is cleared");
+		assert.equal(engine.peek(8), false, "as is the cached mark");
 		assert.equal(engine.peek(0).providers.length, 1, "the recovered document carries its provider");
 	} finally {
 		net.restore();

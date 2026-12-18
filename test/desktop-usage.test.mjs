@@ -222,7 +222,7 @@ test("changing a provider identity prevents old last-good data from leaking", as
 	harness.modes.glm = () => provider("glm", 77);
 	await harness.collector.collect(false);
 
-	harness.setConfig({ glmApiKeyEnv: "OTHER_GLM_KEY" });
+	harness.setConfig({ glmApiKeyEnv: "GLM_TEAM_KEY" });
 	harness.modes.glm = new ProviderError("network-error", "offline");
 	const result = await harness.collector.collect(true);
 	const glm = result.providers.find((entry) => entry.id === "glm");
@@ -253,6 +253,45 @@ test("invalidating a provider refreshes only that provider next time", async () 
 	assert.deepEqual(harness.calls, callsOf({ deepseek: 1, "opencode-go": 1, "command-code": 1, glm: 2, kimi: 1, minimax: 1 }));
 	assert.equal(result.providers.length, 6);
 	assert.equal(harness.collector.stats().find((entry) => entry.id === "glm").hasValue, true);
+});
+
+test("a settings save drops only the providers whose identity changed", async () => {
+	const harness = makeHarness({ clock: 0 });
+	await harness.collector.collect(false);
+
+	// Language, cadence and visibility are not part of any provider's identity.
+	const previous = harness.config;
+	harness.setConfig({ locale: "en", refreshMs: 120000, cacheMs: 45000, showBalances: false });
+	assert.deepEqual(harness.collector.invalidateChanged(previous), []);
+	await harness.collector.collect(false);
+	assert.deepEqual(harness.calls, callsOf({ deepseek: 1, "opencode-go": 1, "command-code": 1, glm: 1, kimi: 1, minimax: 1 }), "no upstream request for a cosmetic change");
+
+	// A host or region change is, for that provider only.
+	const beforeRegion = harness.config;
+	harness.setConfig({ kimiRegion: "cn", glmRegion: "bigmodel" });
+	assert.deepEqual(harness.collector.invalidateChanged(beforeRegion).sort(), ["glm", "kimi"]);
+	await harness.collector.collect(false);
+	assert.deepEqual(harness.calls, callsOf({ deepseek: 1, "opencode-go": 1, "command-code": 1, glm: 2, kimi: 2, minimax: 1 }));
+
+	// A key saved for one provider is part of that provider's identity alone:
+	// the others keep their numbers instead of flashing "loading" again.
+	const beforeKey = harness.config;
+	harness.setConfig({ credentials: { KIMI_API_KEY: "sk-new" } });
+	assert.deepEqual(harness.collector.invalidateChanged(beforeKey), ["kimi"]);
+	const beforeGlmKey = harness.config;
+	harness.setConfig({ credentials: { KIMI_API_KEY: "sk-new", ZAI_CODING_CN_API_KEY: "sk-glm" } });
+	assert.deepEqual(harness.collector.invalidateChanged(beforeGlmKey), ["glm"]);
+
+	// A credential name both vendors are configured to read belongs to both
+	// (possible only with the custom-endpoints opt-in, since the name is
+	// otherwise tied to one vendor's prefix).
+	harness.setConfig({ customEndpoints: true });
+	const beforeShared = harness.config;
+	harness.setConfig({ glmApiKeyEnv: "KIMI_SHARED_KEY", kimiApiKeyEnv: "KIMI_SHARED_KEY", credentials: { KIMI_API_KEY: "sk-new", ZAI_CODING_CN_API_KEY: "sk-glm" } });
+	harness.collector.invalidateChanged(beforeShared);
+	const beforeSharedKey = harness.config;
+	harness.setConfig({ credentials: { KIMI_API_KEY: "sk-new", ZAI_CODING_CN_API_KEY: "sk-glm", KIMI_SHARED_KEY: "sk-shared" } });
+	assert.deepEqual(harness.collector.invalidateChanged(beforeSharedKey).sort(), ["glm", "kimi"]);
 });
 
 test("read() answers one provider from the same cache, never stale when forced, and nothing when disabled", async () => {
@@ -449,3 +488,37 @@ function minimaxFixtureAnswer() {
 		}]
 	};
 }
+
+test("the desktop GLM reader asks the documented credential order, China first", async () => {
+	const read = DEFAULT_DESKTOP_READERS.glm;
+	let seen = null;
+	const resolver = async (refs) => { seen = refs; return null; };
+	// The schema default (`ZAI_API_KEY`) is a placeholder, not a choice: the
+	// documented order applies and the China-named key is read first.
+	await assert.rejects(() => read({ config: config({}), resolveCredential: resolver }), (error) => error.code === "no-credential");
+	assert.equal(seen[0], "ZAI_CODING_CN_API_KEY", "the China-named key leads over the international one");
+	// A ref the user actually chose still leads.
+	await assert.rejects(
+		() => read({ config: config({ glmApiKeyEnv: "GLM_TEAM_KEY" }), resolveCredential: resolver }),
+		(error) => error.code === "no-credential"
+	);
+	assert.equal(seen[0], "GLM_TEAM_KEY", "an explicitly configured ref leads");
+});
+
+test("a slow console token read keeps the previous Token summary in the panel too", async () => {
+	const harness = makeHarness({ clock: 1000 });
+	const withUsage = (tokensUsed, usage) => provider("opencode-go", 10, {
+		windows: [{ key: "monthly", labelKey: "window.monthly", percent: 10, status: "ok", resetsAt: "2026-12-31T00:00:00.000Z", windowMs: 2592000000, ...(tokensUsed === undefined ? {} : { tokensUsed }) }],
+		meta: { opencodeUsage: usage, totals: { requests: 9 }, models: [{ model: "deepseek-v4-pro", tokensUsed: 100, requests: 1, share: 1 }] }
+	});
+	harness.modes["opencode-go"] = () => withUsage(1160, { ok: true, from: "2026-12-01", to: "2026-12-18", source: "console" });
+	const first = await harness.collector.collect(true);
+	assert.equal(providerById(first.providers, "opencode-go").windows[0].tokensUsed, 1160);
+	harness.advance(1000);
+	harness.modes["opencode-go"] = () => withUsage(undefined, { ok: false, reason: "read-failed", transient: true, message: "timed out" });
+	const second = await harness.collector.collect(true);
+	const go = providerById(second.providers, "opencode-go");
+	assert.equal(go.windows[0].tokensUsed, 1160, "the panel keeps the last summary");
+	assert.equal(go.meta.opencodeUsage.transient, true, "and still marks it as an old summary");
+	assert.equal(go.meta.totals.requests, 9);
+});

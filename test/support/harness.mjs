@@ -18,9 +18,19 @@ register("./loader.mjs", import.meta.url);
 // throwaway directory: the suite must never write into the user's profile.
 const TEST_PROFILE_DIR = mkdtempSync(path.join(tmpdir(), "dsh-test-profile-"));
 process.env.DSH_PROFILE_DIR = TEST_PROFILE_DIR;
+// The host and the macOS panel share one journal/lock directory
+// (DSH_PROVIDER_USAGE_HOME, default ~/.dsh-provider-usage). Redirect it as
+// well: a test must never write into the user's real panel state.
+const TEST_USAGE_HOME = mkdtempSync(path.join(tmpdir(), "dsh-test-usage-home-"));
+process.env.DSH_PROVIDER_USAGE_HOME = TEST_USAGE_HOME;
 process.on("exit", () => {
 	try {
 		rmSync(TEST_PROFILE_DIR, { recursive: true, force: true });
+	} catch {
+		// best-effort cleanup
+	}
+	try {
+		rmSync(TEST_USAGE_HOME, { recursive: true, force: true });
 	} catch {
 		// best-effort cleanup
 	}

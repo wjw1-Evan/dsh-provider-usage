@@ -237,7 +237,9 @@ test("requestDshUpdate gives up when the plugin manager never answers", async ()
 test("an applied update stays hidden until the host reports it as current", () => {
 	const exports = loadExports();
 	const storage = new Map();
-	globalThis.localStorage = {
+	// The bundle reads storage through `window.localStorage`, like the
+	// collapse state does.
+	globalThis.window.localStorage = {
 		getItem: (key) => (storage.has(key) ? storage.get(key) : null),
 		setItem: (key, value) => { storage.set(key, String(value)); },
 		removeItem: (key) => { storage.delete(key); }
@@ -266,7 +268,7 @@ test("an applied update stays hidden until the host reports it as current", () =
 		const newer = { ...data, update: { current: "0.15.0", available: true, latest: "0.16.1", managed: true } };
 		assert.ok(findClassName(renderWidgetData(newer, (key) => key), "dpu-update") !== null, "a newer release shows the badge again");
 	} finally {
-		delete globalThis.localStorage;
+		delete globalThis.window.localStorage;
 	}
 });
 
@@ -320,8 +322,12 @@ test("clicking the badge asks DSH to update and shows the restart hint", async (
 		assert.equal(updates.length, 1, "the second click runs the update");
 		assert.equal(updates[0].name, pkg.name);
 		assert.equal(updates[0].version, "0.16.0");
-		assert.equal(badge.props["data-phase"], "restart");
+		// The restart phase is a reminder chip with a tooltip, not a button
+		// whose click would do nothing: a restart is DSH's, not the widget's.
+		assert.notEqual(badge.type, "button", "the restart hint is not a dead button");
+		assert.equal(badge.props.onClick, undefined);
 		assert.equal(badge.props.children, "update.restart");
+		assert.equal(badge.props.text, "update.restart.title", "the chip's instant tooltip says a restart is needed");
 		assert.equal(opened.length, 0, "a successful update does not open the plugin panel");
 	} finally {
 		engine.unmount();

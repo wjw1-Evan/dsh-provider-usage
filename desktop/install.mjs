@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { buildDesktopApp, PACKAGE_DIR, APP_BUNDLE_NAME } from "./build.mjs";
+import { buildDesktopApp, PACKAGE_DIR, APP_BUNDLE_NAME, BUNDLE_IDENTIFIER } from "./build.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
 import {
 	appExecutablePath,
@@ -23,7 +23,7 @@ import {
 	desktopRuntimePath,
 	LAUNCH_AGENT_LABEL
 } from "./lib/paths.mjs";
-import { readRuntime, writeRuntime } from "./lib/runtime.mjs";
+import { readRuntime, readServerState, writeRuntime } from "./lib/runtime.mjs";
 
 const MIN_NODE_MAJOR = 22;
 
@@ -270,7 +270,7 @@ function bootoutLaunchAgent() {
 	}
 }
 
-/** @param {{ home?: string, env?: Record<string, string | undefined> }} [options] */
+/** @param {{ home?: string, env?: Record<string, string | undefined>, isAlive?: (pid: number) => boolean }} [options] */
 export function installStatus(options = {}) {
 	const home = options.home ?? homedir();
 	const env = options.env ?? process.env;
@@ -286,6 +286,8 @@ export function installStatus(options = {}) {
 		version: readBundleVersion(appPath) || runtime?.version || "",
 		runtimePath: desktopRuntimePath({ home, env }),
 		runtime,
+		// The running server's own record (null when it is not running).
+		server: readServerState({ home, env, isAlive: options.isAlive }),
 		configPath: desktopConfigPath({ home, env }),
 		logPath: desktopLogPath({ home, env }),
 		launchAtLogin: login,
@@ -323,20 +325,39 @@ export function installDesktop(options = {}) {
 
 	mkdirSync(appDir, { recursive: true });
 	if (!quiet) console.log("[desktop] stopping running copy…");
-	stopRunningApp({ quiet: true, home, appPath });
+	const wasRunning = stopRunningApp({ quiet: true, home, appPath });
 
 	const staging = appPath + ".installing";
+	const previous = appPath + ".previous";
 	rmSync(staging, { recursive: true, force: true });
+	rmSync(previous, { recursive: true, force: true });
 	try {
 		execFileSync("ditto", [built.appPath, staging], { stdio: "pipe" });
 		// Re-sign the copied bundle so the code directory matches the final
 		// location and resource xattrs survive ditto.
 		execFileSync("codesign", ["--force", "--sign", "-", "--timestamp=none", staging], { stdio: "pipe" });
 		execFileSync("codesign", ["--verify", "--strict", staging], { stdio: "pipe" });
-		rmSync(appPath, { recursive: true, force: true });
-		renameSync(staging, appPath);
+		// Swap by rename, keeping the previous bundle until the new one is in
+		// place: a failure between the two never leaves no app at all.
+		if (existsSync(appPath)) renameSync(appPath, previous);
+		try {
+			renameSync(staging, appPath);
+		} catch (error) {
+			if (existsSync(previous)) renameSync(previous, appPath);
+			throw error;
+		}
+		rmSync(previous, { recursive: true, force: true });
 	} catch (error) {
 		rmSync(staging, { recursive: true, force: true });
+		// The copy that was stopped for this install is still the installed
+		// one when the swap failed before the rename: bring it back.
+		if (wasRunning && existsSync(appExecutablePath(appPath))) {
+			try {
+				execFileSync("open", [appPath], { stdio: "ignore" });
+			} catch {
+				if (!quiet) console.warn("[desktop] the app was stopped for the install and could not be reopened");
+			}
+		}
 		throw new Error("cannot install the app bundle: " + (error instanceof Error ? error.message : String(error)));
 	}
 
@@ -436,8 +457,10 @@ export function assertSafeRemoval(target, options) {
 
 /**
  * Remove the app and login item. Settings and logs are kept unless purge=true.
- * Every removal target is vetted before anything is stopped or deleted.
- * @param {{ home?: string, env?: Record<string, string | undefined>, quiet?: boolean, purge?: boolean, stopApp?: () => boolean, bootout?: () => void, disableLaunchAgent?: (options: { home: string }) => unknown }} [options]
+ * With purge=true the app's preferences and saved window state go too, so a
+ * reinstall starts clean. Every removal target is vetted before anything is
+ * stopped or deleted.
+ * @param {{ home?: string, env?: Record<string, string | undefined>, quiet?: boolean, purge?: boolean, stopApp?: () => boolean, bootout?: () => void, disableLaunchAgent?: (options: { home: string }) => unknown, purgePreferences?: (identifier: string) => void }} [options]
  */
 export function uninstallDesktop(options = {}) {
 	const home = options.home ?? homedir();
@@ -446,6 +469,16 @@ export function uninstallDesktop(options = {}) {
 	const stopApp = options.stopApp ?? (() => stopRunningApp({ home, quiet: true }));
 	const bootout = options.bootout ?? bootoutLaunchAgent;
 	const disableAgent = options.disableLaunchAgent ?? ((settings) => disableLaunchAgent(settings));
+	const purgePreferences = options.purgePreferences ?? ((identifier) => {
+		// `defaults` goes through cfprefsd for the real user; it must never
+		// run against a test home (or anyone else's) preferences.
+		if (process.platform !== "darwin" || resolve(home) !== resolve(homedir())) return;
+		try {
+			execFileSync("/usr/bin/defaults", ["delete", identifier], { stdio: "ignore" });
+		} catch {
+			// No preferences were ever written: the normal case.
+		}
+	});
 
 	const appPath = appInstallPath({ home });
 	if (basename(appPath) !== APP_BUNDLE_NAME) throw new Error("unexpected app path: " + appPath);
@@ -454,6 +487,8 @@ export function uninstallDesktop(options = {}) {
 	const appTarget = assertSafeRemoval(appPath, { home, description: "app", allowedParents: [join(home, "Applications"), "/Applications", ...recordedDirs] });
 
 	let settingsTarget = null;
+	/** @type {{ path: string, description: string }[]} */
+	const stateTargets = [];
 	if (options.purge) {
 		// The settings directory is ~/.dsh-provider-usage or the
 		// DSH_PROVIDER_USAGE_HOME override, which must live inside the home
@@ -466,13 +501,25 @@ export function uninstallDesktop(options = {}) {
 		const isDefault = resolve(settingsDir) === join(resolve(home), ".dsh-provider-usage");
 		// Only files this app itself writes count as evidence: `settings.json` and
 		// `desktop.log` are too common to justify deleting a whole directory.
-		const markers = ["runtime.json", "update-state.json", "glm-auto-redeem.json"];
+		const markers = ["runtime.json", "update-state.json", "glm-auto-redeem.json", "glm-auto-redeem.lock"];
 		if (!isDefault && !markers.some((name) => existsSync(join(settingsTarget, name)))) {
 			throw new Error("refusing to remove settings " + settingsTarget + ": it does not contain this app's files");
+		}
+		// Window position and size, folded cards and the panel mode persist in
+		// the app's preferences and its saved application state.
+		const library = join(home, "Library");
+		for (const [relative, description] of [
+			["Preferences" + sep + BUNDLE_IDENTIFIER + ".plist", "preferences"],
+			["Saved Application State" + sep + BUNDLE_IDENTIFIER + ".savedState", "saved application state"]
+		]) {
+			const candidate = join(library, relative);
+			if (!existsSync(candidate)) continue;
+			stateTargets.push({ path: assertSafeRemoval(candidate, { home, description, allowedParents: [library] }), description });
 		}
 	}
 
 	if (!quiet) console.log("[desktop] stopping app…");
+	const appWasInstalled = existsSync(appPath);
 	stopApp();
 	bootout();
 	disableAgent({ home });
@@ -483,11 +530,19 @@ export function uninstallDesktop(options = {}) {
 	if (settingsTarget !== null) {
 		rmSync(settingsTarget, { recursive: true, force: true });
 		if (!quiet) console.log("[desktop] removed " + settingsTarget);
+		// The on-disk preference files only mirror cfprefsd's copy: clear that too.
+		purgePreferences(BUNDLE_IDENTIFIER);
+		for (const target of stateTargets) rmSync(target.path, { recursive: true, force: true });
 	} else if (!quiet) {
 		console.log("[desktop] kept settings in " + desktopHome({ home, env }) + " (use --purge to remove)");
 	}
 
-	return { removed: true, appPath: appTarget, purged: options.purge === true };
+	return {
+		removed: appWasInstalled,
+		appPath: appTarget,
+		purged: options.purge === true,
+		stateRemoved: stateTargets.map((target) => target.path)
+	};
 }
 
 export { MIN_NODE_MAJOR };

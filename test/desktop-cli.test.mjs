@@ -8,7 +8,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { main, parseArgv } from "../desktop/cli.mjs";
+
+const CLI = new URL("../desktop/cli.mjs", import.meta.url);
+const PACKAGE_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 function captureConsole() {
 	const logs = [];
@@ -88,6 +92,36 @@ test("-h prints usage instead of failing with unknown command", async () => {
 
 test("unknown commands still fail with the usage text", async () => {
 	await assert.rejects(() => main(["frobnicate"]), /unknown command: frobnicate/);
+});
+
+test("--version and -v print the package version and nothing else", async () => {
+	const out = captureConsole();
+	try {
+		await main(["--version"]);
+		assert.deepEqual(out.logs, [PACKAGE_VERSION]);
+		await main(["-v"]);
+		assert.deepEqual(out.logs, [PACKAGE_VERSION, PACKAGE_VERSION]);
+	} finally {
+		out.restore();
+	}
+});
+
+test("a usage error exits with status 2; a failure exits with 1 and a JSON body under --json", () => {
+	const usage = spawnSync(process.execPath, [CLI.pathname, "frobnicate"], { encoding: "utf8", timeout: 30000 });
+	assert.equal(usage.status, 2, "usage errors use the conventional status: " + usage.stderr);
+	assert.match(usage.stderr, /unknown command: frobnicate/);
+	assert.equal(usage.stderr.startsWith("[desktop]"), false, "usage text is not prefixed as a runtime failure");
+
+	const login = spawnSync(process.execPath, [CLI.pathname, "login"], { encoding: "utf8", timeout: 30000 });
+	assert.equal(login.status, 2);
+	assert.match(login.stderr, /login on\|off/);
+
+	const json = spawnSync(process.execPath, [CLI.pathname, "--json", "login"], { encoding: "utf8", timeout: 30000 });
+	assert.equal(json.status, 2);
+	const reported = JSON.parse(json.stderr);
+	assert.equal(reported.error, "command-failed");
+	assert.match(reported.message, /login on\|off/);
+	assert.equal(json.stdout, "", "nothing on stdout that a script could mistake for a result");
 });
 
 test("importing the cli never runs a command or sets an exit code", () => {

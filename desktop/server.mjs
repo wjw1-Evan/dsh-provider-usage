@@ -25,24 +25,28 @@
  * the server never serves it, so another local process or a web page cannot
  * read settings or trigger provider requests. POSTs additionally require
  * the custom X-DSH-Desktop header (which forces a CORS preflight from a web
- * page) and a loopback Origin, and every request must carry a loopback Host
- * header.
+ * page) and the panel's own Origin — a POST without one is refused, since
+ * every browser sends Origin on POST and only a script trying to hide its
+ * origin would leave it out — and every request must carry a loopback Host
+ * header (the DNS-rebinding guard). Nothing is logged with a credential in
+ * it, and the token appears in neither a URL nor a response.
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyDesktopSettings, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
+import { applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
 import { createCredentialResolver } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
 import { createUpdateService } from "./lib/update.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
-import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath, glmAutoRedeemJournalPath } from "./lib/paths.mjs";
+import { writePrivateFileSync } from "./lib/atomic-write.mjs";
+import { appExecutablePath, appInstallPath, desktopConfigPath, desktopLogPath, desktopRuntimePath, glmAutoRedeemJournalPath, serverStatePath } from "./lib/paths.mjs";
 import { readRuntime } from "./lib/runtime.mjs";
 import { createGlmAutoRedeem, createGlmAutoRedeemJournal, glmAutoRedeemBeforeMs } from "../lib/glm-auto-redeem.js";
-import { DEEPSEEK_KNOWN_REFS, GLM_KNOWN_REFS, KIMI_KNOWN_REFS, MINIMAX_KNOWN_REFS } from "../lib/providers.js";
+import { DEEPSEEK_KNOWN_REFS, DEFAULT_GLM_API_KEY_ENV, GLM_KNOWN_REFS, KIMI_KNOWN_REFS, MINIMAX_KNOWN_REFS } from "../lib/providers.js";
 import { isCredentialRefName, uniqueStrings } from "../lib/util.js";
 
 const UI_DIR = fileURLToPath(new URL("./ui/", import.meta.url));
@@ -114,9 +118,13 @@ function isLoopbackHost(hostHeader) {
 	return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(hostHeader);
 }
 
-/** Origin check for a same-origin page served by this server. */
+/**
+ * Origin check for a same-origin page served by this server. A GET may omit
+ * Origin (a navigation, curl, the Swift shell's health poll); a POST may not:
+ * browsers always send it, so a POST without one is not the panel.
+ */
 function isAllowedOrigin(origin, hostHeader) {
-	if (origin === undefined) return true; // curl / native callers
+	if (origin === undefined) return true; // a GET/HEAD from curl or the shell; POST is checked before this
 	if (typeof hostHeader !== "string" || hostHeader === "") return false;
 	return origin === "http://" + hostHeader || origin === "https://" + hostHeader;
 }
@@ -149,7 +157,9 @@ function sendJson(response, status, value) {
 		"Content-Length": Buffer.byteLength(body),
 		"Cache-Control": "no-store",
 		"X-Content-Type-Options": "nosniff",
-		"Referrer-Policy": "no-referrer"
+		"Referrer-Policy": "no-referrer",
+		// The API is for the panel's own document only.
+		"Cross-Origin-Resource-Policy": "same-origin"
 	});
 	response.end(body);
 }
@@ -161,9 +171,30 @@ function sendText(response, status, value, contentType = "text/plain; charset=ut
 		"Content-Type": contentType,
 		"Content-Length": Buffer.byteLength(body),
 		"Cache-Control": "no-store",
-		"X-Content-Type-Options": "nosniff"
+		"X-Content-Type-Options": "nosniff",
+		"Cross-Origin-Resource-Policy": "same-origin"
 	});
 	response.end(body);
+}
+
+/**
+ * 405 with the methods the route accepts, as HTTP requires.
+ * @param {import("node:http").ServerResponse} response @param {string} allow
+ */
+function sendMethodNotAllowed(response, allow) {
+	response.setHeader("Allow", allow);
+	sendJson(response, 405, { error: "method-not-allowed", message: `this route answers ${allow} only` });
+}
+
+/**
+ * Drop what a settings or key change really affects. A collector without
+ * `invalidateChanged` (injected by tests) gets the coarse invalidation.
+ * @param {ReturnType<typeof createUsageCollector>} collector
+ * @param {any} previous
+ */
+function invalidateFor(collector, previous) {
+	if (typeof collector.invalidateChanged === "function") collector.invalidateChanged(previous);
+	else collector.invalidate();
 }
 
 /**
@@ -304,7 +335,13 @@ export function createDesktopServer(options = {}) {
 		peek: () => (typeof collector.peek === "function" ? collector.peek("glm") : null),
 		resolveToken: async () => {
 			const config = load().config;
-			const refs = uniqueStrings([config.glmApiKeyEnv, ...GLM_KNOWN_REFS]).filter(isCredentialRefName);
+			// The same order as the quota read (readGlm): the schema default is a
+			// placeholder, so a configured ref leads only when it is a real choice.
+			// Cards are then spent on the account whose quota the panel shows.
+			const refs = uniqueStrings([
+				...(config.glmApiKeyEnv !== DEFAULT_GLM_API_KEY_ENV ? [config.glmApiKeyEnv] : []),
+				...GLM_KNOWN_REFS
+			]).filter(isCredentialRefName);
 			return createCredentialResolver({ env, overrides: config.credentials })(refs);
 		},
 		journal: createGlmAutoRedeemJournal(glmAutoRedeemJournalPath({ home, env }), (message) => note("reset-card auto-use: " + message)),
@@ -342,6 +379,8 @@ export function createDesktopServer(options = {}) {
 			file: state.file,
 			exists: state.exists,
 			error: state.error,
+			// Hand-edited values the schema refused (see config.mjs).
+			warnings: state.warnings ?? [],
 			launchAtLogin: loginState(),
 			app: {
 				version,
@@ -423,6 +462,10 @@ export function createDesktopServer(options = {}) {
 			"Cache-Control": "no-cache",
 			"X-Content-Type-Options": "nosniff",
 			"Referrer-Policy": "no-referrer",
+			// Another site's page must not keep a window handle on the panel,
+			// and the panel's files are for the panel only.
+			"Cross-Origin-Opener-Policy": "same-origin",
+			"Cross-Origin-Resource-Policy": "same-origin",
 			// The panel is local-only; keep it out of frames and away from
 			// network APIs it does not need.
 			"Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -438,9 +481,13 @@ export function createDesktopServer(options = {}) {
 			sendJson(response, 403, { error: "forbidden-host" });
 			return;
 		}
-		if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "POST") {
-			response.setHeader("Allow", "GET, HEAD, POST");
-			sendJson(response, 405, { error: "method-not-allowed" });
+		const method = request.method;
+		if (method !== "GET" && method !== "HEAD" && method !== "POST") {
+			sendMethodNotAllowed(response, "GET, HEAD, POST");
+			return;
+		}
+		if (method === "POST" && request.headers.origin === undefined) {
+			sendJson(response, 403, { error: "forbidden-origin", message: "POST requests must carry the panel's Origin header." });
 			return;
 		}
 		if (!isAllowedOrigin(request.headers.origin, request.headers.host)) {
@@ -474,8 +521,8 @@ export function createDesktopServer(options = {}) {
 		};
 
 		if (pathname === "/api/health") {
-			if (request.method !== "GET" && request.method !== "HEAD") {
-				sendJson(response, 405, { error: "method-not-allowed" });
+			if (method !== "GET" && method !== "HEAD") {
+				sendMethodNotAllowed(response, "GET, HEAD");
 				return;
 			}
 			sendJson(response, 200, {
@@ -496,8 +543,8 @@ export function createDesktopServer(options = {}) {
 				return;
 			}
 			// HEAD reaches here too: answer instead of leaving the request hanging.
-			if (request.method !== "POST") {
-				sendJson(response, 405, { error: "method-not-allowed" });
+			if (method !== "POST") {
+				sendMethodNotAllowed(response, "GET, HEAD, POST");
 				return;
 			}
 			if (!postGuard()) return;
@@ -510,16 +557,24 @@ export function createDesktopServer(options = {}) {
 				sendJson(response, 400, { error: "settings-must-be-an-object" });
 				return;
 			}
+			const previous = load().config;
 			try {
-				const next = applyDesktopSettings(load().config, body.value);
+				const next = applyDesktopSettings(previous, body.value);
 				saveDesktopConfig(next, { home, env });
-				collector.invalidate();
+				// Only providers whose identity changed lose their numbers;
+				// a language or cadence change keeps every card as it is.
+				invalidateFor(collector, previous);
 				// A changed switch or lead must reach the schedule before its next
 				// quiet check, not a minute later.
 				autoRedeem.invalidateConfig?.();
 				if (typeof options.onConfigChange === "function") options.onConfigChange(next);
 				sendJson(response, 200, settingsPayload());
 			} catch (error) {
+				if (error instanceof DesktopSettingsError) {
+					// The field and its rule, so the settings page can mark it.
+					sendJson(response, 400, { error: error.code, field: error.field, message: error.message });
+					return;
+				}
 				sendJson(response, 500, { error: "cannot-save-settings", message: error instanceof Error ? error.message : String(error) });
 			}
 			return;
@@ -527,8 +582,8 @@ export function createDesktopServer(options = {}) {
 
 		if (pathname === "/api/credentials") {
 			// HEAD reaches here too: answer instead of leaving the request hanging.
-			if (request.method !== "POST") {
-				sendJson(response, 405, { error: "method-not-allowed" });
+			if (method !== "POST") {
+				sendMethodNotAllowed(response, "GET, HEAD, POST");
 				return;
 			}
 			if (!postGuard()) return;
@@ -557,18 +612,19 @@ export function createDesktopServer(options = {}) {
 				sendJson(response, 400, { error: "invalid-credential" });
 				return;
 			}
-			const current = load();
-			const ref = CREDENTIAL_PROVIDERS[provider](current.config);
+			const current = load().config;
+			const ref = CREDENTIAL_PROVIDERS[provider](current);
 			if (!isCredentialRefName(ref)) {
 				sendJson(response, 400, { error: "invalid-credential-ref" });
 				return;
 			}
-			const credentials = { ...current.config.credentials };
+			const credentials = { ...current.credentials };
 			if (value === "") delete credentials[ref];
 			else credentials[ref] = value;
 			try {
-				const config = saveDesktopConfig({ ...current.config, credentials }, { home, env });
-				collector.invalidate();
+				const config = saveDesktopConfig({ ...current, credentials }, { home, env });
+				// The saved key belongs to one provider; the others keep their cache.
+				invalidateFor(collector, current);
 				sendJson(response, 200, { credentials: credentialStatuses(config) });
 			} catch (error) {
 				sendJson(response, 500, {
@@ -581,8 +637,8 @@ export function createDesktopServer(options = {}) {
 
 		if (pathname === "/api/launch-at-login") {
 			// HEAD reaches here too: answer instead of leaving the request hanging.
-			if (request.method !== "POST") {
-				sendJson(response, 405, { error: "method-not-allowed" });
+			if (method !== "POST") {
+				sendMethodNotAllowed(response, "GET, HEAD, POST");
 				return;
 			}
 			if (!postGuard()) return;
@@ -606,8 +662,8 @@ export function createDesktopServer(options = {}) {
 		}
 
 		if (pathname === "/api/usage") {
-			if (request.method !== "GET") {
-				sendJson(response, 405, { error: "method-not-allowed" });
+			if (method !== "GET") {
+				sendMethodNotAllowed(response, "GET");
 				return;
 			}
 			let force = url.searchParams.get("refresh") === "1" || url.searchParams.get("force") === "1";
@@ -631,15 +687,17 @@ export function createDesktopServer(options = {}) {
 		}
 
 		if (pathname === "/api/update") {
-			if (request.method === "GET") {
+			if (method === "GET") {
 				const force = url.searchParams.get("refresh") === "1";
-				if (force || !update.hasChecked()) await update.check(force);
+				// A panel that stays open for days still learns about a release:
+				// the check repeats once its cache is older than the interval.
+				if (force || !update.hasChecked() || update.isStale?.() === true) await update.check(force);
 				sendJson(response, 200, update.status());
 				return;
 			}
 			// HEAD reaches here too: answer instead of leaving the request hanging.
-			if (request.method !== "POST") {
-				sendJson(response, 405, { error: "method-not-allowed" });
+			if (method !== "POST") {
+				sendMethodNotAllowed(response, "GET, HEAD, POST");
 				return;
 			}
 			if (!postGuard()) return;
@@ -672,7 +730,7 @@ export function createDesktopServer(options = {}) {
 			sendJson(response, 404, { error: "not-found" });
 			return;
 		}
-		if (request.method === "POST") {
+		if (method === "POST") {
 			sendJson(response, 404, { error: "not-found" });
 			return;
 		}
@@ -700,6 +758,36 @@ export function createDesktopServer(options = {}) {
 	});
 
 	/**
+	 * The running server's own record for the CLI and the update runner
+	 * (pid, port, version, start time — never the token). Best effort: a
+	 * read-only home only loses the diagnostics.
+	 * @param {number | null} port
+	 */
+	function writeServerState(port) {
+		try {
+			writePrivateFileSync(serverStatePath({ home, env }), `${JSON.stringify({
+				pid: process.pid,
+				port: port ?? 0,
+				version,
+				appPath,
+				startedAt: new Date(startedAt).toISOString()
+			}, null, 2)}\n`);
+		} catch (error) {
+			note("could not write the server state file: " + (error instanceof Error ? error.message : String(error)));
+		}
+	}
+
+	/** Remove the record on a clean stop; a killed server leaves it, and readers check the pid. */
+	function removeServerState() {
+		const file = serverStatePath({ home, env });
+		try {
+			if (JSON.parse(readFileSync(file, "utf8"))?.pid === process.pid) rmSync(file, { force: true });
+		} catch {
+			// No record, or not ours: nothing to do.
+		}
+	}
+
+	/**
 	 * @param {{ port?: number, host?: string }} [startOptions]
 	 */
 	function start(startOptions = {}) {
@@ -718,6 +806,7 @@ export function createDesktopServer(options = {}) {
 				server?.off("error", onError);
 				const address = server?.address();
 				listenerPort = address !== null && typeof address === "object" ? address.port : null;
+				writeServerState(listenerPort);
 				// The panel stops polling when it is closed; the reset-card
 				// schedule runs for as long as the server does.
 				autoRedeem.start?.();
@@ -731,6 +820,7 @@ export function createDesktopServer(options = {}) {
 
 	function stop() {
 		autoRedeem.stop?.();
+		removeServerState();
 		return new Promise((resolvePromise) => {
 			if (server === null || !server.listening) {
 				resolvePromise();

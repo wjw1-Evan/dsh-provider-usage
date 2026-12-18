@@ -23,6 +23,7 @@ import {
 	stopRunningApp,
 	uninstallDesktop
 } from "../desktop/install.mjs";
+import { BUNDLE_IDENTIFIER } from "../desktop/build.mjs";
 import { appInstallPath, desktopConfigPath, desktopHome } from "../desktop/lib/paths.mjs";
 import { readRuntime, writeRuntime } from "../desktop/lib/runtime.mjs";
 
@@ -434,6 +435,53 @@ test("uninstallDesktop --purge refuses a settings dir that is not the app's own"
 			/does not contain this app's files/
 		);
 		assert.equal(existsSync(join(documents, "taxes.pdf")), true, "an unrelated directory is left untouched");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("uninstall reports whether an app was there, and --purge clears preferences and saved window state", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-purge-state-"));
+	try {
+		const hooks = { quiet: true, purge: true, stopApp: () => false, bootout: () => {}, disableLaunchAgent: () => {} };
+		const purged = [];
+		// Preferences and saved application state live under ~/Library, keyed
+		// by the bundle identifier; a reinstall must not inherit them.
+		const preferences = join(home, "Library", "Preferences", BUNDLE_IDENTIFIER + ".plist");
+		const savedState = join(home, "Library", "Saved Application State", BUNDLE_IDENTIFIER + ".savedState");
+		mkdirSync(join(home, "Library", "Preferences"), { recursive: true });
+		mkdirSync(savedState, { recursive: true });
+		writeFileSync(preferences, "<plist/>");
+		writeFileSync(join(savedState, "data.data"), "x");
+		const result = uninstallDesktop({ ...hooks, home, env: {}, purgePreferences: (identifier) => purged.push(identifier) });
+		assert.equal(result.removed, false, "no app bundle was installed: nothing was removed there");
+		assert.equal(result.purged, true);
+		assert.deepEqual(purged, [BUNDLE_IDENTIFIER], "cfprefsd's copy is cleared through the hook");
+		assert.deepEqual(result.stateRemoved.sort(), [preferences, savedState].sort());
+		assert.equal(existsSync(preferences), false);
+		assert.equal(existsSync(savedState), false);
+
+		// Without --purge the preferences are not this command's business.
+		mkdirSync(join(home, "Library", "Preferences"), { recursive: true });
+		writeFileSync(preferences, "<plist/>");
+		const kept = uninstallDesktop({ ...hooks, purge: false, home, env: {}, purgePreferences: () => purged.push("should-not-run") });
+		assert.equal(kept.purged, false);
+		assert.equal(existsSync(preferences), true);
+		assert.deepEqual(purged, [BUNDLE_IDENTIFIER]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("installStatus reports the running server from its own record", () => {
+	const home = mkdtempSync(join(tmpdir(), "dsh-desktop-status-server-"));
+	try {
+		mkdirSync(join(home, ".dsh-provider-usage"), { recursive: true });
+		const status = installStatus({ home, env: {} });
+		assert.equal(status.server, null, "no record: nothing is running");
+		writeFileSync(join(home, ".dsh-provider-usage", "server.json"), JSON.stringify({ pid: 4242, port: 4321, version: "0.38.2", startedAt: "2026-12-18T00:00:00.000Z" }));
+		assert.equal(installStatus({ home, env: {}, isAlive: () => true }).server.running, true);
+		assert.equal(installStatus({ home, env: {} }).server.running, false, "a pid that is not alive never reads as running");
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

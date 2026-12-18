@@ -60,6 +60,15 @@ export function desktopRuntimePath(options = {}) {
 	return join(desktopHome(options), "runtime.json");
 }
 
+/**
+ * The running server's own record (pid, port, version, start time; never
+ * the token). Written at startup and removed on a clean stop, it lets the
+ * CLI and the update runner tell whether the app's server is up.
+ */
+export function serverStatePath(options = {}) {
+	return join(desktopHome(options), "server.json");
+}
+
 export function desktopLogPath(options = {}) {
 	return join(desktopHome(options), "desktop.log");
 }

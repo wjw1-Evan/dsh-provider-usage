@@ -14,7 +14,9 @@
  *   - a transport-level failure answers with the last good numbers (marked
  *     servedStale) instead of replacing them with an error card;
  *   - the cache is keyed by the whole relevant configuration, so switching an
- *     account, key reference or region never resurrects the previous account.
+ *     account, key reference or region never resurrects the previous account;
+ *     a settings save drops only the providers whose identity changed, so
+ *     changing the language or the refresh cadence costs no upstream request.
  *
  * Everything is injectable (clock, fetch, readers, credential resolver) so the
  * test suite runs offline.
@@ -25,6 +27,7 @@ import { createCredentialResolver } from "./credentials.mjs";
 import { normalizeDesktopConfig } from "./config.mjs";
 import {
 	DEEPSEEK_KNOWN_REFS,
+	DEFAULT_OPENCODE_API_KEY_ENV,
 	GLM_KNOWN_REFS,
 	KIMI_KNOWN_REFS,
 	MINIMAX_KNOWN_REFS,
@@ -60,16 +63,35 @@ function isRecord(value) {
 }
 
 /**
- * A cache key for the desktop credential overrides. The values are hashed so a
- * changed key invalidates the cache without keeping a second plaintext copy in
- * memory. The hash is only an identity, never parsed back.
- * @param {Record<string, string> | undefined} credentials
+ * The credential names one provider's reader asks the resolver for, in its
+ * order: the configured name first, then the vendor's other documented names
+ * (the OpenCode GO card also carries the console token).
+ * @param {string} id
+ * @param {ReturnType<typeof normalizeDesktopConfig>} config
  */
-function credentialsSignature(credentials) {
+function providerCredentialRefs(id, config) {
+	if (id === "opencode-go") {
+		return uniqueStrings([config.opencodeGoApiKeyEnv, DEFAULT_OPENCODE_API_KEY_ENV, "OPENCODE_API_KEY", config.opencodeConsoleApiKeyEnv]);
+	}
+	const known = { deepseek: DEEPSEEK_KNOWN_REFS, glm: GLM_KNOWN_REFS, kimi: KIMI_KNOWN_REFS, minimax: MINIMAX_KNOWN_REFS }[id] ?? [];
+	return uniqueStrings([config[id + "ApiKeyEnv"], ...known]);
+}
+
+/**
+ * A cache key for the credential overrides one provider can see. Only the
+ * names its reader asks for count, so saving the GLM key leaves the Kimi
+ * cache valid. The values are hashed so a changed key invalidates the cache
+ * without keeping a second plaintext copy in memory. The hash is only an
+ * identity, never parsed back.
+ * @param {Record<string, string> | undefined} credentials
+ * @param {string[]} refs
+ */
+function credentialsSignature(credentials, refs) {
 	if (!isRecord(credentials)) return "";
-	const entries = Object.keys(credentials)
+	const entries = refs
+		.filter((ref) => Object.prototype.hasOwnProperty.call(credentials, ref))
 		.sort()
-		.map((key) => `${key}=${String(credentials[key])}`);
+		.map((ref) => `${ref}=${String(credentials[ref])}`);
 	if (entries.length === 0) return "";
 	return createHash("sha256").update(entries.join("\u0000")).digest("hex").slice(0, 16);
 }
@@ -82,7 +104,7 @@ function credentialsSignature(credentials) {
  * @param {ReturnType<typeof normalizeDesktopConfig>} config
  */
 function providerCacheKey(id, config) {
-	const credentials = credentialsSignature(config.credentials);
+	const credentials = credentialsSignature(config.credentials, providerCredentialRefs(id, config));
 	if (id === "opencode-go") {
 		return [
 			"opencode-go",
@@ -176,6 +198,36 @@ function carryBalance(value, lastGood) {
 }
 
 /**
+ * Keep the previous OpenCode console token summary when only that auxiliary
+ * request missed the network: the `Token:` line must not vanish on every slow
+ * poll. Only the summary fields are carried, and only within one billing
+ * period (the monthly reset time is unchanged).
+ */
+function carryOpencodeUsage(value, lastGood) {
+	if (!isRecord(value) || value.status === "error") return value;
+	if (!isRecord(lastGood)) return value;
+	const current = value.meta?.opencodeUsage;
+	const previous = lastGood.meta?.opencodeUsage;
+	if (current?.transient !== true || previous?.ok !== true) return value;
+	const monthlyOf = (result) => (Array.isArray(result.windows) ? result.windows.find((window) => window.key === "monthly") : undefined);
+	const currentMonthly = monthlyOf(value);
+	const previousMonthly = monthlyOf(lastGood);
+	if (currentMonthly !== undefined && previousMonthly !== undefined
+		&& currentMonthly.resetsAt !== previousMonthly.resetsAt) return value;
+	const tokens = previousMonthly?.tokensUsed;
+	const meta = { ...value.meta, opencodeUsage: { ...previous, transient: true } };
+	if (lastGood.meta.totals !== undefined) meta.totals = lastGood.meta.totals;
+	if (lastGood.meta.models !== undefined) meta.models = lastGood.meta.models;
+	return {
+		...value,
+		windows: typeof tokens === "number" && Array.isArray(value.windows)
+			? value.windows.map((window) => (window.key === "monthly" ? { ...window, tokensUsed: tokens } : window))
+			: value.windows,
+		meta
+	};
+}
+
+/**
  * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
  */
 function readOpencodeGoForDesktop({ config, resolveCredential, fetchImpl }) {
@@ -236,10 +288,9 @@ function readDeepSeekForDesktop({ config, resolveCredential, fetchImpl }) {
  * @param {{ config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }} input
  */
 function readGlmForDesktop({ config, resolveCredential, fetchImpl }) {
-	const refs = uniqueStrings([
-		config.glmApiKeyEnv,
-		...GLM_KNOWN_REFS
-	]).filter(isCredentialRefName);
+	// No explicit refs: readGlm applies the documented order itself. The
+	// configured ref leads only when it is a real choice, not the schema's
+	// `ZAI_API_KEY` placeholder, which used to shadow the China-named key.
 	return readGlm({
 		config: {
 			apiKeyEnv: config.glmApiKeyEnv,
@@ -247,7 +298,6 @@ function readGlmForDesktop({ config, resolveCredential, fetchImpl }) {
 			region: config.glmRegion,
 			locale: config.locale
 		},
-		refs,
 		resolveCredential,
 		fetchImpl
 	});
@@ -373,7 +423,7 @@ export function createUsageCollector(options = {}) {
 			const fallback = failed && settled.transient === true && lastGood !== undefined;
 			const value = failed
 				? fallback ? { ...lastGood, servedStale: true } : settled
-				: carryBalance(settled, lastGood);
+				: carryOpencodeUsage(carryBalance(settled, lastGood), lastGood);
 			const settledAt = now();
 			// When this value is later served from the cache, collect() reports its
 			// age as the data's own settle time, not the poll that handed it out.
@@ -529,5 +579,20 @@ export function createUsageCollector(options = {}) {
 		}));
 	}
 
-	return { collect, read, peek, invalidate, stats, getConfig: configNow };
+	/**
+	 * Drop every provider whose identity differs between `previous` and the
+	 * current settings (account, key, host, region, or the console token behind
+	 * the OpenCode GO card) and nothing else. A read that is in flight for an
+	 * unchanged provider keeps running and still lands in the cache.
+	 * @param {ReturnType<typeof normalizeDesktopConfig>} previous
+	 */
+	function invalidateChanged(previous) {
+		const before = normalizeDesktopConfig(previous);
+		const current = configNow();
+		const changed = PROVIDER_IDS.filter((id) => providerCacheKey(id, before) !== providerCacheKey(id, current));
+		for (const id of changed) invalidate(id);
+		return changed;
+	}
+
+	return { collect, read, peek, invalidate, invalidateChanged, stats, getConfig: configNow };
 }

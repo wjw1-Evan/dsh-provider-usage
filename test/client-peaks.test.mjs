@@ -95,6 +95,24 @@ test("the GLM card shows the peak window and flips with the Beijing clock", () =
 		assert.equal(goPeak.props.children[0].props.children, "peak.now", "Thursday 15:30 is peak for DeepSeek");
 		assert.equal(goPeak.props.children[1].props.children, "peak.go.window", "the line names the DeepSeek windows");
 		assert.match(goPeak.props.title, /peak\.go\.title/, "the tooltip explains the Go schedule");
+		// The hint follows the models the console actually reports: OpenCode GO
+		// only prices DeepSeek on this schedule.
+		const withModels = (models) => ({
+			providers: [{ ...opencodeGo.providers[0], meta: { models } }],
+		});
+		assert.equal(
+			findClassName(renderWidgetData(withModels([{ model: "claude-sonnet-4", tokensUsed: 10, requests: 1 }]), tt), "dpu-peak"),
+			null,
+			"an account whose models are all non-DeepSeek is not shown the DeepSeek schedule"
+		);
+		assert.ok(
+			findClassName(renderWidgetData(withModels([{ model: "deepseek-v4-pro", tokensUsed: 10, requests: 1 }]), tt), "dpu-peak") !== null,
+			"a DeepSeek model keeps the hint"
+		);
+		assert.ok(
+			findClassName(renderWidgetData(withModels([]), tt), "dpu-peak") !== null,
+			"an empty model list is unknown, not proof that DeepSeek is unused"
+		);
 	} finally {
 		Date.now = realNow;
 	}

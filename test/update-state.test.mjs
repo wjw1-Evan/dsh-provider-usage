@@ -124,3 +124,26 @@ test("readPackageVersion returns the declared version", () => {
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("a prerelease release is offered only to somebody already on that prerelease", () => {
+	// The rule of every semver range (`^x.y.z`): a release never moves to a
+	// prerelease, a prerelease moves within its own x.y.z or to a release. A
+	// `next` tag that reached `latest` by mistake therefore never offers a
+	// release candidate to users on a release.
+	const offered = (current, latest) => buildUpdateInfo({ current, installed: current, latest, kind: "registry" });
+	assert.equal(offered("0.38.2", "0.39.0-rc.1").available, false);
+	assert.equal(offered("0.38.2", "0.39.0-rc.1").latest, null);
+	assert.equal(offered("0.38.2", "0.39.0+build.7").available, true, "build metadata is not a prerelease");
+	assert.equal(offered("0.38.2", "0.39.0+build.7").latest, "0.39.0+build.7");
+	assert.equal(offered("0.39.0-rc.1", "0.39.0-rc.2").available, true, "the same x.y.z moves to its next prerelease");
+	assert.equal(offered("0.39.0-rc.1", "0.39.0").available, true, "and to its release");
+	assert.equal(offered("0.39.0-rc.1", "0.40.0-beta.1").available, false, "but not to another x.y.z's prerelease");
+	assert.equal(offered("0.39.0-rc.2", "0.39.0-rc.1").available, false);
+	assert.equal(offered("1.0.0", "1.0.0-rc.1").available, false, "the release outranks its prerelease");
+	assert.equal(offered("1.0.0-rc.1", "1.0.0").available, true);
+	// A linked checkout follows the same rule for the manual-update hint.
+	const local = buildUpdateInfo({ current: "0.38.2", installed: "0.38.2", latest: "0.39.0-rc.1", kind: "local" });
+	assert.equal(local.available, false);
+	const devRestart = buildUpdateInfo({ current: "0.39.0-rc.1", installed: "0.39.0-rc.2", latest: null, kind: "local" });
+	assert.equal(devRestart.restartRequired, true, "a checkout's own prerelease step still only needs a restart");
+});

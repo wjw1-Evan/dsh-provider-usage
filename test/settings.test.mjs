@@ -786,7 +786,12 @@ test("saving settings clears the usage cache so a changed apikey is served fresh
 	});
 	assert.equal(saved.status, 200);
 
-	await callRoute(routes, "/provider-usage/usage");
+	const after = await callRoute(routes, "/provider-usage/usage");
+	// The save expires the cache: the poll answers at once with the previous
+	// values, marked stale like any expired entry, while every provider is
+	// re-read in the background.
+	assert.equal(after.body.servedStale, true);
+	await new Promise((resolve) => setImmediate(resolve));
 	assert.ok(upstreamReads() > first, "a save must drop the cache so the next read hits upstream with the saved credentials");
 });
 

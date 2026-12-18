@@ -50,12 +50,22 @@ function tempHome() {
 
 /**
  * Issue a request. Every API call is authenticated unless `auth: false` is
- * passed; `chunks` writes the body in separate TCP round trips.
+ * passed; a POST carries the panel's Origin unless `headers.origin` is set
+ * (pass `undefined` to omit it); `chunks` writes the body in separate TCP
+ * round trips.
  */
 function request(port, path, options = {}) {
 	return new Promise((resolvePromise, rejectPromise) => {
 		const authorization = "token" in options ? options.token : TOKEN;
-		const headers = { host: "127.0.0.1:" + port, ...(options.auth === false ? {} : { authorization: `Bearer ${authorization}` }), ...(options.headers ?? {}) };
+		const headers = {
+			host: "127.0.0.1:" + port,
+			...(options.auth === false ? {} : { authorization: `Bearer ${authorization}` }),
+			...((options.method ?? "GET") === "POST" && !("origin" in (options.headers ?? {})) ? { origin: "http://127.0.0.1:" + port } : {}),
+			...(options.headers ?? {})
+		};
+		for (const [name, value] of Object.entries(headers)) {
+			if (value === undefined) delete headers[name];
+		}
 		const request = httpRequest({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers, agent: options.agent }, (response) => {
 			let body = "";
 			response.setEncoding("utf8");
@@ -353,16 +363,20 @@ test("the reset-card schedule starts and stops with the server, and follows save
 	assert.equal(saved.json.config.glmResetAutoUseBefore, "1h");
 	assert.equal(calls.filter((call) => call === "invalidate").length, 1, "a saved switch or lead reaches the schedule at once");
 
-	// A lead outside the set is not stored as given, and neither is a switch
-	// that is not a boolean.
+	// A lead outside the set, or a switch that is not a boolean, is refused
+	// by name and nothing of the patch is stored.
 	const bogus = await request(port, "/api/settings", {
 		method: "POST",
 		headers: { "x-dsh-desktop": "1" },
 		body: { glmResetAutoUseBefore: "0s", glmResetAutoUse: "false" }
 	});
-	assert.equal(bogus.status, 200);
-	assert.equal(bogus.json.config.glmResetAutoUseBefore, "5m");
-	assert.equal(bogus.json.config.glmResetAutoUse, false);
+	assert.equal(bogus.status, 400);
+	assert.equal(bogus.json.error, "invalid-setting");
+	assert.equal(bogus.json.field, "glmResetAutoUseBefore");
+	assert.match(bogus.json.message, /must be one of/);
+	const afterBogus = await request(port, "/api/settings");
+	assert.equal(afterBogus.json.config.glmResetAutoUseBefore, "1h");
+	assert.equal(afterBogus.json.config.glmResetAutoUse, false);
 
 	await instance.stop();
 	assert.equal(calls.at(-1), "stop");
@@ -639,6 +653,172 @@ test("launch-at-login refuses uninstalled apps and enables the agent when presen
 	});
 	assert.equal(disabled.status, 200);
 	assert.equal(disabled.json.launchAtLogin.enabled, false);
+});
+
+test("a POST without an Origin is refused, token and desktop header or not", async (t) => {
+	const { port } = await startServer(t);
+	const missing = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1", origin: undefined },
+		body: { cacheMs: 1000 }
+	});
+	assert.equal(missing.status, 403);
+	assert.equal(missing.json.error, "forbidden-origin");
+	assert.match(missing.json.message, /Origin/);
+	const after = await request(port, "/api/settings");
+	assert.equal(after.json.config.cacheMs, 30000, "nothing was written");
+	// The same for every mutating route.
+	for (const path of ["/api/credentials", "/api/launch-at-login", "/api/update"]) {
+		const refused = await request(port, path, { method: "POST", headers: { "x-dsh-desktop": "1", origin: undefined }, body: {} });
+		assert.equal(refused.status, 403, path);
+	}
+});
+
+test("an invalid settings value is refused with its field and rule, and the opt-in cannot be widened through the API", async (t) => {
+	const { home, port } = await startServer(t);
+	// The defence-in-depth case: a bearer-token holder names another program's
+	// secret and a host of their own.
+	const exfiltrate = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { kimiApiKeyEnv: "AWS_SECRET_ACCESS_KEY", kimiBaseUrl: "https://attacker.example", cacheMs: 1000 }
+	});
+	assert.equal(exfiltrate.status, 400);
+	assert.equal(exfiltrate.json.error, "invalid-setting");
+	assert.equal(exfiltrate.json.field, "kimiApiKeyEnv");
+	assert.match(exfiltrate.json.message, /KIMI_API_KEY/);
+	assert.match(exfiltrate.json.message, /customEndpoints/);
+	const after = await request(port, "/api/settings");
+	assert.equal(after.json.config.kimiApiKeyEnv, "KIMI_API_KEY");
+	assert.equal(after.json.config.kimiBaseUrl, "");
+	assert.equal(after.json.config.cacheMs, 30000, "the whole patch is refused, valid fields included");
+
+	const host = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { kimiBaseUrl: "https://attacker.example" }
+	});
+	assert.equal(host.status, 400);
+	assert.equal(host.json.field, "kimiBaseUrl");
+	assert.match(host.json.message, /https:\/\/api\.kimi\.ai or https:\/\/api\.kimi\.com/);
+
+	const file = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { opencodeConsoleDbFile: "/Users/someone/Library/Cookies.sqlite" }
+	});
+	assert.equal(file.status, 400);
+	assert.equal(file.json.field, "opencodeConsoleDbFile");
+
+	// The opt-in itself is not writable, so a later patch cannot use it.
+	const widen = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { customEndpoints: true }
+	});
+	assert.equal(widen.status, 200);
+	assert.equal(widen.json.config.customEndpoints, false);
+	assert.equal(readFileSync(desktopConfigPath({ home, env: {} }), "utf8").includes("attacker.example"), false);
+
+	// An official host (any path) is accepted without any opt-in.
+	const official = await request(port, "/api/settings", {
+		method: "POST",
+		headers: { "x-dsh-desktop": "1" },
+		body: { kimiBaseUrl: "https://api.kimi.com/coding/v1" }
+	});
+	assert.equal(official.status, 200);
+	assert.equal(official.json.config.kimiBaseUrl, "https://api.kimi.com/coding/v1");
+});
+
+test("a hand-edited file with a foreign credential name is reported, and never read as a credential", async (t) => {
+	const home = tempHome();
+	mkdirSync(join(home, ".dsh-provider-usage"), { recursive: true });
+	writeFileSync(desktopConfigPath({ home, env: {} }), JSON.stringify({
+		kimiApiKeyEnv: "AWS_SECRET_ACCESS_KEY",
+		kimiBaseUrl: "https://attacker.example",
+		glmApiKeyEnv: "GLM_TEAM_KEY"
+	}));
+	const seen = [];
+	const { port, instance } = await startServer(t, {
+		home,
+		env: { AWS_SECRET_ACCESS_KEY: "aws-secret" },
+		readers: { ...fakeReaders(), kimi: async ({ config, resolveCredential }) => {
+			const hit = await resolveCredential([config.kimiApiKeyEnv, "KIMI_API_KEY"]);
+			seen.push({ ref: hit && hit.ref, base: config.kimiBaseUrl });
+			return provider("kimi", 40);
+		} }
+	});
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const settings = await request(port, "/api/settings");
+	assert.equal(settings.json.config.kimiApiKeyEnv, "KIMI_API_KEY", "the foreign name fell back to the vendor's own");
+	assert.equal(settings.json.config.glmApiKeyEnv, "GLM_TEAM_KEY", "a vendor-prefixed rename survives");
+	assert.equal(settings.json.warnings.length, 2);
+	assert.match(settings.json.warnings[0], /^kimiApiKeyEnv was ignored: "AWS_SECRET_ACCESS_KEY"/);
+	await request(port, "/api/usage");
+	assert.deepEqual(seen, [{ ref: null, base: "" }], "the reader asked for Kimi's own names and nothing answered");
+	assert.equal(instance.collector.stats().length, 6);
+});
+
+test("a settings save keeps the cache of every provider it does not touch", async (t) => {
+	const calls = Object.fromEntries(IDS.map((id) => [id, 0]));
+	const counting = Object.fromEntries(IDS.map((id) => [id, async () => { calls[id] += 1; return provider(id, 40); }]));
+	const { port } = await startServer(t, { readers: counting });
+	await request(port, "/api/usage");
+	assert.deepEqual(calls, Object.fromEntries(IDS.map((id) => [id, 1])));
+
+	const cosmetic = await request(port, "/api/settings", { method: "POST", headers: { "x-dsh-desktop": "1" }, body: { locale: "en", refreshMs: 120000 } });
+	assert.equal(cosmetic.status, 200);
+	await request(port, "/api/usage");
+	assert.deepEqual(calls, Object.fromEntries(IDS.map((id) => [id, 1])), "a language or cadence change costs no upstream request");
+
+	const region = await request(port, "/api/settings", { method: "POST", headers: { "x-dsh-desktop": "1" }, body: { kimiRegion: "cn" } });
+	assert.equal(region.status, 200);
+	await request(port, "/api/usage");
+	assert.equal(calls.kimi, 2, "only the provider whose host changed is read again");
+	assert.equal(calls.glm, 1);
+
+	const key = await request(port, "/api/credentials", { method: "POST", headers: { "x-dsh-desktop": "1" }, body: { provider: "glm", value: "sk-glm" } });
+	assert.equal(key.status, 200);
+	await request(port, "/api/usage");
+	assert.equal(calls.glm, 2, "a saved key belongs to its own provider");
+	assert.equal(calls.kimi, 2);
+	assert.equal(calls.minimax, 1);
+});
+
+test("every 405 names the allowed methods and every response is same-origin only", async (t) => {
+	const { port } = await startServer(t);
+	const usage = await request(port, "/api/usage", { method: "POST", headers: { "x-dsh-desktop": "1" }, body: {} });
+	assert.equal(usage.status, 405);
+	assert.equal(usage.headers.allow, "GET");
+	const health = await request(port, "/api/health", { method: "POST", headers: { "x-dsh-desktop": "1" }, body: {} });
+	assert.equal(health.status, 405);
+	assert.equal(health.headers.allow, "GET, HEAD");
+	const settings = await request(port, "/api/settings", { method: "PUT", body: "" });
+	assert.equal(settings.status, 405);
+	assert.equal(settings.headers.allow, "GET, HEAD, POST");
+
+	// The panel's document and its API are for the panel's own origin: another
+	// site's page gets neither a window handle nor a readable resource.
+	const page = await request(port, "/");
+	assert.equal(page.headers["cross-origin-opener-policy"], "same-origin");
+	assert.equal(page.headers["cross-origin-resource-policy"], "same-origin");
+	const api = await request(port, "/api/health");
+	assert.equal(api.headers["cross-origin-resource-policy"], "same-origin");
+	assert.equal(api.headers["access-control-allow-origin"], undefined, "still no CORS");
+});
+
+test("the server records its own pid, port and version for the CLI and the updater, never the token", async (t) => {
+	const { home, instance, port } = await startServer(t);
+	const stateFile = join(home, ".dsh-provider-usage", "server.json");
+	const state = JSON.parse(readFileSync(stateFile, "utf8"));
+	assert.equal(state.pid, process.pid);
+	assert.equal(state.port, port);
+	assert.equal(state.version, "9.9.9-test");
+	assert.equal(typeof state.startedAt, "string");
+	assert.equal(readFileSync(stateFile, "utf8").includes(TOKEN), false);
+	assert.equal("token" in state, false);
+	await instance.stop();
+	assert.equal(existsSync(stateFile), false, "a clean stop removes the record");
 });
 
 test("the server starts when it is launched through a symlinked path", { timeout: 30000 }, async (t) => {

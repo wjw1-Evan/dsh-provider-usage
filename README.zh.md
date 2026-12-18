@@ -33,15 +33,19 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
 - **DeepSeek 余额** — 账户余额（`GET https://api.deepseek.com/user/balance`）作为第一
   张卡显示，上方是余额徽章，下方一行标出「充值 / 赠送」的构成。DeepSeek 是按量付费、
   没有 5 小时 / 周 / 月窗口，所以这张卡没有进度条，只占一行；余额 ≤ 5 时徽章转黄、
-  ≤ 1 转红，接口返回 `is_available: false`（余额不足以调用）时直接给出提示。默认显示，
-  可用 `deepseekEnabled` 关闭。
+  ≤ 1 转红，接口返回 `is_available: false`（余额不足以调用）时直接给出提示。余额为 0
+  时接口不返回币种行、只带 `is_available: false`，卡片显示 ¥0.00 与「余额不足」提示，
+  而不是一张错误卡。默认显示，可用 `deepseekEnabled` 关闭；`deepseekBaseUrl` 可填到
+  `/v1`，也可填完整的 `/chat/completions` 地址。
 - **OpenCode GO** — 5 小时窗口、周窗口、月窗口（API 中 5 小时字段名为 `rolling`）。优先读取
   `dsh-opencode-go` 插件当前账号的 `opencodeGoUsage` 宿主服务，失败时回退到官方
   `GET /v1/usage`。有 OpenCode 控制台登录时，卡片底部汇总行会显示当前套餐周期的
   token 消耗（`Token: …`，输入 + 输出 + 缓存，0.8.13 起），数据来自控制台的
   `/console/api/v2/usage/export` CSV；tooltip 还会带上账单周期、控制台工作区、缓存
-  命中率、主要模型及请求数。按当前速度会在重置前耗尽周/月窗口时，该行会显示线性
-  推算的用尽日期。卡片底部还会标出 DeepSeek 模型的峰谷时段（工作日 09:00–12:00、
+  命中率、主要模型及请求数。CSV 导出上限 8 MiB；周期无效（空或倒置）时不显示 Token
+  行而不是显示 0；周期长度按 30 天推定，所以 31 天的月会少算首日、2 月会多算上期
+  2 天。按当前速度会在重置前耗尽周/月窗口时，该行会显示线性推算的用尽日期。卡片底部
+  还会标出 DeepSeek 模型的峰谷时段（工作日 09:00–12:00、
   14:00–18:00，UTC+8；0.29.0 起），并用「高峰中 / 非高峰」小标签实时显示状态：只有
   DeepSeek V4.1 Flash / V4 Pro 在高峰按低谷价 2 倍计费、额度也按 2 倍消耗，其他
   模型不分峰谷；悬停可看到北京时间与距离下次切换的倒计时。
@@ -59,7 +63,9 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   匹配线路时按凭据名（`ZAI_CODING_CN_API_KEY`、`BIGMODEL_API_KEY` 等）判断。
   插件先问推断出的版本，再用另一个版本兜底；组件在账号旁用「国际版 / 国内版」小
   标签标出实际回答的版本，插件设置页可选择自动 / 国际版 / 国内版 / 自定义接口。
-  两个版本都失败时，错误信息分别列出各自的返回，而不是只报最后一次探测。GLM 卡片
+  两个版本都失败时，错误信息分别列出各自的返回，而不是只报最后一次探测。只有
+  「本站不认识 Key / 本站没有套餐」的 `success: false` 才会换站；限流与系统错误
+  沿用上次数据；欠费等其它状态直接报错。GLM 卡片
   底部还会标出 Z.ai 的高峰时段（周一至周五 14:00–18:00，UTC+8；0.8.10 起），并用「高峰中 /
   非高峰」小标签实时显示当前状态；悬停可看到北京时间与距离下次切换的倒计时。该提示
   只解释时段，不改变接口返回的配额百分比。Credit 制套餐（`CREDIT_LIMIT`）直接显示
@@ -89,30 +95,37 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   24 小时 / 3 天）时，使用到期最早的一张——每次检查最多用一张，同时到期时周卡优先——
   且仅在 GLM 已启用、开关打开时进行（默认开启；插件设置页的 GLM 卡片和面板设置页的
   「GLM 重置卡」里都有开关和提前量）。
-  检查每 30 秒一次，只在有卡进入提前量或满一小时时才访问网络；用卡前会重新读取库存，
-  并且始终按 record id 指定要用的卡，所以即使小组件与 macOS 面板同时运行，同一张卡也
-  不会被用两次。此时「重置卡」一段不再显示到期日，而是显示距自动使用的倒计时，并统计
+  检查每 30 秒一次，只在有卡进入提前量或满一小时时才访问网络；启动后首次库存读取在
+  30 秒后，UI 的新鲜读取算作本小时的库存刷新。用卡前会重新读取库存，并且始终按
+  record id 指定要用的卡；「重新读取库存 → 选卡 → 用卡 → 验证」整段由
+  `~/.dsh-provider-usage/glm-auto-redeem.lock`（0600，含 pid 与时间）串行化，另一端
+  遇到锁时本次跳过、30 秒后再看，所以即使小组件与 macOS 面板同时运行，同一张卡也
+  不会被用两次。持有者进程消失或锁超过 3 分钟即被接管；锁不可用时退回无锁并记录一次
+  警告。此时「重置卡」一段不再显示到期日，而是显示距自动使用的倒计时，并统计
   最近 24 小时自动用掉的张数；用卡失败会直接显示在这一段上，所以卡在反复失败中过期时，这一段
   仍会保留一天。悬停/点击会标出等待使用的那张卡，并说明规则、最近一次用卡和最近一次失败。
-  用卡被拒绝时按递增间隔重试，最多 5 次；每次尝试都写入 DSH profile 目录下的
-  `glm-auto-redeem.json`（面板的记录在 `~/.dsh-provider-usage/` 下，权限均为 0600）。
+  用卡被拒绝时按递增间隔重试，最多 5 次（同一张卡的 5 次预算两端共享）；每次尝试都写入
+  两端共用的 `~/.dsh-provider-usage/glm-auto-redeem.json`（0600；DSH 宿主不再写 profile
+  目录，`DSH_PROVIDER_USAGE_HOME` 可重定位该目录，两端须同时设置）。
   提前量内这台 Mac 必须保持唤醒，且 DSH 或面板至少有一个在运行，否则卡仍会过期——
   可以把提前量调大留出余量。
 - **订阅外充值余额** — OpenCode GO 显示 OpenCode Zen 预付费余额，Command Code 显示
   购买额度 + 免费额度的 “Extra Credits” 余额；两者都显示在账号/套餐旁，并出现在
   `/provider-usage` 文本中。OpenCode 控制台令牌依次从 `OPENCODE_CONSOLE_TOKEN`、
-  OpenCode CLI 的 auth.json 或本机 `opencode.db` 自动发现，令牌不会离开宿主进程。
+  本机 `opencode.db`、旧版 auth.json 自动发现，令牌不会离开宿主进程。
   没找到控制台令牌时，余额位置显示可点击的「配置余额」，点击直接打开本插件设置页；
   设置页内为分步引导：可复制的登录命令、控制台网页链接与「重新检测」按钮。
   Command Code 的悬停提示会拆成「购买 + 免费」；credits 响应没有这两个池时显示
   灰色「无充值额度」。
 - **数据新鲜度** — 宿主在后台刷新、先用上次成功数据应答时，组件标题栏显示小的
-  「缓存」标签；刷新按钮的 tooltip 给出上次成功更新时间，避免把旧数字当成新读取。
+  「缓存」标签，徽标会点名落后的服务商及各自时间；「上次更新」只统计新鲜卡片，
+  避免把旧数字当成新读取。读取失败时组件保留上次数据，并显示「缓存」与错误行。
 - **新版本提示与 DSH 更新** — npm registry 上出现更高版本时，组件标题栏显示
   「新版本 vX」徽标；点击一次进入确认态，再点一次就通过 DSH 插件管理器的
   `updateBundle` 接口执行更新（显示检查/移除/安装/回滚步骤），成功后提示刷新页面，
-  需要重启时提示「重启后生效」。插件本身不下载、不替换任何文件——安装始终由
-  DSH 插件管理器/插件市场这一个写者完成，避免版本回弹、`unexpected-package` 回滚
+  需要重启时显示「重启后生效」提示 chip（不是按钮）。插件本身不下载、不替换任何
+  文件——安装始终由 DSH 插件管理器/插件市场这一个写者完成，避免版本回弹、
+  `unexpected-package` 回滚
   以及运行中旧模块与磁盘新文件混版。当前 DSH 不支持该接口时，徽标改开官方插件
   详情页，再退回 npm 包页面。本地 `link:` 检出（开发模式）不会被提供这种更新——
   DSH 插件管理器会拒绝它——因此徽标在检出目录已领先运行中的宿主时显示
@@ -121,42 +134,55 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   宿主，或 profile 不可读）时显示「vX · 插件面板更新」而不是可点的按钮；
   `updateBundle` 超过三分钟没有回包（宿主重启、模块重载会丢掉回包）按超时处理，
   落到「更新失败：插件管理器没有回应」，不会一直停在「更新中」。
+  插件设置页新增更新行：显示版本与发行说明链接，可「跳过此版本」或「恢复提示」。
+  需要重启的更新在刷新页面后仍显示「重启生效」。
 - **余额变化动画** — 组件按正常轮询周期刷新；某个服务商的余额相比上一次轮询
   发生变化时，数字会从旧值滚动到新值，同时一个红色/绿色差值（例如 `-0.1`）
-  向上飘走并淡出。没有弹窗，也不依赖对话轮次事件；动画最多可能晚一个轮询周期。
+  向上飘走并淡出。动画遵守系统「减弱动态效果」设置，读屏只播报最终值。没有弹窗，
+  也不依赖对话轮次事件；动画最多可能晚一个轮询周期。
 - **余额低额预警** — 余额 ≤ 5 时余额徽章转黄、≤ 1 转红（货币单位通用），侧边栏
   和设置页的「实时用量」一致生效，不用点开卡片也能一眼看到余额告急。
 - **失败可一键重试** — 读取失败时，组件里的错误文字本身可点击（也支持键盘
-  Enter/空格），立即强制重新读取。
+  Enter/空格，并带可见的键盘焦点环），立即强制重新读取。
 - **网络抖动不会清空卡片** — 只在网络层失败的刷新（`fetch failed`、超时、HTTP
   `5xx`/`429`）直接返回上一次成功读取的结果（`servedStale: true`），不显示错误，
-  组件继续显示旧数字，宿主在后台重试。真正的失败——密钥缺失或被拒、供应商
-  `{ success: false }`——仍会显示错误卡片，并让记住的旧数据失效。
+  组件继续显示旧数字，宿主在后台重试。这样的旧文档带 `staleSince`（上次成功读取
+  的时间）；连续失败超过 24 小时后改为错误卡片并带 `lastGoodAt`，不再无限供给过期
+  数字。后台重验证期间的普通轮询同样立即返回旧值（`?refresh=1` 仍等待新读取）；
+  缓存的错误卡片不会再被标成「缓存」数据。上游持续失败时按 1 秒 → 5 分钟的指数
+  退避重试，手动刷新不受影响。真正的失败——密钥缺失或被拒、供应商
+  `{ success: false }` 的硬错误信封（限流/服务端错误除外，见「凭据」）——仍会显示
+  错误卡片，并让记住的旧数据失效。
 - **同源代理** — 浏览器只访问 `/provider-usage/usage` 和
-  `/provider-usage/settings`，API Key 始终留在宿主进程。
+  `/provider-usage/settings`，API Key 始终留在宿主进程；没有 `connection` 服务时，
+  Host 白名单为「回环 + `webServer.host` 监听地址」，不会跳过检查。
 - **故障隔离** — 一个服务商失败不会影响其他服务商；只要还有服务商成功，路由就返回
   `200`，全部失败才返回 `502`。部分接口失败时数字照常显示，但健康点变黄，悬停
-  列出失败的那几个接口（瞬时失败不再列出，见上）。
+  列出失败的那几个接口（瞬时失败不再列出，见上）。错误摘要会额外脱敏 JWT、点分 Key、
+  JSON 字段形密钥与当前令牌本身；`429`/`503` 的 `Retry-After` 已解析，宿主据此退避。
 - **设置快捷入口** — 组件标题栏的「设置」按钮直接打开侧边栏「插件」中的本插件
   页面，并定位到下面的配置页。
-- **插件设置页** — 侧边栏「插件」→ 本插件卡片：启用/禁用服务商、编辑凭据引用和
-  接口地址、选择 GLM、Kimi Code 与 MiniMax 的版本（自动识别时显示推断出的版本，
-  例如「自动识别 · 国内版」），
-  并查看无网络请求的检测状态。保存后立即生效。每个服务商
-  卡片内嵌「实时用量」：显示各额度窗口的百分比、剩余重置时间与订阅外充值余额（与
-  侧边栏组件同一份数据）；每个窗口与侧边栏一样：实际用量条，以及（供应商提供
-  重置时间时）灰色已流逝、蓝色预计剩余的时间轨道；页面打开期间每 60 秒自动跟随刷新，
-  并显示「更新于 HH:MM」时间戳；「刷新用量」按钮强制读取；保存设置（例如换了 apiKeyEnv 凭据引用）后会以
+- **插件设置页** — 侧边栏「插件」→ 本插件卡片：启用/禁用服务商、编辑凭据引用
+  （字母/数字/下划线，不以数字开头，最多 128 字符，留空为自动；非法时字段下内联
+  说明且保存按钮禁用）和接口地址、选择 GLM、Kimi Code 与 MiniMax 的版本（自动识别时
+  显示推断出的版本，例如「自动识别 · 国内版」），并查看无网络请求的检测状态。保存后
+  立即生效；保存期间继续输入的内容不会被重读回滚。每个服务商卡片内嵌「实时用量」：
+  显示各额度窗口的百分比、剩余重置时间与订阅外充值余额（与侧边栏组件同一份数据）；
+  每个窗口与侧边栏一样：实际用量条，以及（供应商提供
+  重置时间时）灰色已流逝、蓝色预计剩余的时间轨道；页面打开期间每 60 秒自动跟随刷新
+  （按钮不再随之闪烁），只对新鲜数据显示「更新于 HH:MM」，陈旧数据显示「缓存」chip；
+  「刷新用量」按钮强制读取；保存设置（例如换了 apiKeyEnv 凭据引用）后会以
   `refresh=1` 立即重新读取，马上反映新凭据的用量与余额。
   GLM 卡片底部还有一条**推广链接**（Z.ai「邀请好友得积分」），可点击打开或一键复制；
   链接是写死的常量，不经过设置接口，也不会被保存的表单覆盖。
-- **`/provider-usage` 聊天命令** — 在对话中打印所有启用服务商的用量文本。
+- **`/provider-usage` 聊天命令** — 在对话中打印所有启用服务商的用量文本；与 HTTP
+  路由一样带重置卡视图、缓存标记和相对倒计时。
 - **时间条** — 额度条下方，灰色是窗口已流逝时间，蓝色是剩余时间，几何尺寸与参考
   组件一致。每个窗口右侧显示距重置的剩余时间；窗口用尽时百分比后会多一个
   「已超限」小标签（限流时是「限流中」），倒计时照常显示，悬停还能看到绝对重置时刻。
 - **`x-opencode-session` 修复** — 运行时为 OpenCode GO 聊天请求注入真实的会话 id，
-  不修改 DSH 安装文件。
-- **中英文 UI** — 通过 DSH locale 服务。
+  不修改 DSH 安装文件；网关 base 匹配按 URL 解析，主机大小写与默认端口不影响匹配。
+- **中英文 UI** — 通过 DSH locale 服务；时间格式跟随 DSH 语言，而不是浏览器语言。
 - **独立的 macOS 桌面面板** — 同一个用量视图也能作为菜单栏应用悬浮在其他窗口之上或贴在桌面上，可随登录启动，DSH 关闭时仍持续刷新。设置页输入的密钥保存在 `desktop.json`（0600），并以环境变量兜底（不依赖 DSH 凭据库），并镜像侧边栏组件的卡片细节（头部百分比与按低余额变色的余额、绝对已用/上限或 Token 总量、预计用尽日期、GLM 订阅周期统计与重置卡、实时峰谷标记（OpenCode GO 只针对其 DeepSeek 模型）、折叠、即时且可点击固定的提示）；插件自身的更新徽章仍留在插件中，macOS 面板有自己的 app 更新器。见 [macOS 桌面版](#macos-桌面版)。
 
 ## 安装
@@ -226,7 +252,11 @@ npx dsh-multi-provider-usage install
 |---|---|
 | `~/Applications/DSH Provider Usage.app` | 应用本体 |
 | `~/.dsh-provider-usage/desktop.json` | 面板设置（0600） |
-| `~/.dsh-provider-usage/glm-auto-redeem.json` | 自动使用重置卡的记录（0600） |
+| `~/.dsh-provider-usage/desktop.json.bak` | 被替换前保留的不可解析设置文件（0600） |
+| `~/.dsh-provider-usage/server.json` | 运行中服务的记录（pid、端口、版本、启动时间；不含 token） |
+| `~/.dsh-provider-usage/updates/` | 更新暂存包与旧版备份 |
+| `~/.dsh-provider-usage/glm-auto-redeem.json` | 自动使用重置卡的共享记录（0600，DSH 插件与面板共用） |
+| `~/.dsh-provider-usage/glm-auto-redeem.lock` | 跨进程用卡锁（0600，含 pid 与时间） |
 | `~/.dsh-provider-usage/runtime.json` | 安装器记录的 Node / 服务 / 应用路径（0600） |
 | `~/.dsh-provider-usage/desktop.log` | 应用与服务输出 |
 | `~/.dsh-provider-usage/desktop-launchd.log` | 登录项由 launchd 捕获的 stdio（与轮转的 `desktop.log` 分开） |
@@ -263,10 +293,13 @@ npx dsh-multi-provider-usage install
 `dsh-multi-provider-usage`，发现新版本后**直接自动安装**：下载已发布的 npm
 tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
 `desktop/cli.mjs install` 重新构建和替换，最后自动重新打开新 app（无需点击）。
-更新是常开的，没有开关；**设置 → 更新 → 检查并更新** 只是手动触发一次检查，
-发现新版本后同样直接安装。这条路径只更新 app，不会安装或修改 DSH 插件。构建
-仍需要 Node 22+ 与 Xcode Command Line Tools；缺少时 app 会提示并保持当前版本
-运行。当前版本不包含预构建 app 资产，更新仍需在本机构建。
+registry 上的预发布版本不会提供给稳定版安装，只有本身是预发布版的安装才跟踪
+预发布。旧 app 会备份，备份保留到新 app 的服务确认启动（最多 45 秒）后才删除，
+否则自动回滚到旧版；更新失败后点徽标即可重试，更新 journal（`update-state.json`）
+记录同一版本的 `attempts`。更新是常开的，没有开关；**设置 → 更新 → 检查并更新**
+只是手动触发一次检查，发现新版本后同样直接安装。这条路径只更新 app，不会安装或
+修改 DSH 插件。构建仍需要 Node 22+ 与 Xcode Command Line Tools；缺少时 app 会
+提示并保持当前版本运行。当前版本不包含预构建 app 资产，更新仍需在本机构建。
 
 <img src="docs/settings.png" alt="桌面设置：服务商、面板位置、登录时启动" width="420">
 
@@ -286,12 +319,22 @@ tarball、校验 SHA-512、解包并备份当前 app，再运行新版包内的
 创建 token，经管道交给原生应用，再注入面板，因此本机其他进程或网页无法读取设置
 或触发服务商请求。token 不会出现在接口响应、日志或应用 argv 中。服务还拒绝
 非回环 `Host`，也拒绝跨源写入；修改类 `POST` 必须带 `X-DSH-Desktop: 1` 和匹配的
-`Origin`。静态面板文件公开但不含数据，接口永远不会返回凭据值。浏览器标签页拿不到
-token，因此面板只能在应用内使用。
+`Origin`，不带 `Origin` 的 `POST` 一律 `403`。静态面板文件公开但不含数据，接口永远
+不会返回凭据值。浏览器标签页拿不到 token，因此面板只能在应用内使用。
+
+**设置接口** — `GET /api/settings` 返回当前配置、凭据状态与 `warnings`
+（`string[]`：手改的 `desktop.json` 里被规则拒绝并回退默认值的字段说明）；
+`desktop.json` 的 schema 版本为 2。`POST /api/settings` 对非法值返回
+`400 { "error": "invalid-setting", "field", "message" }`，不再静默丢弃。没有
+`customEndpoints: true` 时：凭据名必须是该厂商文档里的变量名或以厂商前缀开头，
+接口地址必须在该厂商的官方域，凭据/数据库文件必须使用服务商默认位置。
+`customEndpoints: true` 只能手改 `desktop.json` 打开（API 不能写入它），并同时放开
+这三项。
 
 **CLI**
 
 ```bash
+node desktop/cli.mjs --version
 node desktop/cli.mjs status [--json]
 node desktop/cli.mjs login on|off
 node desktop/cli.mjs open
@@ -299,8 +342,15 @@ node desktop/cli.mjs stop
 node desktop/cli.mjs uninstall [--purge]
 ```
 
+退出码为 `0`（成功）、`1`（运行失败）或 `2`（用法错误，例如未知命令或缺参数）；
+`--json` 下错误也以 JSON 写到 stderr（`{ "error": "command-failed", "command",
+"message" }`）。`status` 的 `Running:` 行给出服务地址与 pid（未运行时为
+`Running: not running`）。
+
 `uninstall` 会删除应用和登录项，但保留 `~/.dsh-provider-usage`（设置、日志、
-运行时记录），除非传入 `--purge`。它不会卸载 DSH 插件。
+运行时记录），除非传入 `--purge`；未安装时提示
+`<path> was not installed; removed the login item`。`--purge` 还会清除面板的偏好
+设置与已保存的窗口状态。它不会卸载 DSH 插件。
 
 **从源码构建与运行**
 
@@ -329,7 +379,9 @@ node desktop/cli.mjs run       # 构建并用独立的设置目录启动
 **国内 / 国际 Key 同时存在时**：默认的 `glmApiKeyEnv` 只是占位，插件优先使用
 Models 里 GLM 模型线路所用的凭据（`zai-coding-cn` → 国内版，`zai` → 国际版），
 再按上表的国内优先顺序解析；只有在设置里显式指定的引用名才优先于模型线路。设置页
-会在凭据名后标出「跟随模型线路」，便于确认这次读到的是哪一把 Key。
+会在凭据名后标出「跟随模型线路」，便于确认这次读到的是哪一把 Key。桌面版没有模型
+线路，解析顺序与宿主一致：未显式指定时按 `GLM_KNOWN_REFS`（国内命名的 Key 优先）；
+桌面设置里显式选择的引用名仍排最前。
 
 **Kimi Code 与 MiniMax** 对各自的线路遵循同一规则（`kimi-coding` → 国内站
 `api.kimi.com`；`minimax` → 国际站 `api.minimax.io`，`minimax-cn` → 国内站
@@ -352,9 +404,13 @@ DeepSeek 是按量付费，只有余额一个指标：`GET {deepseekBaseUrl}/use
 用 `Authorization: Bearer <API Key>` 认证，返回 `is_available` 与
 `balance_infos[]`（`currency`、`total_balance`、`granted_balance`、
 `topped_up_balance`；金额是字符串，多币种时取第一行可用的）。
+余额为 0 时接口可能不返回任何币种行、只带 `is_available: false`，此时读作 ¥0.00
+（不可用）并显示「余额不足」提示，而不是畸形响应。
 凭据默认读 `DEEPSEEK_API_KEY`（可用 `deepseekApiKeyEnv` 改名），与 DSH 的
 `deepseek` 模型线路使用同一个凭据名；没有密钥时卡片按错误处理并提示要设置的
-引用名，而不是显示一张空卡片。`deepseekBaseUrl` 可覆盖接口地址（例如走代理）。
+引用名，而不是显示一张空卡片。`deepseekBaseUrl` 可覆盖接口地址（例如走代理），
+可以填到 `/v1`，也可以填完整的 `/chat/completions` 地址：读取时会去掉这些后缀，
+再拼上 `/user/balance`。
 
 ### OpenCode 控制台余额
 
@@ -434,10 +490,14 @@ HTTP `5xx` 或 `429`——不再把服务商替换成错误卡片。只要宿主
 显示上一次的数字，而不是 `Command Code: Command Code /alpha/whoami: fetch failed; …`。
 该规则对所有服务商生效，不只 Command Code。瞬时性的**部分**接口失败也不会进入
 `meta.errors`，健康点与 tooltip 保持安静。真正的失败不会被隐藏：缺少密钥、`401` /
-`403`、供应商 `{ success: false }` 信封，或尚无任何成功读取的服务商，仍会显示错误
-卡片（真正的失败还会让记住的旧数据失效）。判定依据是各家自己的状态码——OpenCode
-GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成网络抖动；辅助的 OpenCode
-控制台余额请求同理，网络失败时沿用上一次余额而不是显示「余额 —」。
+`403`、供应商 `{ success: false }` 信封中的硬错误，或尚无任何成功读取的服务商，仍会
+显示错误卡片（真正的失败还会让记住的旧数据失效）。有两类失败与网络抖动同等对待：
+DSH 账户服务的余额查询失败（网络、超时、`5xx` 或响应结构变化），以及 Command Code
+以 `success: false` 信封表达的限流/服务端错误；它们同样沿用旧数据。其它
+`{ success: false }` 信封（权限、无效 Key、额度用尽等）仍是硬错误。判定依据是各家
+自己的状态码——OpenCode GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成
+网络抖动；辅助的 OpenCode 控制台余额请求同理，网络失败时沿用上一次余额而不是显示
+「余额 —」。
 
 **GLM 防御性解析（0.8.7 起）**：`percentage` 接受数字字符串（国内版常见变体）；
 `TIME_LIMIT` 缺 `percentage` 时用 `currentValue / usage` 推导；同类型的重复 limit
@@ -459,6 +519,9 @@ GO 与 GLM 会重新包装原始错误，被拒绝的密钥也不会被误判成
 
 任一步失败都会改读内置接口，并在 `fallback` 中给出原因：`not-installed`、
 `entry-disabled`、`service-unavailable`、`read-failed`、`invalid-response`。
+服务读取的预算是 5 秒，内置回退最多 15 秒，合计不超过宿主 20 秒的读取预算。超时后
+接下来 5 分钟内直接读内置接口（不再等待服务），`fallback` 原因为 `read-failed`，
+消息说明还剩多少秒跳过；服务以其它错误回答时仍在下一次轮询重试。
 组件显示「内置」徽标，悬停可看原因和消息。`opencodeGoSource: "builtin"` 会固定
 走 HTTP 接口，完全不读取另一个插件。
 
@@ -544,7 +607,7 @@ token。**GLM credit 套餐与用量统计(0.8.13 起)**:`CREDIT_LIMIT` 窗口�
 (`{ at, message, recordId }`)是最近一次失败,同样会显示在这一段上。所有时间都是绝对值,倒计时不会改变文档及其
 ETag。统计窗口跟随当前订阅周期,
 即 `meta.subscription.currentRenewTime` 到 `nextRenewTime`(按供应商的 UTC+8 日历,
-并遵守其 31 天上限),`meta.usage.rangeStart`/`rangeEnd` 即该周期;仅当订阅读取失败时
+并遵守其 31 天上限,且不晚于今天),`meta.usage.rangeStart`/`rangeEnd` 即该周期;仅当订阅读取失败时
 才回退到最近 7 天。`meta.subscription`(产品名、计费周期、当前与下次续费)用于丰富套餐
 徽章的 tooltip。**充值链接(0.8.3 起)**:OpenCode
 预付余额偏低且控制台标记可充值时,徽章直接链接到
@@ -585,14 +648,14 @@ Loader 直接读取导出的 `Config` schema；所有字段都是 `.volatile()`�
 | `glmResetAutoUseBefore` | `"5m"` | 距到期多久时用卡：`5m`、`1h`、`6h`、`24h`、`72h` |
 | `kimiEnabled` | `true` | 显示 Kimi Code |
 | `kimiApiKeyEnv` | `"KIMI_API_KEY"` | 凭据引用 |
-| `kimiBaseUrl` | `""` | 可选接口地址覆盖：站点、`/coding` 或 `/coding/v1` |
+| `kimiBaseUrl` | `""` | 可选接口地址覆盖：站点、`/coding` 或 `/coding/v1`；带路径时徽章仍显示实际回答的国内/国际版本，而不是「自定义」 |
 | `kimiRegion` | `"auto"` | `auto`、`intl`、`cn`、`custom` |
 | `minimaxEnabled` | `true` | 显示 MiniMax Coding Plan |
 | `minimaxApiKeyEnv` | `"MINIMAX_API_KEY"` | 凭据引用 |
-| `minimaxBaseUrl` | `""` | 可选接口地址覆盖：站点，可带 `/v1` 结尾 |
+| `minimaxBaseUrl` | `""` | 可选接口地址覆盖：站点，可带 `/v1` 结尾；带路径时徽章仍显示实际回答的国内/国际版本，而不是「自定义」 |
 | `minimaxRegion` | `"auto"` | `auto`、`intl`、`cn`、`custom` |
 | `cacheMs` | `30000` | 单个服务商的宿主缓存 TTL |
-| `updateCheck` | `true` | npm 新版本提示（24 小时） |
+| `updateCheck` | `true` | npm 新版本提示（24 小时）；稳定版不升到预发布，预发布只升同一 `x.y.z` 的更新 |
 | `injectSessionHeader` | `true` | OpenCode GO 会话头修复 |
 | `providerOrder` | 全部服务商 id | 组件中的显示顺序；在插件设置里拖动卡片调整 |
 
@@ -672,17 +735,25 @@ Command Code 部分接口失败：数字照常显示，但健康点变黄，悬�
 （瞬时失败——超时、`5xx`、`429`——不会列出，见上文「瞬时失败沿用旧数据」）。错误
 卡片仍保留已经解析出的套餐信息。
 
+瞬时失败的错误对象可带 `retryAfterMs`（来自上游 `Retry-After`，秒数或 HTTP-date，
+上限 24 小时）。成功文档在旧数据供给时带 `servedStale: true`、对应 provider 的
+`staleSince`（上次成功读取的时间）与顶层 `staleSince`（最旧的一个）；连续失败超过
+24 小时后改回错误卡片，并带 `lastGoodAt`。GLM 结果的 `plan.periodStart` /
+`plan.periodEnd` 现在由订阅周期填充。
+
 **缓存与刷新语义（0.8.1 起）**：宿主为每家服务商维护 TTL 缓存（`cacheMs`，默认
 30 s）。缓存过期后，下一次请求**立即返回上一次的结果**（顶层与对应 provider 带
 `servedStale: true` 标记），同时在后台重新读取上游——慢供应商（最长 20 s 超时）
 不再阻塞侧栏 Widget 和 `/provider-usage` 命令；Widget 收到 `servedStale` 后数秒
-内自动跟进新数据。`?refresh=1` 仍是阻塞式新读（手动刷新与保存设置后的行为不
-变）；账号/来源切换不会拿到旧账号的数据。只在网络层失败的读取会返回上一次的好
-数据而不是错误（见上文「瞬时失败沿用旧数据」），后台刷新失败也不会用错误结果
-覆盖已有的好文档。保存设置会清掉缓存（下一次轮询用新设置重读），但每家服务商的
-上一次好数据会保留下来作为回退。响应带 `ETag`，携带 `If-None-Match`
-的请求在文档未变化时得到 `304`（无响应体）；侧栏 Widget 在数据无变化时自动拉
-长轮询间隔（30 s 起步，最长 2 min）。
+内自动跟进新数据，后台重验证期间的普通轮询同样立即返回旧值。`?refresh=1` 仍是
+阻塞式新读（手动刷新与保存设置后的行为不变）；账号/来源切换不会拿到旧账号的数据。
+只在网络层失败的读取会返回上一次的好数据而不是错误（见上文「瞬时失败沿用旧数据」），
+后台刷新失败也不会用错误结果覆盖已有的好文档。旧数据最多供给 24 小时，之后由带
+`lastGoodAt` 的错误卡取代；上游持续失败时重试间隔按 1 秒 → 5 分钟指数退避（错误带
+`retryAfterMs` 时取更长者），手动刷新立即重试。保存设置会清掉缓存（下一次轮询用新
+设置重读），但每家服务商的上一次好数据会保留下来作为回退。响应带 `ETag`，携带
+`If-None-Match` 的请求在文档未变化时得到 `304`（无响应体）；侧栏 Widget 在数据无
+变化时自动拉长轮询间隔（30 s 起步，最长 2 min）。
 
 ### `GET /provider-usage/settings`
 
@@ -742,15 +813,17 @@ MiniMax 出现之前保存的顺序仍然包含全部服务商。
 | 桌面构建/安装 | `desktop/build.mjs`、`desktop/install.mjs`、`desktop/cli.mjs` | Swift 构建、应用安装、LaunchAgent、CLI |
 | 桌面 UI | `desktop/ui/*` | 零框架依赖的 HTML/CSS/JS 面板；`app.js` 与 `style.css` 由 `scripts/build-desktop-ui.mjs` 按 `desktop/ui/app-parts/*`、`desktop/ui/style-parts/*` 顺序拼接生成 |
 
-桌面服务只与插件共用 `lib/providers.js` 与 `lib/glm-auto-redeem.js`；它的凭据、UI、缓存与设置都是独立的。
+桌面服务与插件共用 `lib/providers.js`、`lib/glm-auto-redeem.js`（含共享 journal/锁）与
+`lib/version.js`；它的凭据、UI、缓存与设置都是独立的。
 
 浏览器 bundle 由 DSH 官方 client-modules 扫描通过 `dsh.client` +
 `exports["./client"]` 组合，并注册到 `sidebar.footer.action` 和
 `plugins.bundle.config`，与参考插件一致。
 
-会话修复只包装一次 `globalThis.fetch`；仅当请求 URL 以当前 `llm/stream` 调用的网关
-base 开头时才添加 `x-opencode-session`。base 来自
-`llm-pi-ai.providers.<route>.baseURL`，缺失时回退到 `opencodeGoBaseUrl`。
+会话修复只包装一次 `globalThis.fetch`；仅当请求 URL 与当前 `llm/stream` 调用的网关
+base 匹配（按 URL 解析，主机大小写与默认端口不影响）时才添加
+`x-opencode-session`。base 来自 `llm-pi-ai.providers.<route>.baseURL`，缺失时回退到
+`opencodeGoBaseUrl`。
 
 ## 兼容性
 
@@ -777,7 +850,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 587 个测试。
+调用 macOS API。共 698 个测试。
 测试套件与插件都要求 Node.js 22+（测试里的 `node:sqlite` 需要 22.5+）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，

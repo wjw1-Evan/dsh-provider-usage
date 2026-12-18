@@ -42,8 +42,11 @@ the DSH sidebar:
   DeepSeek is pay-as-you-go and has no 5-hour / weekly / monthly windows, so
   the card has no progress bars and costs one row; the chip turns amber at
   ≤ 5 and red at ≤ 1, and `is_available: false` (the vendor's "cannot pay for
-  calls") is called out directly. Shown by default; turn it off with
-  `deepseekEnabled`.
+  calls") is called out directly; a zero balance (no currency row and
+  `is_available: false`) shows ¥0.00 with the "balance insufficient" hint
+  instead of an error card. `deepseekBaseUrl` may point at `/v1` or a full
+  `/chat/completions` URL (only the origin is used). Shown by default; turn it
+  off with `deepseekEnabled`.
 - **OpenCode GO** — 5-hour, weekly and monthly windows (the API calls the 5-hour field `rolling`). Prefers the live
   `dsh-opencode-go` plugin's active account through its `opencodeGoUsage`
   host service, then falls back to the official `GET /v1/usage` endpoint. When
@@ -51,8 +54,12 @@ the DSH sidebar:
   shows the plan period's token consumption (`Token: …`, input + output + cache,
   since 0.8.13) from the console's v2 `/console/api/v2/usage/export` CSV, and
   its tooltip adds the billing period, console workspace, cache hit rate, top
-  models and request count. When the current pace would exhaust a weekly or
-  monthly window before it resets, the row also shows a linear run-out date.
+  models and request count. The CSV export is capped at 8 MiB, an invalid
+  period (empty or inverted) hides the `Token:` line instead of showing 0, and
+  the billing period length is assumed to be 30 days (a 31-day month loses its
+  first day; February counts 2 days of the previous period). When the current
+  pace would exhaust a weekly or monthly window before it resets, the row also
+  shows a linear run-out date.
   The card also names the DeepSeek peak windows (Mon–Fri 09:00–12:00 and
   14:00–18:00, UTC+8; since 0.29.0) with a live **Peak** / **Off-peak** chip:
   only DeepSeek V4.1 Flash and V4 Pro bill at twice the off-peak price inside
@@ -82,7 +89,10 @@ the DSH sidebar:
   stays the fallback, the GLM card badges the version that answered
   (**International** / **China**), and the plugin settings can pin one version
   (or a custom endpoint). When neither version answers, the failure names each
-  version's result instead of only the last probe. Under the numbers the GLM
+  version's result instead of only the last probe. Only a `success:false`
+  that says the site does not know the key or has no plan switches hosts;
+  throttling and system errors keep the previous data, and other states (for
+  example arrears) are a hard error. Under the numbers the GLM
   card names the plan's peak hours (Mon–Fri 14:00–18:00, UTC+8; since 0.8.10)
   with a live **Peak** / **Off-peak** chip; hovering shows the Beijing clock and
   the countdown to the next switch. The hint explains the schedule only — it
@@ -132,24 +142,34 @@ the DSH sidebar:
   plugin settings and the panel's settings both carry the switch and the lead).
   The check runs every 30
   seconds and only touches the network once a card is due or an hour has
-  passed; the inventory is re-read right before a use, and a card is always
-  addressed by its record id, so the same card is never used twice even when
-  the widget and the macOS panel both run. The reset-card segment then counts
+  passed (a fresh UI read counts as this hour's inventory refresh); the first
+  inventory read after start happens 30 seconds later. The inventory is
+  re-read right before a use, and a card is always addressed by its record id,
+  so the same card is never used twice even when the widget and the macOS
+  panel both run. Both surfaces share one journal,
+  `~/.dsh-provider-usage/glm-auto-redeem.json` (mode 0600; the DSH host no
+  longer writes the profile directory, `DSH_PROVIDER_USAGE_HOME` relocates it,
+  and both sides must set it). A lock file next to it,
+  `glm-auto-redeem.lock` (mode 0600, holding the holder's pid and time),
+  serializes re-read inventory → pick → use → verify: the other surface skips
+  its turn while the lock is held and looks again after 30 seconds, and a lock
+  whose holder is gone or older than 3 minutes is taken over. Without a usable
+  lock (an unwritable directory) it falls back to no lock and warns once. The
+  reset-card segment then counts
   down to the use in place of the expiry date and counts the cards used in the
   last 24 hours, and a failed use is named on the line itself — which also keeps the
   segment for a day when a card expired while the schedule kept failing; its
   popover marks the waiting card and states the rule, the last use and the
   last failure. A refused use is retried with growing delays, five times at
-  most; every attempt is journaled to `glm-auto-redeem.json` in the DSH
-  profile directory (the panel keeps its own journal under
-  `~/.dsh-provider-usage/`; both are mode 0600). The Mac must be awake, with
+  most, and every attempt is journaled, so one card's 5-attempt budget is
+  shared between both surfaces. The Mac must be awake, with
   DSH or the panel running, during the lead or the card still expires — raise
   the lead to leave more room.
 - **Top-up balances** — OpenCode GO shows the OpenCode Zen prepaid balance and
   Command Code shows its purchased + free "Extra Credits" balance, both as a
   badge next to the account/plan and in the `/provider-usage` text. The OpenCode
-  console token is auto-discovered from `OPENCODE_CONSOLE_TOKEN`, the OpenCode
-  CLI auth file, or its local `opencode.db`; the token never leaves the host.
+  console token is auto-discovered from `OPENCODE_CONSOLE_TOKEN`, the local
+  `opencode.db`, or the legacy `auth.json`; the token never leaves the host.
   When that token is missing, the balance slot becomes a clickable "Set up" chip
   that opens the plugin settings, where the OpenCode GO card renders a
   step-by-step setup guide, instead of silently showing nothing. Command
@@ -157,13 +177,19 @@ the DSH sidebar:
   response without either pool renders a muted **No top-up** badge.
 - **Freshness indicator** — when the host answers with its last good document
   while a refresh is still in flight, the widget header shows a small **Cached**
-  chip; the refresh button's tooltip names the last fresh update time, so stale
-  numbers are never mistaken for a fresh read.
+  chip that names the lagging providers and their times; "last updated" only
+  counts fresh cards, and a failed read keeps the previous document and shows
+  the **Cached** badge plus the error line. The refresh button's tooltip names
+  the last fresh update time, so stale numbers are never mistaken for a fresh
+  read.
 - **Update badge, DSH does the update** — when the npm registry lists a higher
   version, the widget header shows a **vX available** badge. One click arms the
   confirmation, the next calls DSH's plugin manager `updateBundle` (showing
   check/remove/install/rollback steps); success asks for a page reload and a
-  restart-needing update says "restart to apply". The plugin itself never
+  restart-needing update says "restart to apply" as a hint chip (not a
+  button) that survives a page reload. The plugin settings page has an update
+  row with a release-notes link and **skip this version** / **restore prompt**.
+  The plugin itself never
   downloads or replaces files: DSH's plugin manager or the plugin market stays
   the single writer, which avoids version ping-pong, installs rolled back as
   `unexpected-package`, and stale modules running against new files. When this
@@ -183,25 +209,39 @@ the DSH sidebar:
   a provider's balance differs from the previous poll, the number counts from
   the old value to the refreshed one while a red/green delta chip (for example
   `-0.1`) floats up and fades away. There is no popup and no turn-event
-  tracking, so the animation may appear up to one poll interval later.
+  tracking, so the animation may appear up to one poll interval later. It
+  honours the system reduce-motion setting, and screen readers announce only
+  the final value.
 - **Low-balance tone** — a balance at or below 5 renders amber and at or below 1
   renders red (thresholds are in the currency unit and apply to USD and CNY
   plans alike), in both the sidebar and the settings page's live-usage sections.
 - **Click-to-retry failures** — an error line in the widget is itself clickable
-  (and keyboard-activatable) and forces one fresh upstream read.
+  (and keyboard-activatable, with a visible focus ring) and forces one fresh
+  upstream read.
 - **Network blips never wipe the card** — a refresh that fails only on the wire
   (`fetch failed`, a timeout, HTTP `5xx`/`429`) answers with the last successful
-  read (`servedStale: true`) instead of an error, so the widget keeps its
-  numbers while the host retries in the background. Actionable failures — a
-  missing or rejected key, a vendor `{ success: false }` — still render their
-  error card and invalidate the remembered read.
+  read (`servedStale: true`, carrying `staleSince`: the time of that read)
+  instead of an error, so the widget keeps its numbers while the host retries
+  in the background; polls during a background revalidation are answered
+  immediately too. After 24 hours of continuous failure the error card
+  replaces it and names `lastGoodAt`, and a persistently failing upstream is
+  retried with exponential backoff from 1 s up to 5 min (a manual refresh is
+  unaffected). A cached error card is never marked as cached. Actionable
+  failures — a missing or rejected key, a vendor `{ success: false }` — still
+  render their error card and invalidate the remembered read.
 - **Same-origin proxy** — the browser only talks to `/provider-usage/usage` and
-  `/provider-usage/settings`; API keys stay in the host process.
+  `/provider-usage/settings`; API keys stay in the host process. Both routes
+  enforce a Host allow-list of loopback plus the `webServer.host` bind address
+  (and the connection service's trusted hosts when it is mounted); without
+  that service the list is never skipped.
 - **Failure isolation** — one broken provider never hides the others. The
   route answers `200` while any provider succeeds and `502` only when all
   enabled providers fail. Partial endpoint failures that need attention keep
   the provider's numbers but name the failed calls in the tooltip; transient ones
-  are suppressed (see above).
+  are suppressed (see above). Error summaries are redacted too: JWTs, dotted
+  keys, JSON-shaped secrets and the current token itself never reach the
+  widget, and a 429's `Retry-After` is parsed so the host backs off
+  accordingly.
 - **Settings shortcut** — the widget header's **Settings** button opens this
   bundle's page in the sidebar **Plugins** panel, directly on the configuration
   page below.
@@ -209,20 +249,26 @@ the DSH sidebar:
   enable/disable each provider, edit credential refs and endpoints, choose the
   GLM, Kimi Code and MiniMax version (auto-detect names the inferred version,
   e.g. "auto-detect · China"),
-  and see non-network detection status. Save applies immediately.
+  and see non-network detection status. Credential refs are validated inline
+  (letters, digits and underscore, not starting with a digit, at most 128
+  characters; empty means automatic) and Save is disabled while one is
+  invalid; typing is not rolled back during a save. Save applies immediately.
   Each provider card embeds a **live usage** section — quota windows with
   percentages, time-to-reset and the top-up balance, from the same canonical
   snapshot the widget renders. Every window mirrors the sidebar widget:
   actual usage above the gray/blue elapsed/remaining time track (when the
   vendor reports a reset), and while the page is open it follows the widget:
-  a 60-second poll (when the tab is visible) plus an "Updated HH:MM" stamp,
-  a **Refresh usage** control forces a re-read, and every save re-reads with
+  a 60-second poll (when the tab is visible) plus an "Updated HH:MM" stamp
+  that only marks fresh data (stale data shows the **Cached** chip); the
+  60-second background refresh no longer flickers the button. A
+  **Refresh usage** control forces a re-read, and every save re-reads with
   `refresh=1`, so a changed credential ref shows its own numbers immediately.
   The GLM card also carries the **referral link** (Z.ai "Invite Friends, Get
   Credits") as a clickable, copyable row. The URL is a bundle constant: it never
   goes through the settings route and a settings save cannot overwrite it.
 - **`/provider-usage` chat command** — prints every enabled provider's numbers
-  as text.
+  as text, and like the route it carries the reset-card view, cache marks and
+  relative countdowns.
 - **Time bars** — under each quota bar, gray is time already elapsed and blue is
   time remaining, matching the reference widget's geometry. Each window also
   counts down to its reset on the right; an exhausted window keeps that
@@ -230,7 +276,10 @@ the DSH sidebar:
   percentage, whose hover title also carries the absolute reset time.
 - **`x-opencode-session` fix** — injects the real per-conversation harness
   session id into OpenCode GO chat requests at runtime, without patching DSH.
-- **Chinese and English UI** through the DSH locale service.
+  Base matching parses both URLs, so host case and a default port do not
+  matter.
+- **Chinese and English UI** through the DSH locale service; time formats
+  follow the DSH language, not the browser language.
 - **Standalone macOS panel** — the same numbers in a menu-bar app that floats
   above other windows or sits on the desktop, can start at login, and keeps
   refreshing when DSH is closed. Keys entered in Settings are saved in
@@ -316,8 +365,11 @@ addressing the same copy across releases.
 |---|---|
 | `~/Applications/DSH Provider Usage.app` | the app bundle |
 | `~/.dsh-provider-usage/desktop.json` | panel settings (mode 0600) |
+| `~/.dsh-provider-usage/desktop.json.bak` | an unparseable settings file, kept aside before it is replaced |
 | `~/.dsh-provider-usage/glm-auto-redeem.json` | journal of reset cards used automatically (mode 0600) |
+| `~/.dsh-provider-usage/server.json` | running service record (pid, port, version, start time; never the token) |
 | `~/.dsh-provider-usage/runtime.json` | Node/server/app paths recorded by the installer (0600) |
+| `~/.dsh-provider-usage/updates/` | staged package and the backup of the previous app |
 | `~/.dsh-provider-usage/desktop.log` | app and server output |
 | `~/.dsh-provider-usage/desktop-launchd.log` | stdio captured by launchd for the login item (kept out of the rotating `desktop.log`) |
 | `~/Library/LaunchAgents/com.dsh.provider-usage.desktop.plist` | login item |
@@ -368,9 +420,15 @@ OpenCode GO cards carry a live peak-hours chip computed on the Beijing clock
 it downloads the published npm tarball, verifies its SHA-512 integrity, stages
 the package, backs up the current app, and runs the published
 `desktop/cli.mjs install` to rebuild and replace the bundle; the new app opens
-automatically. No click is needed, and there is no switch to turn it off.
+automatically. A pre-release on the registry is not offered to a stable
+install (only an install that is itself a prerelease tracks prereleases). No
+click is needed, and there is no switch to turn it off.
 **Settings → Updates → Check and update** only triggers one check on demand; a
-discovered update installs immediately. This is an app-only path: it never
+discovered update installs immediately. The previous app is backed up and the
+backup is kept until the new app's service confirms it started (at most 45 s);
+otherwise the update rolls back automatically. After a failure, clicking the
+badge retries, and the update journal records the `attempts`. This is an
+app-only path: it never
 installs or changes the DSH plugin. The build uses
 the same Node 22+ and Xcode Command Line Tools requirements as `desktop:install`;
 if they are missing the app reports it and leaves the current app running.
@@ -389,11 +447,24 @@ turns each provider off without deleting its key, so a provider you do not use
 shows no card; a key saved in Settings goes under that provider's configured
 ref, and a vendor with several documented names reports the one that answers
 (e.g. `Currently from environment variable MINIMAX_CN_API_KEY`).
+For GLM the panel follows the host's order: without an explicit choice
+`GLM_KNOWN_REFS` applies (the China-named key first), while a ref chosen
+explicitly in the desktop settings still leads.
 `DSH_PROVIDER_USAGE_HOME` relocates the
 app's settings and log. A login item started by launchd reads the same file, so
 saved keys are available at login.
 
 <img src="docs/settings-keys.png" alt="Desktop settings: editable provider keys and the settings file" width="420">
+
+**Settings API** — `GET /api/settings` returns the panel's settings plus
+`warnings` (`string[]`) for values that a hand-edited `desktop.json` set and
+that were ignored (they fell back to the default). `POST /api/settings` rejects an invalid value with
+`400 { "error": "invalid-setting", "field", "message" }` instead of silently
+dropping it: a credential name must be the vendor's documented name (or carry
+the vendor's prefix), a base URL must be on the vendor's official host, and a
+credential/database file must be the provider's default location (an empty
+value). `customEndpoints: true` in `desktop.json` relaxes all three; it is
+hand-edit only (the API cannot set it). The file's schema version is 2.
 
 **Local API and security** — the server binds only to `127.0.0.1` on a random
 port. Every `/api/*` request, including `/api/health`, must carry the
@@ -403,7 +474,8 @@ so another local process or a web page cannot read settings or trigger provider
 requests. The token never appears in an API response, the log or the app's
 argv. The server also rejects non-loopback `Host` headers and cross-origin
 mutations; mutating `POST` requests must carry `X-DSH-Desktop: 1` and a matching
-`Origin`. Static panel files are public but contain no data, and credential
+`Origin` (a `POST` without an `Origin` header is refused with `403`). Static
+panel files are public but contain no data, and credential
 values are never returned by the API. A browser tab has no token, so the panel
 is only usable inside the app. The app-only `GET /api/update` and
 `POST /api/update` routes use the same bearer/POST checks; the apply body only
@@ -419,11 +491,18 @@ node desktop/cli.mjs login on|off
 node desktop/cli.mjs open
 node desktop/cli.mjs stop
 node desktop/cli.mjs uninstall [--purge]
+node desktop/cli.mjs --version
 ```
 
-`uninstall` removes the app and the login item but keeps
-`~/.dsh-provider-usage` (settings, log, runtime) unless `--purge` is given. It
-does not remove the DSH plugin.
+`status` prints the app, runtime and login-item state plus a `Running:` line
+with the server URL and pid (or `not running`). Exit codes are `0` for
+success, `1` for a failure and `2` for a usage error (an unknown command or a
+missing argument); `--json` (where accepted) switches to machine-readable
+output, and an error under `--json` is a JSON object. `uninstall` removes the
+app and the login item but keeps `~/.dsh-provider-usage` (settings, log,
+runtime) unless `--purge` is given; it says so when nothing was installed,
+and `--purge` also removes the app's preferences and saved window state. It
+does not remove the DSH plugin. `--version` prints the package version.
 
 **Build and run from source**
 
@@ -490,7 +569,8 @@ vendor sends several currencies). The credential defaults to
 `DEEPSEEK_API_KEY` (rename it with `deepseekApiKeyEnv`) — the same name DSH's
 `deepseek` model route reads. Without a key the card is an error that names the
 ref to set, not an empty card. `deepseekBaseUrl` overrides the endpoint (for a
-proxy, for example).
+proxy, for example); it may point at `/v1` or a full `/chat/completions` URL,
+since only the origin is used.
 
 ### OpenCode console balance
 
@@ -582,7 +662,10 @@ of `meta.errors` as well, so the tooltip stays quiet. Genuine
 failures are never hidden: a missing key, a `401`/`403`, a vendor
 `{ success: false }` envelope, or any provider with no successful read yet still
 renders its error card (and a real failure also invalidates the remembered
-read). The classification follows each vendor's own status code — a rejected
+read); a failed DSH account balance query and a Command Code `success:false`
+envelope that reports throttling or a server error are transient instead and
+keep the previous data, while every other envelope stays a hard error. The
+classification follows each vendor's own status code — a rejected
 OpenCode GO or GLM key is never mistaken for a blip even though those reads
 re-wrap the original error — and it applies to the auxiliary OpenCode console
 balance read too, where a wire failure keeps the previous balance instead of
@@ -611,7 +694,11 @@ When `opencodeGoSource` is `opencode-go` (the default), the host probes:
 
 If any step fails, the host reads the built-in endpoint and reports a `fallback`
 object with one of: `not-installed`, `entry-disabled`, `service-unavailable`,
-`read-failed`, `invalid-response`. The widget shows a **Built-in** badge with the
+`read-failed`, `invalid-response`. After the service read times out, the
+built-in endpoint is used directly for 5 minutes; the fallback reason is
+`read-failed` and its message says how long is left to skip the service. The
+service read budget is 5 s, which together with the fallback's 15 s fits the
+host's 20 s read budget. The widget shows a **Built-in** badge with the
 reason and message in its tooltip. `opencodeGoSource: "builtin"` pins the HTTP
 path and never touches the other plugin.
 
@@ -724,7 +811,8 @@ well. All times are absolute, so
 a countdown never changes the document or its ETag. The stats window
 follows the running subscription period: `meta.subscription.currentRenewTime`
 through `nextRenewTime` on the vendor's UTC+8 calendar (capped at the vendor's
-31-day limit), so `meta.usage.rangeStart`/`rangeEnd` name that period; only
+31-day limit and never later than today), so `meta.usage.rangeStart`/`rangeEnd`
+name that period; only
 when the subscription cannot be read does it fall back to the last seven days.
 `meta.subscription` (product, billing cycle, current and next renewal) enriches
 the plan badge tooltip.
@@ -768,14 +856,14 @@ the settings page and the auto-generated form hot-apply.
 | `glmResetAutoUseBefore` | `"5m"` | How long before its expiry a card is used: `5m`, `1h`, `6h`, `24h`, `72h` |
 | `kimiEnabled` | `true` | Show Kimi Code |
 | `kimiApiKeyEnv` | `"KIMI_API_KEY"` | Credential ref |
-| `kimiBaseUrl` | `""` | Optional base override: the host, `/coding` or `/coding/v1` |
+| `kimiBaseUrl` | `""` | Optional base override: the host, `/coding` or `/coding/v1`; a path still badges the actual China/international version, not "custom" |
 | `kimiRegion` | `"auto"` | `auto`, `intl`, `cn`, `custom` |
 | `minimaxEnabled` | `true` | Show MiniMax Coding Plan |
 | `minimaxApiKeyEnv` | `"MINIMAX_API_KEY"` | Credential ref |
-| `minimaxBaseUrl` | `""` | Optional base override: the host, optionally ending in `/v1` |
+| `minimaxBaseUrl` | `""` | Optional base override: the host, optionally ending in `/v1`; a path still badges the actual China/international version, not "custom" |
 | `minimaxRegion` | `"auto"` | `auto`, `intl`, `cn`, `custom` |
 | `cacheMs` | `30000` | Per-provider host cache TTL |
-| `updateCheck` | `true` | npm newer-version hint (24 h) |
+| `updateCheck` | `true` | npm newer-version hint (24 h): a release never moves to a prerelease, a prerelease only moves within the same x.y.z |
 | `injectSessionHeader` | `true` | OpenCode GO session-header fix |
 | `providerOrder` | every provider id | Provider display order in the widget; drag the cards in the plugin settings to reorder |
 
@@ -858,7 +946,11 @@ provider still answers `ok`); `meta.balanceSetup` (`no-credential`, `api-key` or
 purchased/free pools. `meta.errors` lists partial Command Code endpoint
 failures worth showing: the numbers stay and the tooltip names the failed calls (transient ones — timeout, `5xx`, `429` — are
 not listed; see the stale fallback above). Error cards keep the plan they
-already resolved.
+already resolved. A stale answer carries `staleSince` (milliseconds) on each
+affected provider and at the top level (the earliest); an error card that
+replaced aged-out data carries `lastGoodAt`, and a transient error object may
+carry `retryAfterMs` (from the vendor's `Retry-After`). GLM's
+`plan.periodStart` / `plan.periodEnd` now carry the subscription period.
 
 Kimi Code and MiniMax cards carry `meta.region` (the host that answered),
 `meta.regionKind` (`cn`, `intl` or `custom`) and — when `auto` mode was told
@@ -880,6 +972,10 @@ and post-save behavior are unchanged); an account/source switch never serves
 the previous account's data. A read that fails only on the wire answers with
 the last good value instead of an error (see the stale fallback above), and a
 failed background refresh never replaces a good document with an error one. A
+persistently failing upstream is retried with exponential backoff (1 s
+doubling up to 5 min) and its last good document is served for at most 24 h,
+after which the error card with `lastGoodAt` replaces it; polls that arrive
+during a background revalidation are answered immediately. A
 settings save drops the cached reads (so the next poll re-reads with the saved
 values) but keeps each provider's last good read as that fallback.
 Responses carry an `ETag`; a request with `If-None-Match` gets `304` with no
@@ -946,8 +1042,9 @@ Cross-origin writes are refused with `403`. The usage route is read-only.
 | desktop build/install | `desktop/build.mjs`, `desktop/install.mjs`, `desktop/cli.mjs` | Swift build, app bundle install, LaunchAgent, CLI |
 | desktop UI | `desktop/ui/*` | Framework-free HTML/CSS/JS panel; `app.js` and `style.css` are generated by `scripts/build-desktop-ui.mjs` from the ordered parts in `desktop/ui/app-parts/*` and `desktop/ui/style-parts/*` |
 
-The desktop server shares only `lib/providers.js` and `lib/glm-auto-redeem.js` with the plugin; its
-credentials, UI, cache, and settings are standalone.
+The desktop server shares only `lib/providers.js`, `lib/glm-auto-redeem.js` (including the shared
+journal and lock) and `lib/version.js` with the plugin; its credentials, UI, cache, and settings
+are standalone.
 
 The browser bundle is composed by DSH's official client-modules scan from
 `dsh.client` + `exports["./client"]`; it registers into
@@ -987,10 +1084,10 @@ network and no real keys. They cover the schema, every adapter, OpenCode
 GO service integration/fallback, aggregation and error isolation, caching,
 forced refresh, the transient-failure stale fallback and balance carry-over,
 settings conflicts/whitelisting, the client bundle contract, top-up balance
-discovery (credential and local auth.json) and failure isolation, and the
+discovery (credential, local opencode.db and legacy auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 587 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 698 tests, all offline.
 The suite itself needs Node.js 22.5+ (`node:sqlite`); the published plugin
 runs on Node 22+.
 

@@ -7,11 +7,16 @@
  * installer stopping the app and its server. It is deliberately self-contained
  * (Node builtins + macOS tools only): the installer deletes the old app bundle,
  * so importing modules from it after that point would fail.
+ *
+ * "Installed" means the new app's server came up, not merely that the
+ * installer exited 0: the runner waits for the server's own record
+ * (server.json, written at startup) before it deletes the backup. A bundle
+ * that cannot start is replaced by the previous one again.
  */
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const PACKAGE_NAME = "dsh-multi-provider-usage";
@@ -24,6 +29,9 @@ const MAX_EXTRACTED_BYTES = 100 * 1024 * 1024;
 const MAX_TAR_ENTRIES = 20_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const TARBALL_TIMEOUT_MS = 60_000;
+/** How long the new app's server may take to come up before the runner rolls back. */
+const START_CONFIRM_TIMEOUT_MS = 45_000;
+const START_CONFIRM_POLL_MS = 500;
 const APP_EXECUTABLE = join("Contents", "MacOS", "DSHProviderUsage");
 
 function argValue(name) {
@@ -35,12 +43,22 @@ const version = argValue("--version").trim();
 const rawAppPath = argValue("--app").trim();
 const rawDesktopHome = argValue("--desktop-home").trim();
 const rawLogPath = argValue("--log").trim();
+const rawStartTimeout = argValue("--start-timeout").trim();
 const appPath = rawAppPath === "" ? "" : resolve(rawAppPath);
 const desktopHome = rawDesktopHome === "" ? "" : resolve(rawDesktopHome);
 const logPath = rawLogPath === "" ? "" : resolve(rawLogPath);
 const login = argValue("--login") !== "0";
+const serverStatePath = join(desktopHome, "server.json");
+// The confirmation window; only tests shorten it.
+const startConfirmTimeoutMs = rawStartTimeout === "" ? START_CONFIRM_TIMEOUT_MS : Number(rawStartTimeout);
 
-if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version) || !appPath || !desktopHome || !logPath) {
+/** A synchronous pause (the runner is a plain script with no event loop to keep alive). */
+function sleepSync(milliseconds) {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) || !appPath || !desktopHome || !logPath
+	|| !Number.isSafeInteger(startConfirmTimeoutMs) || startConfirmTimeoutMs < 100) {
 	console.error("[update] invalid runner arguments");
 	process.exit(2);
 }
@@ -68,11 +86,20 @@ function writeState(phase, extra = {}) {
 		phase,
 		version,
 		startedAt,
+		// Read by status() as "still making progress".
 		updatedAt: new Date().toISOString(),
 		...extra
 	};
+	// Same discipline as the server's writes: an exclusively created
+	// temporary, then a rename over the target (a symlink there is replaced,
+	// not followed).
 	const temporary = `${statePath}.${process.pid}.${Date.now()}.tmp`;
-	writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+	const fd = openSync(temporary, "wx", 0o600);
+	try {
+		writeFileSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+	} finally {
+		closeSync(fd);
+	}
 	chmodSync(temporary, 0o600);
 	renameSync(temporary, statePath);
 }
@@ -103,9 +130,23 @@ async function fetchMetadata() {
 		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
 	});
 	if (!response.ok) throw new Error(`registry answered HTTP ${response.status}`);
-	const text = await response.text();
-	if (Buffer.byteLength(text) > MAX_METADATA_BYTES) throw new Error("registry metadata is too large");
-	const metadata = JSON.parse(text);
+	// Stream with a cap: a missing or lying content-length must not let an
+	// arbitrary body land in memory first.
+	const chunks = [];
+	let total = 0;
+	const reader = response.body?.getReader();
+	if (!reader) throw new Error("registry metadata has no body");
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > MAX_METADATA_BYTES) {
+			await reader.cancel().catch(() => {});
+			throw new Error("registry metadata is too large");
+		}
+		chunks.push(Buffer.from(value));
+	}
+	const metadata = JSON.parse(Buffer.concat(chunks, total).toString("utf8"));
 	if (!metadata || typeof metadata !== "object" || metadata.version !== version) {
 		throw new Error("registry latest version does not match the requested update");
 	}
@@ -205,7 +246,111 @@ function backupApp() {
 	return existsSync(backupPath);
 }
 
+/** True when a process started from the installed executable is running. */
+function appIsRunning() {
+	return appPids().length > 0;
+}
+
+/** Pids of processes started from the installed executable (never anyone else's). */
+function appPids() {
+	try {
+		const output = execFileSync("/bin/ps", ["-axo", "pid=,comm="], { encoding: "utf8" });
+		const executable = appPath + "/" + APP_EXECUTABLE;
+		return output.split("\n")
+			.map((line) => /^\s*(\d+)\s+(\/.*)$/.exec(line))
+			.filter((match) => match !== null && match[2].trim() === executable)
+			.map((match) => Number(match[1]))
+			.filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid);
+	} catch {
+		return [];
+	}
+}
+
+/** Stop a running copy (its shell may be up while its server is not): SIGTERM, then SIGKILL. */
+function stopApp() {
+	const pids = appPids();
+	for (const pid of pids) {
+		try {
+			process.kill(pid, "SIGTERM");
+		} catch {
+			// Already gone.
+		}
+	}
+	const deadline = Date.now() + 4000;
+	while (Date.now() < deadline && appPids().length > 0) {
+		sleepSync(100);
+	}
+	for (const pid of appPids()) {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// Already gone.
+		}
+	}
+}
+
+/**
+ * The new bundle starts no server: put the previous version back. The old
+ * bundle was backed up before the installer ran, so the user is never left
+ * without a working app because a release turned out to be broken.
+ */
+function rollbackToBackup() {
+	stopApp();
+	if (!existsSync(backupPath)) {
+		log("no backup to roll back to; leaving the installed bundle in place");
+		return;
+	}
+	try {
+		rmSync(appPath, { recursive: true, force: true });
+		execFileSync("/usr/bin/ditto", [backupPath, appPath], { stdio: "ignore" });
+		log("rolled back to the previous version");
+		openApp(appPath);
+	} catch (error) {
+		log(`could not roll back: ${error instanceof Error ? error.message : String(error)}`);
+	}
+}
+
+/** Thrown when the installed app's server never came up; triggers a rollback. */
+class StartNotConfirmedError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "StartNotConfirmedError";
+	}
+}
+
+/**
+ * Wait for the new app's server to publish its record. A record counts only
+ * when it names the target version and its pid is alive: the previous app's
+ * record names the old version, and a record left by a killed server has
+ * no live pid, so neither passes for the new server.
+ */
+async function confirmNewServer() {
+	const deadline = Date.now() + startConfirmTimeoutMs;
+	while (Date.now() < deadline) {
+		if (newServerStarted()) return true;
+		await new Promise((resolvePromise) => setTimeout(resolvePromise, START_CONFIRM_POLL_MS));
+	}
+	return newServerStarted();
+}
+
+function newServerStarted() {
+	try {
+		const state = JSON.parse(readFileSync(serverStatePath, "utf8"));
+		if (state.version !== version || !Number.isInteger(state.pid)) return false;
+		process.kill(state.pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function openApp(path) {
+	// `open` on a running app reveals its panel (and steals focus); after a
+	// failed build the old app was never stopped, so leave it alone.
+	if (appIsRunning()) {
+		log("the app is already running; not reopening it");
+		return;
+	}
 	try {
 		execFileSync("/usr/bin/open", [path], { stdio: "ignore" });
 	} catch (error) {
@@ -266,8 +411,11 @@ async function main() {
 	if (result.code !== 0) {
 		throw new Error(`installer exited with ${result.code}${result.signal === "" ? "" : ` (${result.signal})`}`);
 	}
+	if (!(await confirmNewServer())) {
+		throw new StartNotConfirmedError(`the new app did not start within ${startConfirmTimeoutMs / 1000} s; restoring the previous version`);
+	}
 	writeState("installed", { finishedAt: new Date().toISOString() });
-	log("update installed");
+	log(`update installed; the new server (version ${version}) is up`);
 	try {
 		rmSync(backupPath, { recursive: true, force: true });
 		rmSync(stageRoot, { recursive: true, force: true });
@@ -286,6 +434,7 @@ main().then(() => {
 	} catch {
 		// The journal is best effort.
 	}
-	restoreOldApp();
+	if (error instanceof StartNotConfirmedError) rollbackToBackup();
+	else restoreOldApp();
 	process.exit(1);
 });

@@ -10,8 +10,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { writePrivateFileSync } from "./atomic-write.mjs";
 import { APP_EXECUTABLE_NAME, appExecutablePath, appInstallPath, desktopLogPath, launchAgentPath, LAUNCH_AGENT_LABEL } from "./paths.mjs";
 
 /** Escape text for an XML text node / attribute. */
@@ -116,11 +117,11 @@ function launchctl(args) {
 /** Enable the login item: write the plist and, from the app, load it now. */
 export function enableLaunchAgent({ home = process.env.HOME, appPath = appInstallPath({ home }), logPath = desktopLogPath({ home, env: process.env }), env = process.env } = {}) {
 	const path = launchAgentPath({ home });
-	mkdirSync(dirname(path), { recursive: true });
 	mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
 	const plist = buildLaunchAgentPlist({ appPath, logPath, env });
-	writeFileSync(path, plist, { mode: 0o600 });
-	chmodSync(path, 0o600);
+	// Atomic and 0600: launchd never reads a half-written plist, and a symlink
+	// at the plist path is replaced rather than written through.
+	writePrivateFileSync(path, plist);
 	// Already loaded (the plist merely changed) fails with "Bootstrap failed";
 	// the next login still picks up the new file, so the error is ignored.
 	launchctl(["bootstrap", `gui/${process.getuid()}`, path]);

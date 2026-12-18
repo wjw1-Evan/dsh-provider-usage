@@ -9,7 +9,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -325,7 +325,7 @@ export function buildDesktopApp(options = {}) {
 
 	// Server, UI, and desktop helper modules.
 	copyFile(join(root, "desktop", "server.mjs"), join(resourceDir, "desktop", "server.mjs"));
-	for (const name of ["config.mjs", "credentials.mjs", "launch-agent.mjs", "paths.mjs", "runtime.mjs", "usage.mjs", "update.mjs", "update-runner.mjs"]) {
+	for (const name of ["atomic-write.mjs", "config.mjs", "credentials.mjs", "launch-agent.mjs", "paths.mjs", "runtime.mjs", "usage.mjs", "update.mjs", "update-runner.mjs"]) {
 		copyFile(join(root, "desktop", "lib", name), join(resourceDir, "desktop", "lib", name));
 	}
 	for (const name of ["index.html", "app.js", "style.css"]) {
@@ -336,8 +336,9 @@ export function buildDesktopApp(options = {}) {
 	// which resolves to Contents/Resources/lib/providers.js and re-exports the
 	// adapters from Contents/Resources/lib/providers/*.js.
 	// glm-auto-redeem.js is the reset-card schedule both surfaces share; it
-	// imports the two adapter helpers through the same barrel.
-	for (const name of ["providers.js", "opencode-console.js", "util.js", "glm-auto-redeem.js"]) {
+	// imports the two adapter helpers through the same barrel. version.js is
+	// the semver helper the app updater shares with the host.
+	for (const name of ["providers.js", "opencode-console.js", "util.js", "glm-auto-redeem.js", "version.js"]) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });
@@ -398,12 +399,24 @@ export function main(argv = process.argv.slice(2)) {
 	return result;
 }
 
-const invokedDirectly = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+// The entry module has its real path while argv[1] keeps the launch path's
+// symlinks (macOS /tmp, a linked checkout): compare real paths, or a launch
+// through a symlink would exit 0 without building anything.
+const invokedDirectly = process.argv[1] !== undefined && realPath(fileURLToPath(import.meta.url)) === realPath(resolve(process.argv[1]));
 if (invokedDirectly) {
 	try {
 		main();
 	} catch (error) {
 		console.error("[desktop:build] " + (error instanceof Error ? error.message : String(error)));
 		process.exitCode = 1;
+	}
+}
+
+/** A path as the filesystem spells it, for comparing two names of one file. */
+function realPath(file) {
+	try {
+		return realpathSync.native(file);
+	} catch {
+		return resolve(file);
 	}
 }

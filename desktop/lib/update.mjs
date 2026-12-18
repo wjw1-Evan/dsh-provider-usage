@@ -7,20 +7,31 @@
  * detached runner that downloads the published package and invokes its own
  * `desktop/cli.mjs install`. The installed app bundle deliberately does not
  * contain the installer, so the runner must fetch the npm tarball first.
+ *
+ * Conventions borrowed from desktop updaters (Sparkle, electron-updater):
+ * a check repeats on an interval, not only at launch; a pre-release is not
+ * offered to a stable install (only a pre-release install tracks them); a
+ * failed install is reported once and the user's retry — a forced check —
+ * starts a fresh attempt instead of replaying the old failure.
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { isNewerVersion, isPrereleaseVersion, parseVersion } from "../../lib/version.js";
+import { writePrivateFileSync } from "./atomic-write.mjs";
 import { appExecutablePath, appInstallPath, desktopHome, desktopLogPath } from "./paths.mjs";
 import { launchAgentStatus } from "./launch-agent.mjs";
 import { readRuntime } from "./runtime.mjs";
 
 export const UPDATE_PACKAGE = "dsh-multi-provider-usage";
 export const UPDATE_REGISTRY_URL = "https://registry.npmjs.org/dsh-multi-provider-usage/latest";
+/** A successful check is trusted for a day, a failed one is retried after an hour. */
 export const UPDATE_CHECK_OK_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_CHECK_FAIL_MS = 60 * 60 * 1000;
+/** How long the runner waits for the new app's server to come up before it rolls back. */
+export const UPDATE_START_CONFIRM_TIMEOUT_MS = 45_000;
 const UPDATE_FETCH_TIMEOUT_MS = 10_000;
 const UPDATE_METADATA_MAX_BYTES = 256 * 1024;
 const UPDATE_STALE_JOB_MS = 10 * 60 * 1000;
@@ -48,30 +59,13 @@ export class UpdateError extends Error {
 	}
 }
 
-/** Parse `v1.2.3` / `1.2.3` into numeric parts; null when unusable. */
-export function parseVersion(value) {
-	const text = String(value ?? "").trim().replace(/^v/i, "").split("-")[0];
-	if (text === "") return null;
-	const parts = text.split(".").map((part) => Number(part));
-	if (parts.length === 0 || parts.some((part) => !Number.isSafeInteger(part) || part < 0)) return null;
-	while (parts.length < 3) parts.push(0);
-	return parts.slice(0, 3);
-}
-
-/** True when `latest` is a strictly higher semver than `current`. */
-export function isNewerVersion(latest, current) {
-	const a = parseVersion(latest);
-	const b = parseVersion(current);
-	if (a === null || b === null) return false;
-	for (let index = 0; index < 3; index += 1) {
-		if (a[index] !== b[index]) return a[index] > b[index];
-	}
-	return false;
-}
+// The same semver helpers the DSH host uses (lib/version.js), so both
+// surfaces agree on what "newer" means; re-exported for the tests and the UI.
+export { isNewerVersion, parseVersion };
 
 /** A version string accepted by the apply route. */
 export function isUpdateVersion(value) {
-	return typeof value === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value.trim());
+	return typeof value === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value.trim());
 }
 
 /** The npm tarball URL must stay on the public npm registry. */
@@ -94,14 +88,48 @@ function integrityValue(value) {
 	return match === null ? "" : match[1];
 }
 
+/**
+ * Registry metadata, read as a stream so a lying or missing content-length
+ * cannot make the whole body land in memory before it is checked.
+ * @param {Response} response
+ * @param {number} maxBytes
+ */
 async function readJsonLimited(response, maxBytes) {
 	const length = Number(response.headers.get("content-length"));
 	if (Number.isFinite(length) && length > maxBytes) {
 		throw new Error("registry response is too large");
 	}
-	const buffer = Buffer.from(await response.arrayBuffer());
-	if (buffer.length > maxBytes) throw new Error("registry response is too large");
-	return JSON.parse(buffer.toString("utf8"));
+	const buffer = await readBodyLimited(response, maxBytes);
+	try {
+		return JSON.parse(buffer.toString("utf8"));
+	} catch {
+		throw new Error("registry returned invalid JSON");
+	}
+}
+
+/** @param {Response} response @param {number} maxBytes */
+async function readBodyLimited(response, maxBytes) {
+	const reader = response.body?.getReader?.();
+	// Test doubles may only implement arrayBuffer().
+	if (reader === undefined) {
+		const whole = Buffer.from(await response.arrayBuffer());
+		if (whole.length > maxBytes) throw new Error("registry response is too large");
+		return whole;
+	}
+	/** @type {Buffer[]} */
+	const chunks = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > maxBytes) {
+			await reader.cancel().catch(() => {});
+			throw new Error("registry response is too large");
+		}
+		chunks.push(Buffer.from(value));
+	}
+	return Buffer.concat(chunks, total);
 }
 
 function defaultBuildTools() {
@@ -166,11 +194,25 @@ export function createUpdateService(options = {}) {
 	}
 
 	function writeState(state) {
-		mkdirSync(dirname(stateFile), { recursive: true, mode: 0o700 });
-		const temporary = `${stateFile}.${process.pid}.${Date.now()}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-		chmodSync(temporary, 0o600);
-		renameSync(temporary, stateFile);
+		writePrivateFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`);
+	}
+
+	/**
+	 * Clear the record of a failed attempt. The user has seen the failure
+	 * (the badge shows it) and asked to try again; without this the journal
+	 * would keep answering "failed" to every re-check and the retry could
+	 * never start. An automatic check at launch keeps the record, so a
+	 * broken release is tried once per launch, not in a relaunch loop.
+	 */
+	function acknowledgeFailure() {
+		const state = readState();
+		if (state === null || runningState(state) !== null || state.phase !== "failed") return;
+		try {
+			// Kept as "acknowledged" so the next attempt can count it.
+			writeState({ ...state, phase: "acknowledged" });
+		} catch {
+			// A read-only home only loses the acknowledgement.
+		}
 	}
 
 	function runningState(state) {
@@ -217,14 +259,23 @@ export function createUpdateService(options = {}) {
 		}
 	}
 
+	/** True when the cached check is older than its trust interval. */
+	function isStale() {
+		if (cache === null) return true;
+		return now() - cache.at >= (cache.ok ? UPDATE_CHECK_OK_MS : UPDATE_CHECK_FAIL_MS);
+	}
+
 	/**
-	 * Check npm for the latest version. A forced check bypasses the cache.
+	 * Check npm for the latest version. A forced check bypasses the cache and
+	 * acknowledges a previous failure (it is what the retry button sends).
 	 * Registry failures are recorded and cached for an hour; they never throw.
+	 * A pre-release on the registry is not offered to a stable install: only
+	 * an install already on a pre-release tracks them.
 	 */
 	async function check(force = false) {
+		if (force) acknowledgeFailure();
 		if (!force && cache !== null) {
-			const ttl = cache.ok ? UPDATE_CHECK_OK_MS : UPDATE_CHECK_FAIL_MS;
-			if (now() - cache.at < ttl) return cache.result;
+			if (!isStale()) return cache.result;
 		}
 		const checkedAt = new Date(now()).toISOString();
 		try {
@@ -243,10 +294,14 @@ export function createUpdateService(options = {}) {
 				throw new Error("registry returned an invalid tarball");
 			}
 			const info = support();
+			const prerelease = isPrereleaseVersion(latest);
 			const result = {
 				current: currentVersion,
 				latest,
-				available: isNewerVersion(latest, currentVersion),
+				prerelease,
+				// Stable installs skip pre-releases; a pre-release install (a
+				// tester) is offered the next one, stable or not.
+				available: isNewerVersion(latest, currentVersion) && (!prerelease || isPrereleaseVersion(currentVersion)),
 				checkedAt,
 				error: null,
 				canApply: info.canApply,
@@ -258,6 +313,7 @@ export function createUpdateService(options = {}) {
 			const result = {
 				current: currentVersion,
 				latest: null,
+				prerelease: false,
 				available: false,
 				checkedAt,
 				error: {
@@ -278,7 +334,7 @@ export function createUpdateService(options = {}) {
 		const supportInfo = support();
 		const job = runningState(state) ?? (state !== null && state.phase === "failed" ? state : null);
 		const base = cache === null
-			? { current: currentVersion, latest: null, available: false, checkedAt: null, error: null }
+			? { current: currentVersion, latest: null, prerelease: false, available: false, checkedAt: null, error: null }
 			: cache.result;
 		return {
 			...base,
@@ -348,8 +404,14 @@ export function createUpdateService(options = {}) {
 			const runnerPath = join(directory, "update-runner.mjs");
 			copyFileSync(runnerSource, runnerPath);
 			chmodSync(runnerPath, 0o600);
-			const startedAt = new Date(now()).toISOString();
-			writeState({ phase: "starting", version, startedAt });
+		const startedAt = new Date(now()).toISOString();
+		// Each attempt for the same version is counted, so a release that
+		// keeps failing can be told apart from a one-off network error.
+		const previous = readState();
+		const attempts = previous !== null && ["failed", "acknowledged"].includes(String(previous.phase)) && previous.version === version
+			? (Number.isInteger(previous.attempts) ? previous.attempts : 1) + 1
+			: 1;
+		writeState({ phase: "starting", version, attempts, startedAt });
 			const login = loginEnabled();
 			const args = [
 				runnerPath,
@@ -378,6 +440,7 @@ export function createUpdateService(options = {}) {
 					writeState({
 						phase: "failed",
 						version,
+						attempts,
 						startedAt,
 						finishedAt: new Date(now()).toISOString(),
 						message: error instanceof Error ? error.message : String(error)
@@ -413,6 +476,7 @@ export function createUpdateService(options = {}) {
 				writeState({
 					phase: "failed",
 					version,
+					attempts,
 					startedAt: new Date(now()).toISOString(),
 					finishedAt: new Date(now()).toISOString(),
 					message: error instanceof Error ? error.message : String(error)
@@ -425,5 +489,5 @@ export function createUpdateService(options = {}) {
 		}
 	}
 
-	return { check, status, apply, hasChecked, stateFile, logPath, updatesRoot };
+	return { check, status, apply, hasChecked, isStale, stateFile, logPath, updatesRoot };
 }
