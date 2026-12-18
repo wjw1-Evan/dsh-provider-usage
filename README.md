@@ -422,7 +422,10 @@ the package, backs up the current app, and runs the published
 `desktop/cli.mjs install` to rebuild and replace the bundle; the new app opens
 automatically. A pre-release on the registry is not offered to a stable
 install (only an install that is itself a prerelease tracks prereleases). No
-click is needed, and there is no switch to turn it off.
+click is needed, and there is no switch to turn it off. While the panel stays
+open it re-checks every six hours (skipped while hidden); such a background
+check only raises the badge instead of installing and restarting under you,
+and clicking the badge installs it.
 **Settings → Updates → Check and update** only triggers one check on demand; a
 discovered update installs immediately. The previous app is backed up and the
 backup is kept until the new app's service confirms it started (at most 45 s);

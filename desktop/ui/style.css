@@ -1561,6 +1561,25 @@ select:disabled {
 	color: var(--ok);
 }
 
+.settings-warnings {
+	margin-top: 6px;
+}
+
+.settings-warnings ul {
+	margin: 4px 0 0;
+	padding-left: 16px;
+	font-size: var(--text-xs);
+	line-height: 1.45;
+	color: var(--danger);
+}
+
+/* A control the server's 400 named: the message and the field agree. */
+select.is-invalid,
+input.is-invalid {
+	outline: 2px solid var(--danger);
+	outline-offset: 1px;
+}
+
 .settings-status {
 	min-height: 13px;
 	margin: 8px 0 0;

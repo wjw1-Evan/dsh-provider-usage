@@ -85,6 +85,9 @@
 
 	async function checkForAppUpdate(force, options) {
 		const manual = Boolean(options && options.manual);
+		// A quiet check (the periodic one) only raises the badge: installing
+		// while the user is working in the panel would restart it under them.
+		const quiet = Boolean(options && options.quiet);
 		if (state.updatePhase === "running" || state.updatePhase === "restart") return;
 		state.updatePhase = "checking";
 		state.updateError = null;
@@ -105,8 +108,9 @@
 			} else {
 				state.updatePhase = data && data.available ? "available" : "idle";
 				state.updateError = data && data.error ? (data.error.message || data.error.code || "") : null;
-				// Every check installs on the spot; there is no confirmation step.
-				if (data && data.available && data.canApply) {
+				// Every startup or user check installs on the spot; there is no
+				// confirmation step. A quiet check waits for a click on the badge.
+				if (data && data.available && data.canApply && !quiet) {
 					await applyAppUpdate();
 					return;
 				}
@@ -232,9 +236,21 @@
 		}, 2000);
 	}
 
+	// A panel started as a login item can stay open for weeks. The server only
+	// contacts the registry once its own cache is stale (24 h after a success,
+	// 1 h after a failure), so asking again costs one local request; the hooks
+	// guard keeps the interval out of environments without timers.
+	const UPDATE_RECHECK_MS = 6 * 3600e3;
+
 	function maybeAutoCheckUpdates() {
 		if (!NATIVE) return;
 		const app = state.settings && state.settings.app ? state.settings.app : null;
 		if (!app || !app.installed) return;
 		void checkForAppUpdate(false);
+		if (state.updateRecheckTimer !== null || typeof setInterval !== "function") return;
+		state.updateRecheckTimer = setInterval(() => {
+			if (document.hidden) return;
+			if (state.updatePhase !== "idle" && state.updatePhase !== "available") return;
+			void checkForAppUpdate(false, { quiet: true });
+		}, UPDATE_RECHECK_MS);
 	}

@@ -25,6 +25,8 @@
 	const SETTINGS_SAVE = document.getElementById("settings-save");
 	const SETTINGS_STATUS = document.getElementById("settings-status");
 	const SETTINGS_PATH = document.getElementById("config-path");
+	const SETTINGS_WARNINGS = document.getElementById("settings-warnings");
+	const SETTINGS_WARNINGS_LIST = document.getElementById("settings-warnings-list");
 	const CREDENTIAL_LIST = document.getElementById("credential-list");
 	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
 	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
@@ -238,6 +240,7 @@
 			"settings.credentials": "密钥",
 			"settings.credentialsBody": "在这里保存的密钥写入设置文件（0600），并优先于环境变量。清除后会回退到环境变量。",
 			"settings.fileBody": "设置文件：",
+			"settings.warnings": "设置文件中被忽略的值：",
 			"credentials.opencodeGo": "OpenCode GO API 密钥",
 			"credentials.deepseek": "DeepSeek API 密钥",
 			"credentials.opencodeConsole": "OpenCode 控制台令牌",
@@ -458,6 +461,7 @@
 			"settings.credentials": "Credentials",
 			"settings.credentialsBody": "Keys saved here are stored in the settings file (mode 0600) and are used before environment variables. Clear a key to fall back to the environment.",
 			"settings.fileBody": "Settings file:",
+			"settings.warnings": "Ignored values in the settings file:",
 			"credentials.opencodeGo": "OpenCode GO API key",
 			"credentials.deepseek": "DeepSeek API key",
 			"credentials.opencodeConsole": "OpenCode console token",
@@ -557,7 +561,9 @@
 		update: null,
 		updatePhase: "idle",
 		updateError: null,
-		updatePollTimer: null
+		updatePollTimer: null,
+		// The long-lived panel's periodic update check (see maybeAutoCheckUpdates).
+		updateRecheckTimer: null
 	};
 
 	function t(key, vars) {
@@ -2579,10 +2585,27 @@
 		}
 
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
+		renderSettingsWarnings();
 		renderCredentialRows();
 
 		updateLaunchUI();
 		renderUpdateSettings();
+	}
+
+	/**
+	 * Values a hand-edited settings file set that the server ignored (a host,
+	 * credential name or path outside the vendor's rules): named here so the
+	 * user can see why the file and the running settings disagree.
+	 */
+	function renderSettingsWarnings() {
+		if (!SETTINGS_WARNINGS || !SETTINGS_WARNINGS_LIST) return;
+		const warnings = state.settings && Array.isArray(state.settings.warnings) ? state.settings.warnings : [];
+		SETTINGS_WARNINGS.hidden = warnings.length === 0;
+		SETTINGS_WARNINGS_LIST.replaceChildren(...warnings.map((warning) => {
+			const item = document.createElement("li");
+			item.textContent = String(warning);
+			return item;
+		}));
 	}
 
 	/** Presence/source of one editable key, from the last settings payload. */
@@ -2863,6 +2886,51 @@
 		}
 	}
 
+	/** The control a settings key maps to in this sheet, when it has one. */
+	function settingsControlFor(field) {
+		if (field === "refreshMs") return REFRESH_SELECT;
+		if (field === "cacheMs") return CACHE_SELECT;
+		if (field === "locale") return LOCALE_SELECT;
+		if (field === "glmResetAutoUse") return AUTO_REDEEM_TOGGLE;
+		if (field === "glmResetAutoUseBefore") return AUTO_REDEEM_BEFORE;
+		if (field === "showBalances") return SHOW_BALANCES;
+		if (field === "panelMode") return document.querySelector('input[name="panelMode"]:checked');
+		const row = PROVIDER_SWITCHES.find((entry) => entry.enabledKey === field);
+		return row ? row.toggle : null;
+	}
+
+	/** Every control a save can mark: one list for setting and clearing. */
+	function settingsMarkableControls() {
+		const modes = Array.from(document.getElementsByName("panelMode") || []);
+		return [
+			REFRESH_SELECT, CACHE_SELECT, LOCALE_SELECT, AUTO_REDEEM_TOGGLE,
+			AUTO_REDEEM_BEFORE, SHOW_BALANCES, ...PROVIDER_SWITCHES.map((row) => row.toggle),
+			...modes
+		].filter((control) => control && typeof control === "object");
+	}
+
+	/** Drop every invalid mark an earlier save left. */
+	function clearSettingsFieldMarks() {
+		for (const control of settingsMarkableControls()) {
+			if (control.classList) control.classList.remove("is-invalid");
+			if (typeof control.removeAttribute === "function") control.removeAttribute("aria-invalid");
+		}
+	}
+
+	/**
+	 * Mark the control a refused patch names (`400 { error, field, message }`)
+	 * and put the focus on it, so the message and the field agree.
+	 */
+	function markSettingsField(error) {
+		const payload = error && error.payload ? error.payload : null;
+		if (!payload || payload.error !== "invalid-setting" || typeof payload.field !== "string") return;
+		const control = settingsControlFor(payload.field);
+		if (!control) return;
+		if (control.classList) control.classList.add("is-invalid");
+		if (typeof control.setAttribute === "function") control.setAttribute("aria-invalid", "true");
+		if (typeof control.focus === "function") control.focus();
+	}
+
 	async function saveSettings(event) {
 		event.preventDefault();
 		if (state.saving || !state.config) return;
@@ -2881,6 +2949,12 @@
 		state.saving = true;
 		setSettingsBusy(true);
 		setSettingsStatus("", null);
+		clearSettingsFieldMarks();
+		// Only a provider switch that actually changed changes an identity the
+		// server caches by; the other settings just need the next poll's
+		// numbers, not a forced upstream read.
+		const identityChanged = Object.keys(patch).some((key) => key.endsWith("Enabled")
+			&& state.config !== null && (state.config[key] ?? true) !== patch[key]);
 		try {
 			const payload = await api("/api/settings", { method: "POST", body: patch });
 			state.settings = payload;
@@ -2892,8 +2966,9 @@
 			if (NATIVE) nativePost({ type: "panel-mode", mode: normalizePanelMode(state.config.panelMode) });
 			closeSettings();
 			showToast(t("settings.saved"));
-			refreshUsage({ force: true });
+			refreshUsage({ force: identityChanged });
 		} catch (error) {
+			markSettingsField(error);
 			setSettingsStatus(t("settings.saveFailed", { error: error.message }), false);
 		} finally {
 			state.saving = false;
@@ -3102,6 +3177,9 @@
 
 	async function checkForAppUpdate(force, options) {
 		const manual = Boolean(options && options.manual);
+		// A quiet check (the periodic one) only raises the badge: installing
+		// while the user is working in the panel would restart it under them.
+		const quiet = Boolean(options && options.quiet);
 		if (state.updatePhase === "running" || state.updatePhase === "restart") return;
 		state.updatePhase = "checking";
 		state.updateError = null;
@@ -3122,8 +3200,9 @@
 			} else {
 				state.updatePhase = data && data.available ? "available" : "idle";
 				state.updateError = data && data.error ? (data.error.message || data.error.code || "") : null;
-				// Every check installs on the spot; there is no confirmation step.
-				if (data && data.available && data.canApply) {
+				// Every startup or user check installs on the spot; there is no
+				// confirmation step. A quiet check waits for a click on the badge.
+				if (data && data.available && data.canApply && !quiet) {
 					await applyAppUpdate();
 					return;
 				}
@@ -3249,11 +3328,23 @@
 		}, 2000);
 	}
 
+	// A panel started as a login item can stay open for weeks. The server only
+	// contacts the registry once its own cache is stale (24 h after a success,
+	// 1 h after a failure), so asking again costs one local request; the hooks
+	// guard keeps the interval out of environments without timers.
+	const UPDATE_RECHECK_MS = 6 * 3600e3;
+
 	function maybeAutoCheckUpdates() {
 		if (!NATIVE) return;
 		const app = state.settings && state.settings.app ? state.settings.app : null;
 		if (!app || !app.installed) return;
 		void checkForAppUpdate(false);
+		if (state.updateRecheckTimer !== null || typeof setInterval !== "function") return;
+		state.updateRecheckTimer = setInterval(() => {
+			if (document.hidden) return;
+			if (state.updatePhase !== "idle" && state.updatePhase !== "available") return;
+			void checkForAppUpdate(false, { quiet: true });
+		}, UPDATE_RECHECK_MS);
 	}
 	window.dshRefresh = (force) => refreshUsage({ force: force !== false, manual: true });
 	window.dshOpenSettings = () => { openSettings(); };

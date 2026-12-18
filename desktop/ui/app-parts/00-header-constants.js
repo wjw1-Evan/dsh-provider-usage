@@ -23,6 +23,8 @@
 	const SETTINGS_SAVE = document.getElementById("settings-save");
 	const SETTINGS_STATUS = document.getElementById("settings-status");
 	const SETTINGS_PATH = document.getElementById("config-path");
+	const SETTINGS_WARNINGS = document.getElementById("settings-warnings");
+	const SETTINGS_WARNINGS_LIST = document.getElementById("settings-warnings-list");
 	const CREDENTIAL_LIST = document.getElementById("credential-list");
 	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
 	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");

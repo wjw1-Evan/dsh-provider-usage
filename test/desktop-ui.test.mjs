@@ -128,6 +128,9 @@ function createHarness(options = {}) {
 	const fetchCalls = [];
 	const posted = [];
 	const timers = [];
+	// setInterval callbacks (the peak ticker, the periodic update check). Kept
+	// apart from `timers` so a test that counts scheduled polls is unaffected.
+	const intervals = [];
 	const elements = new Map();
 	const panelInputs = [fakeElement("input"), fakeElement("input")];
 	panelInputs[0].value = "floating";
@@ -184,6 +187,11 @@ function createHarness(options = {}) {
 			return timers.length;
 		},
 		clearTimeout: () => {},
+		setInterval(fn) {
+			intervals.push(fn);
+			return intervals.length;
+		},
+		clearInterval: () => {},
 	};
 	if (options.storage !== undefined) sandbox.localStorage = options.storage;
 	if (options.now !== undefined) {
@@ -192,7 +200,7 @@ function createHarness(options = {}) {
 		};
 	}
 	vm.runInNewContext(APP_SOURCE, sandbox, { filename: "app.js" });
-	return { window, document, elements, panelInputs, fetchCalls, posted, timers };
+	return { window, document, elements, panelInputs, fetchCalls, posted, timers, intervals };
 }
 
 /** Radio-group semantics: checking one mode unchecks the others. */
@@ -1369,6 +1377,38 @@ test("the native app installs a discovered update automatically at launch", asyn
 	assert.ok(harness.timers.length > 0, "the update poll is scheduled");
 });
 
+test("a long-lived panel re-checks for updates without installing under the user", async () => {
+	let checks = 0;
+	const respond = (call) => {
+		if (call.path === "/api/settings") return settingsWithApp();
+		if (call.path.startsWith("/api/usage")) return ok(usagePayload());
+		if (call.path.startsWith("/api/update")) {
+			if (call.method === "POST") return ok({ ok: true, phase: "starting", version: "0.18.0" });
+			checks += 1;
+			// The startup check finds nothing; the periodic one finds 0.18.0.
+			return ok(checks === 1 ? Object.assign(updatePayload(), { available: false, latest: null }) : updatePayload());
+		}
+		return { ok: false, status: 404, json: async () => ({ error: "not-found" }) };
+	};
+	const harness = createHarness({ native: true, token: "abc", respond });
+	await settle();
+	assert.equal(checks, 1, "the launch check ran once");
+	assert.equal(harness.intervals.length, 2, "the peak ticker and the update re-check are scheduled");
+	// Let six hours pass: the server-side cache decides whether npm is asked,
+	// the UI just requests it again.
+	await harness.intervals[1]();
+	await settle();
+	assert.equal(checks, 2, "the periodic check asked the server again");
+	assert.equal(harness.fetchCalls.some((call) => call.path === "/api/update" && call.method === "POST"), false,
+		"a periodic check never installs while the panel is in use");
+	assert.equal(harness.elements.get("update-badge").hidden, false, "the badge offers the update instead");
+	// A hidden panel does not check at all.
+	harness.document.hidden = true;
+	await harness.intervals[1]();
+	await settle();
+	assert.equal(checks, 2, "a hidden panel stays quiet");
+});
+
 test("an automatic check does not install when the app cannot update itself", async () => {
 	const payload = Object.assign(updatePayload(), { canApply: false, reason: "build-tools-missing" });
 	const harness = createHarness({
@@ -1667,6 +1707,77 @@ test("the Settings sheet switches Kimi Code and MiniMax and saves both with the 
 	await settle();
 	assert.equal(legacy.elements.get("provider-kimi").checked, true);
 	assert.equal(legacy.elements.get("provider-minimax").checked, true);
+});
+
+test("a refused settings patch marks its field and names the rule", async () => {
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => {
+			if (call.path === "/api/settings" && call.method === "POST") {
+				return {
+					ok: false,
+					status: 400,
+					json: async () => ({
+						error: "invalid-setting",
+						field: "refreshMs",
+						message: "refreshMs must be a number of milliseconds between 15000 and 1800000"
+					})
+				};
+			}
+			return defaultRespond(call);
+		}
+	});
+	await settle();
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const select = harness.elements.get("refresh-select");
+	assert.equal(select.classList.contains("is-invalid"), true, "the refused field is marked");
+	assert.equal(select.getAttribute("aria-invalid"), "true");
+	assert.match(harness.elements.get("settings-status").textContent, /refreshMs must be a number/,
+		"the message says which rule the value broke");
+});
+
+test("a settings save only forces a usage read when a provider switch changed", async () => {
+	const harness = createHarness({ native: true, token: "abc" });
+	await settle();
+	const usageCalls = () => harness.fetchCalls.filter((call) => call.path.startsWith("/api/usage"));
+	const before = usageCalls().length;
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const plain = usageCalls().slice(before);
+	assert.equal(plain.length, 1);
+	assert.equal(plain[0].path, "/api/usage", "a cosmetic save lets the server reuse its cache");
+	const kimi = harness.elements.get("provider-kimi");
+	kimi.checked = false;
+	await harness.elements.get("settings-form").dispatch("submit");
+	await settle();
+	const forced = usageCalls().slice(before + 1);
+	assert.equal(forced.length, 1);
+	assert.equal(forced[0].path, "/api/usage?refresh=1", "a provider switch is an identity change");
+});
+
+test("the settings sheet lists values a hand-edited file lost", async () => {
+	const warnings = ["deepseekBaseUrl was ignored: \"https://proxy.example\" is not an official host; set \"customEndpoints\": true in desktop.json to use another host, variable or file"];
+	const harness = createHarness({
+		native: true,
+		token: "abc",
+		respond: (call) => (call.path === "/api/settings"
+			? ok({
+				file: "/Users/example/.dsh-provider-usage/desktop.json",
+				config: { panelMode: "floating", locale: "en", refreshMs: 60000, cacheMs: 30000, providerOrder: ["opencode-go"] },
+				credentials: {},
+				warnings
+			})
+			: defaultRespond(call))
+	});
+	await settle();
+	await harness.elements.get("settings-button").dispatch("click");
+	await settle();
+	assert.equal(harness.elements.get("settings-warnings").hidden, false, "the warnings block is shown");
+	assert.equal(harness.elements.get("settings-warnings-list").children.length, 1);
+	assert.match(harness.elements.get("settings-warnings-list").children[0].textContent, /deepseekBaseUrl was ignored/,
+		"the reason a hand-edited value is not in effect is visible");
 });
 
 test("the panel stylesheet gives the two new marks their own colour and the shared badge geometry", () => {

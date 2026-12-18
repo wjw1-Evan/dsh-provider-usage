@@ -48,8 +48,6 @@ git diff --check                # 无空白错误
 - **D-18 tooltip 可移入**：tooltip 是 `pointer-events:none`，其中的工作区名、模型名无法选中复制；需要重新设计悬停保持（延迟关闭 + 可移入）。
 - **D 组 #2/#3（增强，非缺陷）**：每服务商 `readAt`（让「上次更新」用宿主的读取时间）与 `servedStale` 应答携带 `retryAfterMs`（客户端据此调整 4 s 跟进）。
 - **C 组 C-3（可选）**：`desktop/server.mjs` 显式传 `lock:`；默认「journal 所在目录」已使两端锁同一文件，故未改。
-- **U-1 桌面面板周期检查更新**：服务端已按缓存过期（成功 24 h / 失败 1 h）再检查，但 UI 只在启动时请求一次；常驻面板数周不请求。建议在 UI 增加 6 小时间隔的检查（隐藏时跳过）。
-- **U-2 桌面设置页适配 400 与精确失效**：把 `field` 对应控件标红；保存后只在身份字段变化时强制刷新；渲染 `settings.warnings`。
 - **U-3 自动更新的用户可见性（设计决策）**：发布说明、跳过此版本、安装时机（面板隐藏后再装），对照 Sparkle / electron-updater。
 - **E-23 静态文件 ETag**：`serveStatic` 无 `ETag`/`Last-Modified`，收益小。
 - **E-24 LaunchAgent KeepAlive**：app 崩溃后登录项不会拉起；`SuccessfulExit: false` 有崩溃循环风险，需先确认 Swift 壳的退出路径。
@@ -60,7 +58,13 @@ git diff --check                # 无空白错误
 
 ccusage、CodexBar（按服务商适配、逐卡新鲜度）、Sparkle 与 electron-updater（更新提示、跳过版本、重启提示）、WAI-ARIA APG（tooltip、live region）、RFC 5861（SWR）、RFC 9110 §10.2.3（Retry-After）、RFC 9111（HTTP 缓存）、semver 2.0.0、Undici/常见 HTTP 客户端对瞬时与终态失败的分类、智谱官方错误码表。
 
-## 5. 文件索引
+## 5. 后续轮次处理（Round 2）
+
+1. **U-1 桌面面板周期检查更新**：`desktop/ui/app-parts/18-update.js` 在常驻面板里每 6 小时再请求一次 `/api/update`（页面隐藏时跳过；服务端仍只在缓存过期时才真正访问 registry）。周期检查是「安静」的：发现新版本只点亮徽标，不会在用户正看着面板时自动安装并重启；启动检查和用户点击仍保持原先的「发现即安装」。
+2. **U-2 桌面设置页**：`400 { error: "invalid-setting", field, message }` 会把对应控件标红（`aria-invalid`）并把焦点移过去；保存后只在服务商开关真的变化时才强制刷新用量，其余设置让服务端缓存继续生效；设置文件里被规则拒绝并回退的值显示在「设置文件中被忽略的值」列表里。
+3. 回归：`desktop-ui` 57 项通过；全量 `npm test` **702 通过 / 0 失败**。
+
+## 6. 文件索引
 
 | 区域 | 报告 | 回归测试 |
 |---|---|---|

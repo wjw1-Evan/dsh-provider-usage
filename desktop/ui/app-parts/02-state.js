@@ -33,6 +33,8 @@
 		update: null,
 		updatePhase: "idle",
 		updateError: null,
-		updatePollTimer: null
+		updatePollTimer: null,
+		// The long-lived panel's periodic update check (see maybeAutoCheckUpdates).
+		updateRecheckTimer: null
 	};
 

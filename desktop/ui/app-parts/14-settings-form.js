@@ -103,10 +103,27 @@
 		}
 
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
+		renderSettingsWarnings();
 		renderCredentialRows();
 
 		updateLaunchUI();
 		renderUpdateSettings();
+	}
+
+	/**
+	 * Values a hand-edited settings file set that the server ignored (a host,
+	 * credential name or path outside the vendor's rules): named here so the
+	 * user can see why the file and the running settings disagree.
+	 */
+	function renderSettingsWarnings() {
+		if (!SETTINGS_WARNINGS || !SETTINGS_WARNINGS_LIST) return;
+		const warnings = state.settings && Array.isArray(state.settings.warnings) ? state.settings.warnings : [];
+		SETTINGS_WARNINGS.hidden = warnings.length === 0;
+		SETTINGS_WARNINGS_LIST.replaceChildren(...warnings.map((warning) => {
+			const item = document.createElement("li");
+			item.textContent = String(warning);
+			return item;
+		}));
 	}
 
 	/** Presence/source of one editable key, from the last settings payload. */

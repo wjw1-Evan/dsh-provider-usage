@@ -80,6 +80,51 @@
 		}
 	}
 
+	/** The control a settings key maps to in this sheet, when it has one. */
+	function settingsControlFor(field) {
+		if (field === "refreshMs") return REFRESH_SELECT;
+		if (field === "cacheMs") return CACHE_SELECT;
+		if (field === "locale") return LOCALE_SELECT;
+		if (field === "glmResetAutoUse") return AUTO_REDEEM_TOGGLE;
+		if (field === "glmResetAutoUseBefore") return AUTO_REDEEM_BEFORE;
+		if (field === "showBalances") return SHOW_BALANCES;
+		if (field === "panelMode") return document.querySelector('input[name="panelMode"]:checked');
+		const row = PROVIDER_SWITCHES.find((entry) => entry.enabledKey === field);
+		return row ? row.toggle : null;
+	}
+
+	/** Every control a save can mark: one list for setting and clearing. */
+	function settingsMarkableControls() {
+		const modes = Array.from(document.getElementsByName("panelMode") || []);
+		return [
+			REFRESH_SELECT, CACHE_SELECT, LOCALE_SELECT, AUTO_REDEEM_TOGGLE,
+			AUTO_REDEEM_BEFORE, SHOW_BALANCES, ...PROVIDER_SWITCHES.map((row) => row.toggle),
+			...modes
+		].filter((control) => control && typeof control === "object");
+	}
+
+	/** Drop every invalid mark an earlier save left. */
+	function clearSettingsFieldMarks() {
+		for (const control of settingsMarkableControls()) {
+			if (control.classList) control.classList.remove("is-invalid");
+			if (typeof control.removeAttribute === "function") control.removeAttribute("aria-invalid");
+		}
+	}
+
+	/**
+	 * Mark the control a refused patch names (`400 { error, field, message }`)
+	 * and put the focus on it, so the message and the field agree.
+	 */
+	function markSettingsField(error) {
+		const payload = error && error.payload ? error.payload : null;
+		if (!payload || payload.error !== "invalid-setting" || typeof payload.field !== "string") return;
+		const control = settingsControlFor(payload.field);
+		if (!control) return;
+		if (control.classList) control.classList.add("is-invalid");
+		if (typeof control.setAttribute === "function") control.setAttribute("aria-invalid", "true");
+		if (typeof control.focus === "function") control.focus();
+	}
+
 	async function saveSettings(event) {
 		event.preventDefault();
 		if (state.saving || !state.config) return;
@@ -98,6 +143,12 @@
 		state.saving = true;
 		setSettingsBusy(true);
 		setSettingsStatus("", null);
+		clearSettingsFieldMarks();
+		// Only a provider switch that actually changed changes an identity the
+		// server caches by; the other settings just need the next poll's
+		// numbers, not a forced upstream read.
+		const identityChanged = Object.keys(patch).some((key) => key.endsWith("Enabled")
+			&& state.config !== null && (state.config[key] ?? true) !== patch[key]);
 		try {
 			const payload = await api("/api/settings", { method: "POST", body: patch });
 			state.settings = payload;
@@ -109,8 +160,9 @@
 			if (NATIVE) nativePost({ type: "panel-mode", mode: normalizePanelMode(state.config.panelMode) });
 			closeSettings();
 			showToast(t("settings.saved"));
-			refreshUsage({ force: true });
+			refreshUsage({ force: identityChanged });
 		} catch (error) {
+			markSettingsField(error);
 			setSettingsStatus(t("settings.saveFailed", { error: error.message }), false);
 		} finally {
 			state.saving = false;
