@@ -1,12 +1,24 @@
-	function timeFormatter() {
-		return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+	// Keep the cached formatters local to the current panel language.
+	let formatLocale;
+	const formats = new Map();
+	function panelFormatter(key, create) {
+		if (formatLocale !== locale) {
+			formats.clear();
+			formatLocale = locale;
+		}
+		if (!formats.has(key)) {
+			// Currency codes come from the upstream account.
+			if (formats.size >= 16) formats.clear();
+			formats.set(key, create());
+		}
+		return formats.get(key);
 	}
 
 	function formatUpdated(iso) {
 		if (!iso) return "—";
 		const date = new Date(iso);
 		if (Number.isNaN(date.getTime())) return "—";
-		return timeFormatter().format(date);
+		return panelFormatter("clock", () => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" })).format(date);
 	}
 
 	/**
@@ -20,7 +32,10 @@
 		if (Number.isNaN(date.getTime())) return "";
 		const diff = date.getTime() - Date.now();
 		if (diff < 60000) return t("time.soon");
-		const minutes = Math.floor(diff / 60000);
+		return durationLabel(Math.floor(diff / 60000));
+	}
+
+	function durationLabel(minutes) {
 		if (minutes < 60) return t("time.minutes", { n: minutes });
 		const hours = Math.floor(minutes / 60);
 		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
@@ -36,11 +51,7 @@
 	function cardCountdown(expireAt) {
 		const at = numberOf(expireAt);
 		if (at === null) return "";
-		const minutes = Math.floor(Math.max(60000, at - Date.now()) / 60000);
-		if (minutes < 60) return t("time.minutes", { n: minutes });
-		const hours = Math.floor(minutes / 60);
-		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
-		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+		return durationLabel(Math.floor(Math.max(60000, at - Date.now()) / 60000));
 	}
 
 	function resetTitle(iso) {
@@ -190,13 +201,13 @@
 		if (value === null) return "—";
 		const code = typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : "USD";
 		try {
-			return new Intl.NumberFormat(locale, {
+			return panelFormatter(code, () => new Intl.NumberFormat(locale, {
 				style: "currency",
 				currency: code,
 				currencyDisplay: "narrowSymbol",
 				minimumFractionDigits: 2,
 				maximumFractionDigits: 2
-			}).format(value);
+			})).format(value);
 		} catch (error) {
 			return value.toFixed(2) + " " + code;
 		}

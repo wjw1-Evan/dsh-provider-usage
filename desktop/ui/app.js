@@ -653,15 +653,27 @@
 		document.title = t("app.title");
 	}
 
-	function timeFormatter() {
-		return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+	// Keep the cached formatters local to the current panel language.
+	let formatLocale;
+	const formats = new Map();
+	function panelFormatter(key, create) {
+		if (formatLocale !== locale) {
+			formats.clear();
+			formatLocale = locale;
+		}
+		if (!formats.has(key)) {
+			// Currency codes come from the upstream account.
+			if (formats.size >= 16) formats.clear();
+			formats.set(key, create());
+		}
+		return formats.get(key);
 	}
 
 	function formatUpdated(iso) {
 		if (!iso) return "—";
 		const date = new Date(iso);
 		if (Number.isNaN(date.getTime())) return "—";
-		return timeFormatter().format(date);
+		return panelFormatter("clock", () => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" })).format(date);
 	}
 
 	/**
@@ -675,7 +687,10 @@
 		if (Number.isNaN(date.getTime())) return "";
 		const diff = date.getTime() - Date.now();
 		if (diff < 60000) return t("time.soon");
-		const minutes = Math.floor(diff / 60000);
+		return durationLabel(Math.floor(diff / 60000));
+	}
+
+	function durationLabel(minutes) {
 		if (minutes < 60) return t("time.minutes", { n: minutes });
 		const hours = Math.floor(minutes / 60);
 		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
@@ -691,11 +706,7 @@
 	function cardCountdown(expireAt) {
 		const at = numberOf(expireAt);
 		if (at === null) return "";
-		const minutes = Math.floor(Math.max(60000, at - Date.now()) / 60000);
-		if (minutes < 60) return t("time.minutes", { n: minutes });
-		const hours = Math.floor(minutes / 60);
-		if (hours < 24) return t("time.hours", { n: hours, m: minutes % 60 });
-		return t("time.days", { n: Math.floor(hours / 24), m: hours % 24 });
+		return durationLabel(Math.floor(Math.max(60000, at - Date.now()) / 60000));
 	}
 
 	function resetTitle(iso) {
@@ -845,13 +856,13 @@
 		if (value === null) return "—";
 		const code = typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : "USD";
 		try {
-			return new Intl.NumberFormat(locale, {
+			return panelFormatter(code, () => new Intl.NumberFormat(locale, {
 				style: "currency",
 				currency: code,
 				currencyDisplay: "narrowSymbol",
 				minimumFractionDigits: 2,
 				maximumFractionDigits: 2
-			}).format(value);
+			})).format(value);
 		} catch (error) {
 			return value.toFixed(2) + " " + code;
 		}
@@ -917,7 +928,7 @@
 		const rect = trigger.getBoundingClientRect();
 		const viewportWidth = typeof window.innerWidth === "number" ? window.innerWidth : 1024;
 		const viewportHeight = typeof window.innerHeight === "number" ? window.innerHeight : 768;
-		const maxWidth = Math.max(160, Math.min(300, viewportWidth - 16));
+		const maxWidth = Math.max(0, Math.min(300, viewportWidth - 16));
 		node.style.maxWidth = maxWidth + "px";
 		node.style.visibility = "hidden";
 		node.style.display = "block";
@@ -934,7 +945,7 @@
 		node.style.visibility = "visible";
 	}
 
-	function showTip(trigger) {
+	function showTip(trigger, pinned = false) {
 		const text = tipTextFor(trigger);
 		if (text === "") return;
 		const node = ensureTipNode();
@@ -943,8 +954,10 @@
 		// Screen readers follow aria-describedby; the visible tip alone is
 		// unreachable to them.
 		if (tipTrigger !== null && tipTrigger !== trigger && typeof tipTrigger.removeAttribute === "function") {
+			tipTrigger.setAttribute("aria-expanded", "false");
 			tipTrigger.removeAttribute("aria-describedby");
 		}
+		tipPinned = pinned;
 		tipTrigger = trigger;
 		if (trigger && typeof trigger.setAttribute === "function") {
 			trigger.setAttribute("aria-expanded", "true");
@@ -1003,37 +1016,29 @@
 		if (!customTipsAvailable()) node.title = initial;
 		bindTipListeners();
 		node.addEventListener("mouseenter", () => {
-			tipPinned = false;
-			showTip(node);
+			if (!tipPinned) showTip(node);
 		});
 		node.addEventListener("mouseleave", () => {
-			if (!tipPinned) hideTip();
+			if (!tipPinned && tipTrigger === node) hideTip();
 		});
 		node.addEventListener("focus", () => {
-			tipPinned = false;
-			showTip(node);
+			if (!tipPinned) showTip(node);
 		});
 		node.addEventListener("blur", () => {
-			if (!tipPinned) hideTip();
+			if (!tipPinned && tipTrigger === node) hideTip();
 		});
 		node.addEventListener("click", (event) => {
 			if (event && typeof event.stopPropagation === "function") event.stopPropagation();
 			if (event && typeof event.preventDefault === "function") event.preventDefault();
 			if (tipPinned && tipTrigger === node) hideTip();
-			else {
-				tipPinned = true;
-				showTip(node);
-			}
+			else showTip(node, true);
 		});
 		node.addEventListener("keydown", (event) => {
 			if (!event) return;
 			if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
 				if (typeof event.preventDefault === "function") event.preventDefault();
 				if (tipPinned && tipTrigger === node) hideTip();
-				else {
-					tipPinned = true;
-					showTip(node);
-				}
+				else showTip(node, true);
 			} else if (event.key === "Escape") {
 				hideTip();
 			}
@@ -1048,6 +1053,7 @@
 		node.setAttribute("data-tip", value);
 		if (!customTipsAvailable()) node.title = value;
 		if (tipTrigger === node && tipNode !== null && tipNode.style.display !== "none") {
+			if (!value) return hideTip();
 			tipNode.textContent = value;
 			placeTip(node);
 		}
@@ -2274,6 +2280,7 @@
 	}
 
 	function renderEmptyState() {
+		hideTip();
 		const box = el("div", "empty-state");
 		box.appendChild(el("h2", null, t("empty.title")));
 		box.appendChild(el("p", null, t("empty.body")));
@@ -2286,6 +2293,7 @@
 	}
 
 	function renderErrorState(error) {
+		hideTip();
 		const box = el("div", "empty-state");
 		box.appendChild(el("h2", null, t("status.failed")));
 		box.appendChild(el("p", null, error && error.message ? error.message : t("status.offline")));
@@ -2822,6 +2830,7 @@
 	let settingsOpener = null;
 
 	async function openSettings() {
+		hideTip();
 		if (!SETTINGS_EL.hidden) {
 			populateSettings();
 			SETTINGS_TITLE.focus();

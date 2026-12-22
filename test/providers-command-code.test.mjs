@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
 	commandCodeFixture,
+	jsonResponse,
 	installWire,
 	loadProviders
 } from "./support/harness.mjs";
@@ -98,7 +99,7 @@ test("an unscoped usage summary does not feed the monthly bar or its token count
 			...fixture,
 			summary: { ...fixture.summary, periodStart: undefined, periodBasis: "last-7-days", totalCost: 3, totalTokens: 12345 }
 		},
-		commandCodeFail: "/alpha/billing/subscriptions"
+		commandCodeFail: "/v1/billing/subscriptions"
 	});
 	const result = await providers.readCommandCode({
 		config: { apiKeyEnv: "COMMANDCODE_API_KEY", baseUrl: "https://api.commandcode.ai" },
@@ -159,7 +160,7 @@ test("a Command Code 200 success:false envelope is reported as the vendor's erro
 });
 
 test("a failed subscription still scopes the month to the summary's own period", async () => {
-	installWire({ commandCodeFail: "/alpha/billing/subscriptions" });
+	installWire({ commandCodeFail: "/v1/billing/subscriptions" });
 	const result = await providers.readCommandCode({
 		config: { apiKeyEnv: "COMMANDCODE_API_KEY" },
 		resolveCredential: resolver({ COMMANDCODE_API_KEY: "sk-cc" })
@@ -173,7 +174,7 @@ test("a failed subscription still scopes the month to the summary's own period",
 });
 
 test("a Command Code read that only failed on the wire is marked transient", async () => {
-	installWire({ commandCodeFail: "/alpha/", commandCodeFailError: new Error("fetch failed") });
+	installWire({ commandCodeFail: "/v1/", commandCodeFailError: new Error("fetch failed") });
 	await assert.rejects(
 		providers.readCommandCode({
 			config: { apiKeyEnv: "COMMANDCODE_API_KEY" },
@@ -189,7 +190,7 @@ test("a Command Code read that only failed on the wire is marked transient", asy
 });
 
 test("a rejected Command Code key is not transient", async () => {
-	installWire({ commandCodeFail: "/alpha/", commandCodeFailStatus: 401 });
+	installWire({ commandCodeFail: "/v1/", commandCodeFailStatus: 401 });
 	await assert.rejects(
 		providers.readCommandCode({
 			config: { apiKeyEnv: "COMMANDCODE_API_KEY" },
@@ -206,7 +207,7 @@ test("a rejected Command Code key is not transient", async () => {
 test("a transient partial Command Code failure stays out of meta.errors", async () => {
 	// whoami failing on the wire leaves the quota windows intact: the read is
 	// still usable, so no amber dot, no "fetch failed" in the tooltip.
-	installWire({ commandCodeFail: "/alpha/whoami", commandCodeFailError: new Error("fetch failed") });
+	installWire({ commandCodeFail: "/v1/whoami", commandCodeFailError: new Error("fetch failed") });
 	const result = await providers.readCommandCode({
 		config: { apiKeyEnv: "COMMANDCODE_API_KEY" },
 		resolveCredential: resolver({ COMMANDCODE_API_KEY: "sk-cc" })
@@ -217,14 +218,14 @@ test("a transient partial Command Code failure stays out of meta.errors", async 
 });
 
 test("a rejected partial Command Code call is still reported", async () => {
-	installWire({ commandCodeFail: "/alpha/whoami", commandCodeFailStatus: 403 });
+	installWire({ commandCodeFail: "/v1/whoami", commandCodeFailStatus: 403 });
 	const result = await providers.readCommandCode({
 		config: { apiKeyEnv: "COMMANDCODE_API_KEY" },
 		resolveCredential: resolver({ COMMANDCODE_API_KEY: "sk-cc" })
 	});
 	assert.equal(result.status, "ok");
 	assert.equal(result.meta.errors.length, 1);
-	assert.match(result.meta.errors[0], /alpha\/whoami/);
+	assert.match(result.meta.errors[0], /v1\/whoami/);
 });
 
 test("a credits response that is empty is not transient", async () => {
@@ -244,7 +245,7 @@ test("a credits response that is empty is not transient", async () => {
 });
 
 test("a Command Code credits failure names the cause instead of a generic empty response", async () => {
-	installWire({ commandCodeFail: "/alpha/billing/credits" });
+	installWire({ commandCodeFail: "/v1/billing/credits" });
 	await assert.rejects(
 		providers.readCommandCode({
 			config: { apiKeyEnv: "COMMANDCODE_API_KEY" },
@@ -253,7 +254,7 @@ test("a Command Code credits failure names the cause instead of a generic empty 
 		(error) => {
 			assert.equal(error.code, "invalid-response");
 			assert.match(error.message, /no usable quota windows/);
-			assert.match(error.message, /alpha\/billing\/credits 500/, "the underlying 500 is part of the message");
+			assert.match(error.message, /v1\/billing\/credits 500/, "the underlying 500 is part of the message");
 			assert.match(error.meta.balanceError, /^Command Code balance: .*credits/, "the header badge can explain the missing balance");
 			return true;
 		}
@@ -310,4 +311,51 @@ test("P-M1 one unusable Command Code rolling window costs only that window", asy
 	assert.equal(result.account.name, "Evan");
 	assert.equal(result.plan.name, "GOAT");
 	assert.equal(result.balance.amount, 7.444241674);
+});
+
+async function readBillingRoutes(status, orgId) {
+	const fixture = commandCodeFixture();
+	fixture.whoami.org = { id: orgId };
+	const calls = [];
+	const result = await providers.readCommandCode({
+		config: {},
+		resolveCredential: resolver({ COMMANDCODE_API_KEY: "sk-cc" }),
+		fetchImpl: async (url) => {
+			const { pathname, search } = new URL(url);
+			calls.push(pathname + search);
+			if (pathname === "/v1/whoami" && status !== 200) return jsonResponse({}, status);
+			if (pathname.endsWith("/whoami")) return jsonResponse(fixture.whoami);
+			if (pathname.endsWith("/subscriptions")) return jsonResponse(fixture.subscription);
+			if (pathname.endsWith("/credits")) return jsonResponse(fixture.credits);
+			return jsonResponse(fixture.summary);
+		}
+	});
+	assert.equal(result.windows.length, 3);
+	return calls;
+}
+
+test("Command Code scopes all v1 billing reads to the same organization and retains since", async () => {
+	assert.deepEqual(await readBillingRoutes(200, "a&b"), [
+		"/v1/whoami?limits=1",
+		"/v1/billing/subscriptions?orgId=a%26b",
+		"/v1/billing/credits?orgId=a%26b",
+		"/v1/usage/summary?orgId=a%26b&since=2026-10-31T16%3A48%3A56.000Z"
+	]);
+});
+
+test("Command Code switches the entire read to alpha only for missing v1 routes", async () => {
+	for (const status of [404, 410]) {
+		assert.deepEqual(await readBillingRoutes(status, null), [
+			"/v1/whoami?limits=1",
+			"/alpha/whoami?limits=1",
+			"/alpha/billing/subscriptions",
+			"/alpha/billing/credits",
+			"/alpha/usage/summary?since=2026-10-31T16%3A48%3A56.000Z"
+		]);
+	}
+	for (const status of [200, 401, 403, 429, 500]) {
+		const calls = await readBillingRoutes(status, null);
+		assert.equal(calls.length, 4);
+		assert.ok(calls.every(path => path.startsWith("/v1/") && !path.includes("orgId")));
+	}
 });

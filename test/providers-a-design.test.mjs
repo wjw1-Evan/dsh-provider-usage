@@ -93,12 +93,12 @@ test("A-4 a base URL pasted from a model route (the chat endpoint) still finds t
 /** A Command Code wire whose credits endpoint answers `credits`. */
 function commandCodeWire(credits) {
 	return async (url) => {
-		if (url.includes("/alpha/whoami")) return jsonResponse({ success: true, user: { id: "u", name: "n" } });
-		if (url.includes("/alpha/billing/subscriptions")) {
+		if (url.includes("/v1/whoami")) return jsonResponse({ success: true, user: { id: "u", name: "n" } });
+		if (url.includes("/v1/billing/subscriptions")) {
 			return jsonResponse({ success: true, data: { id: "s", status: "active", planId: "individual-goat", currentPeriodStart: "2026-11-01T00:00:00Z", currentPeriodEnd: "2026-11-30T00:00:00Z" } });
 		}
-		if (url.includes("/alpha/billing/credits")) return credits();
-		if (url.includes("/alpha/usage/summary")) {
+		if (url.includes("/v1/billing/credits")) return credits();
+		if (url.includes("/v1/usage/summary")) {
 			return jsonResponse({ totalCount: 1, totalCost: 1, totalMonthlyCredits: 1, totalTokens: 10, totalTokensIn: 9, totalTokensOut: 1, periodBasis: "billing-period", periodStart: "2026-11-01T00:00:00Z" });
 		}
 		throw new Error(`unexpected fetch: ${url}`);

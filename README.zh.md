@@ -50,7 +50,8 @@ macOS 面板可登录时自动启动，DSH 关闭后仍会刷新；它从
   DeepSeek V4.1 Flash / V4 Pro 在高峰按低谷价 2 倍计费、额度也按 2 倍消耗，其他
   模型不分峰谷；悬停可看到北京时间与距离下次切换的倒计时。
 - **Command Code** — 月度额度池、5 小时窗口、周窗口，数据来自官方
-  `/alpha/billing/*` 与 `/alpha/usage/summary`。5 小时/周窗口直接显示已用/上限积分；
+  `/v1/billing/*` 与 `/v1/usage/summary`。账单查询会携带 `/v1/whoami` 返回的组织 ID。仅当该接口返回 404 或 410 时，整组请求才回退到 `/alpha/`。
+  5 小时/周窗口直接显示已用/上限积分；
   月窗口 token 总量放在卡片底部汇总行，其 tooltip 带上账单周期与套餐剩余积分。卡片底部同样标出 DeepSeek 模型的
   峰谷时段（工作日 09:00–12:00、14:00–18:00，UTC+8；0.8.11 起），并用「高峰中 / 非高峰」小
   标签实时显示当前状态；DeepSeek 高峰全价、其余时间与周末半价，所以高峰跑 DeepSeek
@@ -465,7 +466,7 @@ OpenCode 那样分叉：缺少 `COMMANDCODE_API_KEY` 且没有 `~/.commandcode/a
 时整个服务商报错并显示 `no API key`，不会只丢余额。另有两个较窄的缺口，现在会
 显式报告而不是留白：
 
-- `/alpha/billing/credits` 失败时，由于所有窗口都来自这个请求，服务商本身也会
+- `/v1/billing/credits` 失败时，由于所有窗口都来自这个请求，服务商本身也会
   进入错误状态——除非还有上一次成功读取可以提供（见下文「瞬时失败沿用旧数据」）；
   错误消息现在会带上底层接口和状态码，而不是只显示
   “no usable quota windows”，同时 `meta.balanceError` 让标题栏显示灰色
@@ -483,14 +484,14 @@ OpenCode 那样分叉：缺少 `COMMANDCODE_API_KEY` 且没有 `~/.commandcode/a
 
 **接口级失败与周期（0.8.7 起）**：Command Code 用 HTTP 200 + `{ success: false }`
 信封表达限流/权限等失败，现在会被识别成错误并把信封里的原因带进消息（以前会被当成
-有效数据，最后只剩一句 `no usable quota windows`）。`/alpha/billing/subscriptions`
-失败时，账单周期改用 `/alpha/usage/summary` 自己的 `periodStart` / `periodBasis`，
+有效数据，最后只剩一句 `no usable quota windows`）。`/v1/billing/subscriptions`
+失败时，账单周期改用 `/v1/usage/summary` 自己的 `periodStart` / `periodBasis`，
 只有确认是账单周期口径的数据才会进入月窗口。
 
 **瞬时失败沿用旧数据（0.8.7 起）**：只在网络层失败的刷新——`fetch failed`、超时、
 HTTP `5xx` 或 `429`——不再把服务商替换成错误卡片。只要宿主还持有同一账号上一次成功
 读取的结果，就直接返回它（`servedStale: true`）并在下一次刷新时重试，侧栏因此继续
-显示上一次的数字，而不是 `Command Code: Command Code /alpha/whoami: fetch failed; …`。
+显示上一次的数字，而不是 `Command Code: Command Code /v1/whoami: fetch failed; …`。
 该规则对所有服务商生效，不只 Command Code。瞬时性的**部分**接口失败也不会进入
 `meta.errors`，健康点与 tooltip 保持安静。真正的失败不会被隐藏：缺少密钥、`401` /
 `403`、供应商 `{ success: false }` 信封中的硬错误，或尚无任何成功读取的服务商，仍会
@@ -855,7 +856,7 @@ node desktop/cli.mjs run       # 用独立的设置目录启动开发版
 强制刷新与瞬时失败沿用旧数据、设置冲突/白名单、客户端 bundle 契约、充值余额发现
 （凭据 / 本地 auth.json）与失败隔离、会话头注入、余额变化动画、瞬时失败回退。桌面版
 还覆盖设置/凭据/登录项、独立缓存、回环接口防护与 Node 选择；测试使用临时目录，不会
-调用 macOS API。共 698 个测试。
+调用 macOS API。共 711 个测试。
 测试套件与插件都要求 Node.js 22+（测试里的 `node:sqlite` 需要 22.5+）。
 
 发布全自动：GitHub Release 一经发布即触发 [.github/workflows/publish.yml](.github/workflows/publish.yml)，

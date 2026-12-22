@@ -30,16 +30,14 @@ const uiDir = fileURLToPath(new URL("../desktop/ui/", import.meta.url));
  * @returns {Promise<string>} the concatenated source
  */
 async function build(manifest, partsDir, outPath) {
-	let source = manifest.banner.join("\n");
-	for (const name of manifest.parts) {
-		source += await readFile(join(partsDir, name), "utf8");
-	}
+	const fragments = await Promise.all(manifest.parts.map(name => readFile(join(partsDir, name), "utf8")));
+	const source = manifest.banner.join("\n") + fragments.join("");
 	await writeFile(outPath, source);
 	return source;
 }
 
-await build(appManifest, join(uiDir, "app-parts"), join(uiDir, "app.js"));
-console.log("built desktop/ui/app.js");
-
-await build(styleManifest, join(uiDir, "style-parts"), join(uiDir, "style.css"));
-console.log("built desktop/ui/style.css");
+await Promise.all([
+	build(appManifest, join(uiDir, "app-parts"), join(uiDir, "app.js")),
+	build(styleManifest, join(uiDir, "style-parts"), join(uiDir, "style.css"))
+]);
+console.log("built desktop/ui/app.js and desktop/ui/style.css");

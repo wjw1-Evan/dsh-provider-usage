@@ -22,6 +22,7 @@
  * test suite runs offline.
  */
 
+import { PROVIDER_READ_TIMEOUT_MS, carryBalance, carryOpencodeUsage, errorResult, settledValue } from "../../lib/usage-result.js";
 import { createHash } from "node:crypto";
 import { createCredentialResolver } from "./credentials.mjs";
 import { normalizeDesktopConfig } from "./config.mjs";
@@ -33,8 +34,6 @@ import {
 	MINIMAX_KNOWN_REFS,
 	PROVIDER_IDS,
 	PROVIDERS,
-	ProviderError,
-	isTransientProviderError,
 	providerInfo,
 	readCommandCode,
 	readDeepSeek,
@@ -48,11 +47,6 @@ import { isCredentialRefName, uniqueStrings } from "../../lib/util.js";
 
 /** Provider metadata, in the order the panel shows tabs by default. */
 export const DESKTOP_PROVIDERS = PROVIDERS;
-
-/** Bound one provider read; mirrors PROVIDER_READ_TIMEOUT_MS in lib/host/common.js. */
-const PROVIDER_READ_TIMEOUT_MS = 20_000;
-/** Bound the error text echoed to the panel; mirrors USAGE_ERROR_TEXT_MAX in lib/host/common.js. */
-const USAGE_ERROR_TEXT_MAX = 500;
 
 /** @typedef {{ ref: string, value: string, source?: string } | null} CredentialHit */
 /** @typedef {(refs: string[]) => Promise<CredentialHit>} CredentialResolver */
@@ -145,86 +139,6 @@ function providerCacheKey(id, config) {
 		config.glmRegion,
 		credentials
 	].join("|");
-}
-
-/**
- * Error view of one provider. Kept shape-compatible with the host's
- * `errorResult` so the desktop UI and any diagnostics can share renderers.
- * @param {string} id
- * @param {unknown} error
- */
-function errorResult(id, error) {
-	const info = providerInfo(id);
-	/** @type {any} */
-	const failure = error;
-	return {
-		...info,
-		status: "error",
-		error: (() => {
-			const text = error instanceof Error ? error.message : String(error);
-			return text.length > USAGE_ERROR_TEXT_MAX ? `${text.slice(0, USAGE_ERROR_TEXT_MAX)}…` : text;
-		})(),
-		code: error instanceof ProviderError ? error.code : "read-failed",
-		...(isTransientProviderError(error) ? { transient: true } : {}),
-		account: failure?.account ?? null,
-		plan: failure?.plan ?? null,
-		source: null,
-		requested: null,
-		fallback: failure?.fallback ?? null,
-		balance: failure?.balance ?? null,
-		windows: [],
-		meta: failure?.meta ?? null
-	};
-}
-
-/** The data of a read, without the servedStale marker. */
-function settledValue(value) {
-	if (!isRecord(value)) return value;
-	const { servedStale: _servedStale, ...rest } = value;
-	return rest;
-}
-
-/**
- * Keep the previously known balance when only the auxiliary balance request
- * missed the network but the quota itself arrived.
- */
-function carryBalance(value, lastGood) {
-	if (!isRecord(value) || value.status === "error") return value;
-	if (!isRecord(lastGood)) return value;
-	if (value.balance !== null && value.balance !== undefined) return value;
-	if (lastGood.balance === null || lastGood.balance === undefined) return value;
-	if (value.meta?.balanceTransient !== true) return value;
-	return { ...value, balance: lastGood.balance };
-}
-
-/**
- * Keep the previous OpenCode console token summary when only that auxiliary
- * request missed the network: the `Token:` line must not vanish on every slow
- * poll. Only the summary fields are carried, and only within one billing
- * period (the monthly reset time is unchanged).
- */
-function carryOpencodeUsage(value, lastGood) {
-	if (!isRecord(value) || value.status === "error") return value;
-	if (!isRecord(lastGood)) return value;
-	const current = value.meta?.opencodeUsage;
-	const previous = lastGood.meta?.opencodeUsage;
-	if (current?.transient !== true || previous?.ok !== true) return value;
-	const monthlyOf = (result) => (Array.isArray(result.windows) ? result.windows.find((window) => window.key === "monthly") : undefined);
-	const currentMonthly = monthlyOf(value);
-	const previousMonthly = monthlyOf(lastGood);
-	if (currentMonthly !== undefined && previousMonthly !== undefined
-		&& currentMonthly.resetsAt !== previousMonthly.resetsAt) return value;
-	const tokens = previousMonthly?.tokensUsed;
-	const meta = { ...value.meta, opencodeUsage: { ...previous, transient: true } };
-	if (lastGood.meta.totals !== undefined) meta.totals = lastGood.meta.totals;
-	if (lastGood.meta.models !== undefined) meta.models = lastGood.meta.models;
-	return {
-		...value,
-		windows: typeof tokens === "number" && Array.isArray(value.windows)
-			? value.windows.map((window) => (window.key === "monthly" ? { ...window, tokensUsed: tokens } : window))
-			: value.windows,
-		meta
-	};
 }
 
 /**
@@ -378,7 +292,7 @@ export function createUsageCollector(options = {}) {
 		overrides: config.credentials
 	}));
 
-	/** @type {Map<string, { key: string, at: number, pending: boolean, promise: Promise<any> | undefined, value: any, lastGood: any }>} */
+	/** @type {Map<string, { key: string, at: number, pending: boolean, promise: Promise<any> | undefined, value: any, lastGood: any, goodAt?: number }>} */
 	const cache = new Map();
 
 	function configNow() {
@@ -400,6 +314,7 @@ export function createUsageCollector(options = {}) {
 		const previous = cache.get(id);
 		// Only reuse last-good data under the same identity.
 		const lastGood = previous !== undefined && previous.key === key ? previous.lastGood : undefined;
+		const goodAt = lastGood === undefined ? undefined : previous?.goodAt;
 		const reader = readers[id];
 		const promise = (async () => {
 			try {
@@ -425,10 +340,12 @@ export function createUsageCollector(options = {}) {
 				? fallback ? { ...lastGood, servedStale: true } : settled
 				: carryOpencodeUsage(carryBalance(settled, lastGood), lastGood);
 			const settledAt = now();
+			// A failed refresh advances the retry clock, never the age of the data.
+			const dataAt = fallback ? goodAt ?? settledAt : settledAt;
 			// When this value is later served from the cache, collect() reports its
 			// age as the data's own settle time, not the poll that handed it out.
 			// Non-enumerable: the API payload keeps its published shape.
-			if (isRecord(value)) Object.defineProperty(value, "dataAt", { value: settledAt, enumerable: false, configurable: true, writable: true });
+			if (isRecord(value)) Object.defineProperty(value, "dataAt", { value: dataAt, enumerable: false, configurable: true, writable: true });
 			const current = cache.get(id);
 			if (current !== undefined && current.promise === effective) {
 				cache.set(id, {
@@ -437,13 +354,14 @@ export function createUsageCollector(options = {}) {
 					pending: false,
 					promise: effective,
 					value,
+					goodAt: failed && !fallback ? undefined : dataAt,
 					lastGood: failed ? (fallback ? lastGood : undefined) : settledValue(value)
 				});
 			}
 			return value;
 		};
 		effective = promise.then(stamp, stamp);
-		cache.set(id, { key, at: now(), pending: true, promise: effective, value: undefined, lastGood });
+		cache.set(id, { key, at: now(), pending: true, promise: effective, value: undefined, lastGood, goodAt });
 		return effective;
 	}
 
@@ -470,6 +388,7 @@ export function createUsageCollector(options = {}) {
 				// scenes. cacheMs 0 means "never cache", never "serve stale".
 				if (config.cacheMs > 0 && existing.value !== undefined) {
 					startRead(id, config, key, resolver);
+					if (existing.value.status === "error") return Promise.resolve(existing.value);
 					const served = { ...existing.value, servedStale: true };
 					const dataAt = isRecord(existing.value) && Number.isFinite(existing.value.dataAt)
 						? existing.value.dataAt

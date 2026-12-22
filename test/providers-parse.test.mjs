@@ -160,8 +160,8 @@ test("a GLM region hint reorders the auto probes and needs a matching route", ()
 
 test("isTransientProviderError separates a transport hiccup from a setup failure", () => {
 	const transient = [
-		new providers.ProviderError("network-error", "Command Code /alpha/whoami: fetch failed"),
-		new providers.ProviderError("http-error", "Command Code /alpha/usage/summary 503: boom", { httpStatus: 503 }),
+		new providers.ProviderError("network-error", "Command Code /v1/whoami: fetch failed"),
+		new providers.ProviderError("http-error", "Command Code /v1/usage/summary 503: boom", { httpStatus: 503 }),
 		new providers.ProviderError("http-error", "Command Code 429: slow down", { httpStatus: 429 }),
 		new providers.ProviderError("http-error", "Command Code 408: timeout", { httpStatus: 408 }),
 		// The OpenCode console client reports the status as `status`.

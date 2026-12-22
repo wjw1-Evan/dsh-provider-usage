@@ -338,7 +338,7 @@ export function buildDesktopApp(options = {}) {
 	// glm-auto-redeem.js is the reset-card schedule both surfaces share; it
 	// imports the two adapter helpers through the same barrel. version.js is
 	// the semver helper the app updater shares with the host.
-	for (const name of ["providers.js", "opencode-console.js", "util.js", "glm-auto-redeem.js", "version.js"]) {
+	for (const name of ["providers.js", "usage-result.js", "opencode-console.js", "util.js", "glm-auto-redeem.js", "version.js"]) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });

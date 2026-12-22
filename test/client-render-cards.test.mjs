@@ -140,7 +140,7 @@ test("an unavailable provider greys out its logo while usable providers keep the
 	const data = {
 		providers: [
 			provider("opencode-go", "OpenCode GO", "ok"),
-			provider("command-code", "Command Code", "ok", ["Command Code /alpha/whoami 500: boom"]),
+			provider("command-code", "Command Code", "ok", ["Command Code /v1/whoami 500: boom"]),
 			provider("glm", "GLM Code Plan", "error"),
 			provider("glm-lite", "GLM Lite", "disabled")
 		],

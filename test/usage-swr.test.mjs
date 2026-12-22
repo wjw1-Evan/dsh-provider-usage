@@ -219,7 +219,7 @@ test("a transient Command Code outage keeps the last good numbers and then recov
 
 	// Every billing call now fails on the wire — the exact "fetch failed" shape
 	// of the intermittent error that used to wipe the card.
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailError = new Error("fetch failed");
 
 	const fallback = await callRoute(routes, "/provider-usage/usage", { url: "/provider-usage/usage?refresh=1" });
@@ -250,7 +250,7 @@ test("a background refresh that fails on the wire does not replace the cached do
 	assert.notEqual(commandCodeOf(first.body).servedStale, true);
 	const goodMonthly = commandCodeOf(first.body).windows.find((window) => window.key === "monthly").percent;
 
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailError = new Error("fetch failed");
 	await sleep(60);
 
@@ -271,7 +271,7 @@ test("a rejected Command Code key still reaches the widget instead of stale numb
 	const first = await callRoute(routes, "/provider-usage/usage");
 	assert.equal(commandCodeOf(first.body).status, "ok");
 
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailStatus = 401;
 	const res = await callRoute(routes, "/provider-usage/usage", { url: "/provider-usage/usage?refresh=1" });
 	const cc = commandCodeOf(res.body);
@@ -285,7 +285,7 @@ test("a rejected key invalidates the last good read", async () => {
 	const { routes, wire } = await boot({ credentialMap: CREDS, config: { cacheMs: 0 } });
 	await callRoute(routes, "/provider-usage/usage");
 
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailStatus = 401;
 	const denied = await callRoute(routes, "/provider-usage/usage", { url: "/provider-usage/usage?refresh=1" });
 	assert.equal(commandCodeOf(denied.body).status, "error");
@@ -302,7 +302,7 @@ test("a poll that joins an in-flight outage read still gets the fallback", async
 	const { routes, wire } = await boot({ credentialMap: CREDS, config: { cacheMs: 0 } });
 	await callRoute(routes, "/provider-usage/usage");
 
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailError = new Error("fetch failed");
 	const [a, b] = await Promise.all([
 		callRoute(routes, "/provider-usage/usage", { url: "/provider-usage/usage?refresh=1" }),
@@ -322,7 +322,7 @@ test("a throttled Command Code read also falls back", async () => {
 	const first = await callRoute(routes, "/provider-usage/usage");
 	const monthly = commandCodeOf(first.body).windows.find((window) => window.key === "monthly").percent;
 
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailStatus = 429;
 	const res = await callRoute(routes, "/provider-usage/usage", { url: "/provider-usage/usage?refresh=1" });
 	const cc = commandCodeOf(res.body);

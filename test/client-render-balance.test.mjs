@@ -184,7 +184,7 @@ test("partial endpoint failures are named in the tooltip and the balance breakdo
 				details: { purchased: 7.44, free: 0 }
 			},
 			windows: [{ key: "monthly", labelKey: "window.monthly", percent: 51.9, status: "ok", resetsAt: null, windowMs: null }],
-			meta: { errors: ["Command Code /alpha/whoami 500: boom"] }
+			meta: { errors: ["Command Code /v1/whoami 500: boom"] }
 		}],
 	};
 	react.reset();

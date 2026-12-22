@@ -2028,3 +2028,35 @@ test("desktop/ui/style.css is a fresh concatenation of desktop/ui/style-parts/*.
 	const fresh = styleBanner.join("\n") + styleParts.map((name) => readFileSync(join(partsDir, name), "utf8")).join("");
 	assert.equal(STYLE_SOURCE, fresh, "desktop/ui/style.css is stale — run npm run build:desktop-ui and commit the result");
 });
+
+test("desktop tooltip keeps its pin across hover and focus and transfers ownership on activation", async () => {
+	const document = fakeElement();
+	document.body = fakeElement("body");
+	document.createElement = fakeElement;
+	const source = readFileSync(join(HERE, "../desktop/ui/app-parts/05a-instant-tip.js"), "utf8");
+	const { attachTip, setTipText } = vm.runInNewContext(source + "\n({ attachTip, setTipText })", {
+		document, window: fakeElement(),
+	});
+	const a = attachTip(fakeElement(), "A");
+	const b = attachTip(fakeElement(), "B");
+	await a.dispatch("click");
+	await a.dispatch("mouseleave");
+	await b.dispatch("mouseenter");
+	await b.dispatch("focus");
+	const tip = document.body.children[0];
+	assert.equal(tip.textContent, "A");
+	await b.dispatch("keydown", { key: "Enter" });
+	assert.equal(tip.textContent, "B");
+	assert.equal(a["aria-expanded"], "false");
+	assert.equal(a["aria-describedby"], undefined);
+	assert.equal(b["aria-describedby"], "instant-tip");
+	await document.dispatch("keydown", { key: "Escape" });
+	assert.equal(b["aria-expanded"], "false");
+	await a.dispatch("focus");
+	await b.dispatch("mouseenter");
+	await a.dispatch("blur");
+	assert.equal(tip.textContent, "B");
+	setTipText(b, "");
+	assert.equal(b["aria-expanded"], "false");
+	assert.equal(tip.style.display, "none");
+});

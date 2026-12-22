@@ -121,7 +121,7 @@ test("readOpencodeGo uses the built-in endpoint with a resolved credential", asy
 	assert.equal(result.requested, "builtin");
 	assert.equal(result.fallback, null);
 	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 42);
-	const call = wire.requests.find((request) => request.url.includes("/v1/usage"));
+	const call = wire.requests.find((request) => new URL(request.url).pathname.endsWith("/v1/usage"));
 	assert.equal(call.headers.get("authorization"), "Bearer sk-go");
 });
 
@@ -143,7 +143,7 @@ test("readOpencodeGo prefers the dsh-opencode-go service and skips the gateway",
 	assert.equal(result.source, "opencode-go");
 	assert.equal(result.account.name, "mekki");
 	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 73);
-	assert.equal(wire.requests.filter((request) => request.url.includes("/v1/usage")).length, 0);
+	assert.equal(wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length, 0);
 });
 
 test("the dsh-opencode-go service path also labels the monthly window with tokens", async () => {
@@ -191,7 +191,7 @@ test("readOpencodeGo falls back to builtin when the service read throws", async 
 	assert.equal(result.fallback.reason, "read-failed");
 	assert.match(result.fallback.message, /boom/);
 	assert.equal(result.windows.find((window) => window.key === "monthly").percent, 61);
-	assert.equal(wire.requests.filter((request) => request.url.includes("/v1/usage")).length, 1);
+	assert.equal(wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length, 1);
 });
 
 test("readOpencodeGo attaches the console token total to the monthly window", async () => {

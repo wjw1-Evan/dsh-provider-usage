@@ -455,15 +455,15 @@ export function installWire(options = {}) {
 			if (state.opencodeError !== null) throw state.opencodeError;
 			return jsonResponse(state.opencode, state.opencodeStatus);
 		}
-		if (url.includes("api.commandcode.ai/alpha/")) {
+		if (url.includes("api.commandcode.ai/v1/")) {
 			if (state.commandCodeFail !== null && url.includes(state.commandCodeFail)) {
 				if (state.commandCodeFailError !== null) throw state.commandCodeFailError;
 				return jsonResponse({ error: { message: "fixture failure" } }, state.commandCodeFailStatus);
 			}
-			if (url.includes("/alpha/whoami")) return jsonResponse(commandCode.whoami);
-			if (url.includes("/alpha/billing/subscriptions")) return jsonResponse(commandCode.subscription);
-			if (url.includes("/alpha/billing/credits")) return jsonResponse(commandCode.credits);
-			if (url.includes("/alpha/usage/summary")) return jsonResponse(commandCode.summary);
+			if (url.includes("/v1/whoami")) return jsonResponse(commandCode.whoami);
+			if (url.includes("/v1/billing/subscriptions")) return jsonResponse(commandCode.subscription);
+			if (url.includes("/v1/billing/credits")) return jsonResponse(commandCode.credits);
+			if (url.includes("/v1/usage/summary")) return jsonResponse(commandCode.summary);
 		}
 		if (url.includes("api.z.ai/api/monitor/usage/quota/limit")) {
 			if (state.glm.zai === null) return jsonResponse({ code: 500, success: false, msg: "no plan" }, 500);

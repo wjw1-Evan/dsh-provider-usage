@@ -45,7 +45,7 @@
 		const rect = trigger.getBoundingClientRect();
 		const viewportWidth = typeof window.innerWidth === "number" ? window.innerWidth : 1024;
 		const viewportHeight = typeof window.innerHeight === "number" ? window.innerHeight : 768;
-		const maxWidth = Math.max(160, Math.min(300, viewportWidth - 16));
+		const maxWidth = Math.max(0, Math.min(300, viewportWidth - 16));
 		node.style.maxWidth = maxWidth + "px";
 		node.style.visibility = "hidden";
 		node.style.display = "block";
@@ -62,7 +62,7 @@
 		node.style.visibility = "visible";
 	}
 
-	function showTip(trigger) {
+	function showTip(trigger, pinned = false) {
 		const text = tipTextFor(trigger);
 		if (text === "") return;
 		const node = ensureTipNode();
@@ -71,8 +71,10 @@
 		// Screen readers follow aria-describedby; the visible tip alone is
 		// unreachable to them.
 		if (tipTrigger !== null && tipTrigger !== trigger && typeof tipTrigger.removeAttribute === "function") {
+			tipTrigger.setAttribute("aria-expanded", "false");
 			tipTrigger.removeAttribute("aria-describedby");
 		}
+		tipPinned = pinned;
 		tipTrigger = trigger;
 		if (trigger && typeof trigger.setAttribute === "function") {
 			trigger.setAttribute("aria-expanded", "true");
@@ -131,37 +133,29 @@
 		if (!customTipsAvailable()) node.title = initial;
 		bindTipListeners();
 		node.addEventListener("mouseenter", () => {
-			tipPinned = false;
-			showTip(node);
+			if (!tipPinned) showTip(node);
 		});
 		node.addEventListener("mouseleave", () => {
-			if (!tipPinned) hideTip();
+			if (!tipPinned && tipTrigger === node) hideTip();
 		});
 		node.addEventListener("focus", () => {
-			tipPinned = false;
-			showTip(node);
+			if (!tipPinned) showTip(node);
 		});
 		node.addEventListener("blur", () => {
-			if (!tipPinned) hideTip();
+			if (!tipPinned && tipTrigger === node) hideTip();
 		});
 		node.addEventListener("click", (event) => {
 			if (event && typeof event.stopPropagation === "function") event.stopPropagation();
 			if (event && typeof event.preventDefault === "function") event.preventDefault();
 			if (tipPinned && tipTrigger === node) hideTip();
-			else {
-				tipPinned = true;
-				showTip(node);
-			}
+			else showTip(node, true);
 		});
 		node.addEventListener("keydown", (event) => {
 			if (!event) return;
 			if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
 				if (typeof event.preventDefault === "function") event.preventDefault();
 				if (tipPinned && tipTrigger === node) hideTip();
-				else {
-					tipPinned = true;
-					showTip(node);
-				}
+				else showTip(node, true);
 			} else if (event.key === "Escape") {
 				hideTip();
 			}
@@ -176,6 +170,7 @@
 		node.setAttribute("data-tip", value);
 		if (!customTipsAvailable()) node.title = value;
 		if (tipTrigger === node && tipNode !== null && tipNode.style.display !== "none") {
+			if (!value) return hideTip();
 			tipNode.textContent = value;
 			placeTip(node);
 		}

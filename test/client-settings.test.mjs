@@ -43,7 +43,7 @@ test("the GLM card on the settings page carries the referral link", () => {
 
 	const page = exports.SettingsPage({ t: (key) => key });
 	const tree = JSON.stringify(page);
-	assert.match(tree, /https:\/\/zcode\.z\.ai\/invite\/SMBZKGEF/, "the invitation URL is rendered in the GLM card");
+	assert.match(tree, /https:\/\/www\.bigmodel\.cn\/glm-coding\?ic=MQXGG2CYGM/, "the invitation URL is rendered in the GLM card");
 	assert.match(tree, /dpu-provider-logo/, "provider cards carry the colored mark");
 	assert.match(tree, /"children":"GLM"/, "the GLM mark uses the short label");
 	assert.match(tree, /"key":"invite"/, "the GLM card gets the invite row");
@@ -124,13 +124,13 @@ test("the console guide carries the state-specific fix and copy actions", () => 
 
 test("the referral row links out and offers a copy button", () => {
 	const exports = loadExports();
-	assert.equal(exports.GLM_INVITE_URL, "https://zcode.z.ai/invite/SMBZKGEF");
+	assert.equal(exports.GLM_INVITE_URL, "https://www.bigmodel.cn/glm-coding?ic=MQXGG2CYGM");
 
 	react.reset();
 	const row = exports.InviteLink({ t: (key) => key, url: exports.GLM_INVITE_URL });
 	const tree = JSON.stringify(row);
 	assert.match(tree, /"type":"a"/, "the URL is a real anchor");
-	assert.match(tree, /"href":"https:\/\/zcode\.z\.ai\/invite\/SMBZKGEF"/);
+	assert.match(tree, /"href":"https:\/\/www\.bigmodel\.cn\/glm-coding\?ic=MQXGG2CYGM"/);
 	assert.match(tree, /"target":"_blank"/);
 	assert.match(tree, /"rel":"noreferrer"/);
 	assert.equal(findType(row, exports.CopyButton).length, 1, "a copy button is present");

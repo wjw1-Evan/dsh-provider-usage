@@ -189,7 +189,7 @@ test("an explicitly pinned GLM credential outranks the model route", async () =>
 });
 
 test("one broken provider does not hide the other two", async () => {
-	const { routes } = await bootWith({ wire: { commandCodeFail: "alpha" } });
+	const { routes } = await bootWith({ wire: { commandCodeFail: "/v1/" } });
 	const res = await callRoute(routes, "/provider-usage/usage");
 
 	assert.equal(res.status, 200);
@@ -244,7 +244,7 @@ test("the host cache collapses repeated polls and refresh=1 bypasses it", async 
 	const { wire, routes } = await bootWith({ config: { cacheMs: 60_000 } });
 	await callRoute(routes, "/provider-usage/usage");
 	await callRoute(routes, "/provider-usage/usage");
-	const usageCalls = () => wire.requests.filter((request) => request.url.includes("/v1/usage")).length;
+	const usageCalls = () => wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length;
 	assert.equal(usageCalls(), 1, "the second poll must be served from cache");
 
 	await callRoute(routes, "/provider-usage/usage", { url: "/provider-usage/usage?refresh=1" });
@@ -264,7 +264,7 @@ test("opencodeGoSource=opencode-go reads the live service and reports the accoun
 	assert.equal(go.source, "opencode-go");
 	assert.equal(go.account.name, "mekki");
 	assert.equal(go.windows.find((window) => window.key === "monthly").percent, 73);
-	assert.equal(wire.requests.filter((request) => request.url.includes("/v1/usage")).length, 0);
+	assert.equal(wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length, 0);
 });
 
 test("opencodeGoSource=builtin never reads the dsh-opencode-go service", async () => {
@@ -280,7 +280,7 @@ test("opencodeGoSource=builtin never reads the dsh-opencode-go service", async (
 	assert.equal(go.source, "builtin");
 	assert.equal(go.fallback, null);
 	assert.equal(service.calls, 0);
-	assert.equal(wire.requests.filter((request) => request.url.includes("/v1/usage")).length, 1);
+	assert.equal(wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length, 1);
 });
 
 test("a service failure is reported on the provider while the built-in fallback succeeds", async () => {
@@ -346,7 +346,7 @@ test("the chat command reports missing and partial balances instead of omitting 
 
 	// A rejected call (4xx) is a real answer worth reporting; a transport blip
 	// is not (that path is covered by the stale-fallback tests).
-	const partial = await bootWith({ wire: { commandCodeFail: "/alpha/whoami", commandCodeFailStatus: 403 } });
+	const partial = await bootWith({ wire: { commandCodeFail: "/v1/whoami", commandCodeFailStatus: 403 } });
 	const partialText = (await command(partial).handler()).text;
 	assert.match(partialText, /部分接口失败/);
 	assert.match(partialText, /whoami/);
@@ -425,12 +425,12 @@ test("the chat command guides API-key and expired console logins to re-authentic
 });
 
 test("a Command Code error card keeps the plan it already resolved", async () => {
-	const { routes } = await bootWith({ wire: { commandCodeFail: "/alpha/billing/credits" } });
+	const { routes } = await bootWith({ wire: { commandCodeFail: "/v1/billing/credits" } });
 	const res = await callRoute(routes, "/provider-usage/usage");
 	const cc = res.body.providers.find((provider) => provider.id === "command-code");
 	assert.equal(cc.status, "error");
 	assert.equal(cc.plan.name, "GOAT", "the known plan is not thrown away with the failure");
-	assert.match(cc.error, /alpha\/billing\/credits 500/, "the error names the failing call");
+	assert.match(cc.error, /v1\/billing\/credits 500/, "the error names the failing call");
 });
 
 test("the usage ETag ignores the volatile session-header diagnostics", async () => {

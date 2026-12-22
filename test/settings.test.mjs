@@ -767,7 +767,7 @@ test("saving settings clears the usage cache so a changed apikey is served fresh
 	});
 	const { routes, wire } = boot({ settings, config });
 	const upstreamReads = () => wire.requests.filter((request) =>
-		request.url.includes("/v1/usage")
+		new URL(request.url).pathname.endsWith("/v1/usage")
 		|| request.url.includes("api.commandcode.ai")
 		|| request.url.includes("api.z.ai")
 		|| request.url.includes("open.bigmodel.cn")).length;
@@ -812,7 +812,7 @@ test("a save during an upstream blip keeps the last good read", async () => {
 
 	// A reorder-only save drops the cached reads (the next poll re-reads
 	// upstream), but the last good numbers stay as the fallback.
-	wire.state.commandCodeFail = "/alpha/";
+	wire.state.commandCodeFail = "/v1/";
 	wire.state.commandCodeFailError = new Error("fetch failed");
 	const saved = await callRoute(routes, "/provider-usage/settings", {
 		method: "POST",

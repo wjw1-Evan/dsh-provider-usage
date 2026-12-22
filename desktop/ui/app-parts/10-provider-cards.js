@@ -110,6 +110,7 @@
 	}
 
 	function renderEmptyState() {
+		hideTip();
 		const box = el("div", "empty-state");
 		box.appendChild(el("h2", null, t("empty.title")));
 		box.appendChild(el("p", null, t("empty.body")));
@@ -122,6 +123,7 @@
 	}
 
 	function renderErrorState(error) {
+		hideTip();
 		const box = el("div", "empty-state");
 		box.appendChild(el("h2", null, t("status.failed")));
 		box.appendChild(el("p", null, error && error.message ? error.message : t("status.offline")));

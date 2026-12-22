@@ -193,6 +193,7 @@ test("a transient failure reuses the last good snapshot and marks it stale", asy
 	assert.equal(providerById(first.providers, "opencode-go").windows[0].percent, 42);
 
 	harness.modes["opencode-go"] = new ProviderError("network-error", "offline");
+	harness.advance(10_000);
 	const fallback = await harness.collector.collect(true);
 	assert.equal(fallback.ok, true);
 	assert.equal(fallback.servedStale, true);
@@ -201,6 +202,10 @@ test("a transient failure reuses the last good snapshot and marks it stale", asy
 	assert.equal(go.status, "ok");
 	assert.equal(go.servedStale, true);
 	assert.equal(go.windows[0].percent, 42);
+	assert.equal(fallback.dataFetchedAt, first.dataFetchedAt);
+	harness.advance(10_000);
+	harness.collector.invalidate("opencode-go");
+	assert.equal((await harness.collector.collect(true)).dataFetchedAt, first.dataFetchedAt);
 
 	harness.modes["opencode-go"] = new ProviderError("no-credential", "missing key");
 	const hard = await harness.collector.collect(true);
@@ -521,4 +526,16 @@ test("a slow console token read keeps the previous Token summary in the panel to
 	assert.equal(go.windows[0].tokensUsed, 1160, "the panel keeps the last summary");
 	assert.equal(go.meta.opencodeUsage.transient, true, "and still marks it as an old summary");
 	assert.equal(go.meta.totals.requests, 9);
+});
+
+test("an expired desktop error stays an error during background refresh", async () => {
+	const harness = makeHarness({ config: { cacheMs: 30_000 } });
+	harness.modes["opencode-go"] = new ProviderError("no-credential", "missing key");
+	await harness.collector.collect();
+	harness.advance(31_000);
+	const result = await harness.collector.collect();
+	const go = providerById(result.providers, "opencode-go");
+	assert.equal(go.status, "error");
+	assert.equal(go.servedStale, undefined);
+	assert.equal(harness.calls["opencode-go"], 2);
 });

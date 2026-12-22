@@ -227,6 +227,12 @@ test("a slow console token read keeps the previous Token summary instead of drop
 	// A different billing period is not carried: those totals describe another period.
 	const nextPeriod = { ...current, windows: [{ ...current.windows[0], resetsAt: "2027-01-31T00:00:00.000Z" }] };
 	assert.equal(carryOpencodeUsage(nextPeriod, previous).windows[0].tokensUsed, undefined);
+	for (const windows of [[], [{ key: "monthly" }], [{ key: "monthly", resetsAt: "invalid" }]]) {
+		const unknown = { ...current, windows };
+		assert.equal(carryOpencodeUsage(unknown, previous), unknown);
+		assert.equal(carryOpencodeUsage(current, { ...previous, windows }), current);
+		assert.equal(carryOpencodeUsage(unknown, { ...previous, windows }), unknown);
+	}
 	// A setup failure is a different story, and a first read has nothing to carry.
 	assert.equal(carryOpencodeUsage({ ...current, meta: { opencodeUsage: { ok: false, reason: "no-credential" } } }, previous).meta.totals, undefined);
 	assert.equal(carryOpencodeUsage(current, undefined), current);
@@ -264,7 +270,7 @@ test("a vendor that keeps failing on the wire is retried on a growing delay, not
 	});
 	try {
 		await callRoute(routes, "/provider-usage/usage");
-		const reads = () => wire.requests.filter((request) => request.url.includes("/v1/usage")).length;
+		const reads = () => wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length;
 		wire.state.opencodeError = new Error("fetch failed");
 		await sleep(60);
 		const stale = await callRoute(routes, "/provider-usage/usage");
@@ -295,7 +301,7 @@ test("a rolled-back system clock neither freezes the cache nor ages data out", a
 	});
 	try {
 		await callRoute(routes, "/provider-usage/usage");
-		const reads = () => wire.requests.filter((request) => request.url.includes("/v1/usage")).length;
+		const reads = () => wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage")).length;
 		const before = reads();
 		Date.now = () => realNow() - 3600_000;
 		await sleep(60);

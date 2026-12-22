@@ -67,8 +67,9 @@ the DSH sidebar:
   Go model is flat. Hovering shows the Beijing clock and the countdown to the
   next switch.
 - **Command Code** — monthly credit pool, 5-hour window and weekly window from
-  the official billing/usage endpoints (`/alpha/billing/*`,
-  `/alpha/usage/summary`). The 5-hour and weekly rows carry their absolute
+  the official billing/usage endpoints (`/v1/billing/*`,
+  `/v1/usage/summary`). Billing queries use the organization ID from `/v1/whoami` when available. Only a 404 or 410 from that endpoint switches the entire read to `/alpha/`.
+  The 5-hour and weekly rows carry their absolute
   used/cap plan credits; the monthly token total sits in the same bottom
   summary line, and its tooltip adds the billing period and the plan credits
   left. Its card also names the DeepSeek peak windows
@@ -265,8 +266,8 @@ the DSH sidebar:
   60-second background refresh no longer flickers the button. A
   **Refresh usage** control forces a re-read, and every save re-reads with
   `refresh=1`, so a changed credential ref shows its own numbers immediately.
-  The GLM card also carries the **referral link** (Z.ai "Invite Friends, Get
-  Credits") as a clickable, copyable row. The URL is a bundle constant: it never
+  The GLM card also carries the **referral link** (BigModel's GLM Coding Plan)
+  as a clickable, copyable row. The URL is a bundle constant: it never
   goes through the settings route and a settings save cannot overwrite it.
 - **`/provider-usage` chat command** — prints every enabled provider's numbers
   as text, and like the route it carries the reset-card view, cache marks and
@@ -639,7 +640,7 @@ or `~/.commandcode/auth.json`) fails the whole provider with an explicit
 `no API key` message rather than blanking only the balance. Two narrower gaps
 are reported instead of hidden:
 
-- when `/alpha/billing/credits` fails, that request carries every window, so the
+- when `/v1/billing/credits` fails, that request carries every window, so the
   provider errors as well unless a previous successful read can stand in (see
   the stale fallback below); its message now includes the underlying interface
   and status instead of only "no usable quota windows", and `meta.balanceError`
@@ -652,7 +653,7 @@ are reported instead of hidden:
 rate-limit/permission failures as HTTP 200 with a `{ success: false }` envelope;
 those are now treated as errors and the envelope's reason reaches the message
 (previously the response was parsed as data and only
-`no usable quota windows` survived). When `/alpha/billing/subscriptions` fails,
+`no usable quota windows` survived). When `/v1/billing/subscriptions` fails,
 the billing period comes from the summary's own `periodStart` / `periodBasis`,
 and only period-scoped data feeds the monthly window.
 
@@ -661,7 +662,7 @@ and only period-scoped data feeds the monthly window.
 with an error card. When the host already holds a successful read for the same
 account, it answers with that read (`servedStale: true`) and retries on the next
 refresh, so the sidebar keeps its last known numbers instead of
-`Command Code: Command Code /alpha/whoami: fetch failed; …`. The rule is
+`Command Code: Command Code /v1/whoami: fetch failed; …`. The rule is
 provider-wide, not Command Code-only. A transient *partial* failure is left out
 of `meta.errors` as well, so the tooltip stays quiet. Genuine
 failures are never hidden: a missing key, a `401`/`403`, a vendor
@@ -1094,7 +1095,7 @@ settings conflicts/whitelisting, the client bundle contract, top-up balance
 discovery (credential, local opencode.db and legacy auth.json) and failure isolation, and the
 session-header injection. The desktop suite adds settings/credential/login-item
 handling, the standalone cache, the loopback API guards, and Node resolution;
-it uses temporary homes and never calls macOS APIs. 698 tests, all offline.
+it uses temporary homes and never calls macOS APIs. 711 tests, all offline.
 The suite itself needs Node.js 22.5+ (`node:sqlite`); the published plugin
 runs on Node 22+.
 

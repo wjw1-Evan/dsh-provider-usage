@@ -22,10 +22,8 @@ const clientDir = fileURLToPath(new URL("../lib/client", import.meta.url));
 const bundlePath = fileURLToPath(new URL("../lib/client.js", import.meta.url));
 const outfile = fileURLToPath(new URL("../lib/client.min.js", import.meta.url));
 
-let source = banner.join("\n");
-for (const name of parts) {
-	source += await readFile(join(clientDir, "parts", name), "utf8");
-}
+const fragments = await Promise.all(parts.map(name => readFile(join(clientDir, "parts", name), "utf8")));
+const source = banner.join("\n") + fragments.join("");
 await writeFile(bundlePath, source);
 
 await build({

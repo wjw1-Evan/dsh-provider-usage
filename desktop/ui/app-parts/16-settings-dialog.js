@@ -2,6 +2,7 @@
 	let settingsOpener = null;
 
 	async function openSettings() {
+		hideTip();
 		if (!SETTINGS_EL.hidden) {
 			populateSettings();
 			SETTINGS_TITLE.focus();

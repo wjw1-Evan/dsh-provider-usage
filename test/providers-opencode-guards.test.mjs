@@ -223,7 +223,7 @@ test("P-L5 an invalid *BaseUrl never receives a credential: the default is used 
 		warn
 	});
 	assert.equal(go.status, "ok");
-	const quotaCalls = wire.requests.filter((request) => request.url.includes("/v1/usage"));
+	const quotaCalls = wire.requests.filter((request) => new URL(request.url).pathname.endsWith("/v1/usage"));
 	assert.equal(quotaCalls.length, 1);
 	assert.match(quotaCalls[0].url, /^https:\/\/opencode\.ai\/inference\/go\/v1\/usage/);
 	assert.equal(quotaCalls[0].headers.get("authorization"), "Bearer sk-go", "the key is sent to the default host only");
