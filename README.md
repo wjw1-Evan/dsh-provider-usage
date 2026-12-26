@@ -1107,3 +1107,9 @@ The full chain and verification steps are in [docs/release.md](docs/release.md).
 ## License
 
 MIT.
+
+## Plugin marketplace
+
+Category: UI & Experience (Status bar & widgets).
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
