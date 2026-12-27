@@ -25,7 +25,29 @@
 			return;
 		}
 
-		for (const provider of providers) PROVIDERS_EL.appendChild(createProviderCard(provider, deltas));
+		const missing = providers.filter(needsCredential);
+		for (const provider of providers) {
+			if (!state.showUnconfigured && needsCredential(provider)) continue;
+			PROVIDERS_EL.appendChild(createProviderCard(provider, deltas));
+		}
+		if (missing.length) {
+			const controls = el("div", "setup-actions");
+			const add = el("button", "button button-primary", t("setup.add"));
+			add.type = "button";
+			add.addEventListener("click", openSettings);
+			const toggle = el("button", "button setup-toggle", state.showUnconfigured
+				? t("setup.hide") : t("setup.show", { count: missing.length }));
+			toggle.type = "button";
+			toggle.setAttribute("aria-expanded", String(state.showUnconfigured));
+			toggle.addEventListener("click", () => {
+				state.showUnconfigured = !state.showUnconfigured;
+				renderUsage();
+				PROVIDERS_EL.querySelector?.(".setup-toggle")?.focus();
+			});
+			controls.appendChild(add);
+			controls.appendChild(toggle);
+			PROVIDERS_EL.appendChild(controls);
+		}
 		renderStatus();
 	}
 

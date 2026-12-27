@@ -16,6 +16,8 @@
 		} else if (usage) {
 			if (!summary.enabled.length) {
 				line = t("status.noProviders");
+			} else if (summary.missing && !summary.providers.length) {
+				line = t("setup.start");
 			} else if (!summary.providers.length || summary.failed >= summary.providers.length) {
 				dot = "is-err";
 				line = t("status.failed");
@@ -27,7 +29,7 @@
 				line = t("status.cached");
 			} else {
 				dot = "is-ok";
-				line = t("status.allGood", { count: summary.enabled.length });
+				line = t("status.allGood", { count: summary.enabled.length - summary.missing });
 			}
 		}
 

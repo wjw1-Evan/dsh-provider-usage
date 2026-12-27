@@ -1677,6 +1677,11 @@ test("a Kimi Code card without a key says which variable to set", async () => {
 	};
 	const harness = createHarness({ token: "abc", respond: (call) => (call.path === "/api/settings" ? settingsPayload() : ok(payload)) });
 	await settle();
+	assert.equal(providerCard(harness, "kimi"), undefined);
+	assert.equal(harness.elements.get("status-dot").classList.contains("is-err"), false);
+	const setup = findByClass(harness.elements.get("providers"), "setup-toggle");
+	assert.equal(setup.textContent, "Show unconfigured (1)");
+	setup.dispatch("click");
 	const kimi = providerCard(harness, "kimi");
 	assert.equal(findByClass(kimi, "provider-badge").classList.contains("is-muted"), true, "an unusable provider is greyed");
 	assert.equal(findByClass(kimi, "provider-chip").textContent, "Error");
@@ -2097,4 +2102,17 @@ test("native alerts only send fixed events on fresh threshold crossings and reco
 		assert.deepEqual(Object.keys(alert).sort(), ["kind", "provider", "type"]);
 		assert.equal(alert.provider, "opencode-go");
 	}
+});
+
+test("first run links to settings without hiding rejected keys or failed services", async () => {
+	const missing = { id: "kimi", status: "error", code: "no-credential", windows: [] };
+	const payload = { ...usagePayload(), enabled: ["kimi"], providers: [missing] };
+	const harness = createHarness({ token: "abc", respond: (call) => call.path === "/api/settings" ? settingsPayload() : ok(payload) });
+	await settle();
+	assert.equal(harness.elements.get("status-line").textContent, "Connect a provider in Settings");
+	assert.ok(findByClass(harness.elements.get("providers"), "button-primary"));
+	payload.providers = [{ ...missing, code: "unauthorized", error: "Access denied" }];
+	await harness.window.dshRefresh(true);
+	assert.ok(providerCard(harness, "kimi"));
+	assert.equal(harness.elements.get("status-line").textContent, "Usage is unavailable right now");
 });

@@ -33,6 +33,8 @@ jobs:
         run: npm ci --legacy-peer-deps --no-audit --no-fund
       - name: Test
         run: npm test
+      - name: Check published files and entry points
+        run: node scripts/check-package.mjs
 
   windows-panel:
     runs-on: windows-latest

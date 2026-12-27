@@ -1665,6 +1665,15 @@ input.is-invalid {
 	border-color: color-mix(in srgb, var(--fg) 24%, transparent);
 }
 
+
+.setup-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 6px;
+	padding-block: 8px;
+}
+.setup-actions .button { font-size: 12px; }
 .toast {
 	position: absolute;
 	left: 50%;

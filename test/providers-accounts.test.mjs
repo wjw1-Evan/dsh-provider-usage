@@ -172,3 +172,78 @@ test("Claude statusLine stores only numeric quotas privately and clears missing 
 	assert.equal(run("{}", "--quiet").stdout, "");
 	await assert.rejects(account.read(), { code: "no-snapshot" });
 });
+
+test("named plan accounts never share credentials, request the console or touch GLM reset cards", async t => {
+	const { installWire, glmFixture, minimaxFixture, kimiFixture } = await import("./support/harness.mjs");
+	const previous = globalThis.fetch;
+	t.after(() => { globalThis.fetch = previous; });
+	const wire = installWire({
+		glm: { bigmodel: glmFixture(), zai: glmFixture() },
+		kimi: { cn: kimiFixture(), intl: kimiFixture() },
+		minimax: { cn: minimaxFixture(), intl: minimaxFixture() }
+	});
+	const endpoints = {
+		GLM_CN: "open.bigmodel.cn", GLM_INTL: "api.z.ai",
+		KIMI_CN: "api.kimi.com", KIMI_INTL: "api.kimi.ai",
+		MINIMAX_CN: "api.minimaxi.com", MINIMAX_INTL: "api.minimax.io",
+		OPENCODE_GO: "opencode.ai", COMMAND_CODE: "api.commandcode.ai"
+	};
+	const env = {};
+	for (const vendor of Object.keys(endpoints)) env["DSH_QUOTA_" + vendor + "_KEY_WORK"] = "secret-" + vendor;
+	const accounts = quotaAccounts(env);
+	assert.equal(accounts.size, 8);
+	for (const [vendor, domain] of Object.entries(endpoints)) {
+		const account = accounts.get(vendor.toLowerCase() + ":WORK");
+		const result = await account.read();
+		assert.ok(result.windows.length >= 2, vendor);
+		assert.doesNotMatch(JSON.stringify(result), /secret-|Evan|user-1/);
+		const calls = wire.requests.splice(0);
+		assert.equal(calls.length, vendor === "COMMAND_CODE" ? 4 : 1);
+		for (const request of calls) {
+			assert.equal(request.method, "GET");
+			assert.equal(new URL(request.url).origin, "https://" + domain);
+			assert.equal(request.headers.get("authorization"), (vendor.startsWith("GLM_") ? "" : "Bearer ") + "secret-" + vendor);
+		}
+	}
+});
+
+test("rejected regional account keys are not retried on another host", async t => {
+	const previous = globalThis.fetch;
+	t.after(() => { globalThis.fetch = previous; });
+	const calls = [];
+	globalThis.fetch = async (url, init) => {
+		calls.push([url, init.redirect]);
+		return jsonResponse({ error: "secret-alias" }, 401);
+	};
+	for (const vendor of ["GLM_CN", "KIMI_INTL", "MINIMAX_CN"]) {
+		const account = quotaAccounts({ ["DSH_QUOTA_" + vendor + "_KEY"]: "secret-alias" }).get(vendor.toLowerCase());
+		await assert.rejects(account.read(), { code: "http-error", message: "Check API key and billing permissions" });
+	}
+	assert.equal(calls.length, 3);
+	assert.ok(calls.every(([, redirect]) => redirect === "manual"));
+	assert.equal(quotaAccounts({ DSH_QUOTA_KIMI_KEY: "ambiguous", DSH_QUOTA_GLM_KEY: "ambiguous" }).size, 0);
+});
+
+test("Vercel team balance excludes Token Pass and exposes its active five-hour window", async t => {
+	const previous = globalThis.fetch;
+	t.after(() => { globalThis.fetch = previous; });
+	const account = quotaAccounts({ DSH_QUOTA_VERCEL_KEY_TEAM: "secret-team" }).get("vercel:TEAM");
+	const payload = { balance: "4.25", total_used: "100", token_pass: {
+		remaining: "8.00", window: { limit: "5", used: "1.25", resets_at: new Date(Date.now() + 3600000).toISOString() }
+	} };
+	globalThis.fetch = async (url, init) => {
+		assert.equal(url, "https://ai-gateway.vercel.sh/v1/credits");
+		assert.equal(init.headers.Authorization, "Bearer secret-team");
+		return jsonResponse(payload);
+	};
+	const result = await account.read();
+	assert.deepEqual(result.balance, { amount: 4.25, currency: "USD" });
+	assert.equal(result.windows[0].percent, 25);
+	assert.equal(result.windows[0].key, "five-hour");
+	payload.token_pass.window.resets_at = "2020-01-02T03:04:05Z";
+	assert.equal((await account.read()).windows.length, 0);
+	payload.token_pass = null;
+	assert.equal((await account.read()).meta.balanceOnly, true);
+	payload.balance = null;
+	await assert.rejects(account.read(), /Invalid balance/);
+});

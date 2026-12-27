@@ -1,7 +1,7 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.40.0",
-  "description": "DSH Quota sidebar for DeepSeek, OpenCode GO, Command Code, GLM, Kimi, MiniMax, OpenRouter and local Codex and Claude Code snapshots. Includes standalone macOS and Windows panels.",
+  "version": "1.0.0",
+  "description": "DSH Quota for DeepSeek, OpenCode GO, Command Code, GLM, Kimi, MiniMax, OpenRouter, Vercel AI Gateway, Codex and Claude Code. Multi-account usage, local history, alerts and desktop panels.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -67,7 +67,9 @@
     "openrouter",
     "codex",
     "windows",
-    "claude-code"
+    "claude-code",
+    "vercel-ai-gateway",
+    "multi-account"
   ],
   "engines": {
     "node": ">=22"
@@ -99,5 +101,5 @@
   "bugs": {
     "url": "https://github.com/wjw1-Evan/dsh-provider-usage/issues"
   },
-  "homepage": "https://github.com/wjw1-Evan/dsh-provider-usage#readme"
+  "homepage": "https://wjw1-evan.github.io/dsh-provider-usage/"
 }

@@ -22,6 +22,7 @@
 		// Remembered provider collapse state and the previous balance snapshot
 		// used to animate a changed balance and float its delta chip.
 		collapsed: null,
+		showUnconfigured: false,
 		balances: {},
 		pendingDeltas: {},
 		// The last automatic reset-card use a poll has shown, and the page clock

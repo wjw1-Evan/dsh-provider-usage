@@ -58,15 +58,21 @@
 		STATUS_DOT.className = "status-dot" + (className ? " " + className : "");
 	}
 
+	function needsCredential(row) {
+		return row.status === "error" && row.code === "no-credential" && !row.lastGoodAt && !row.balance
+			&& !["read-failed", "invalid-response", "service-unavailable"].includes(row.fallback?.reason);
+	}
+
 	function summarize() {
 		const usage = state.usage;
 		const enabled = usage && Array.isArray(usage.enabled) ? usage.enabled : [];
-		const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+		const all = usage && Array.isArray(usage.providers) ? usage.providers : [];
+		const providers = state.showUnconfigured ? all : all.filter(row => !needsCredential(row));
 		const failed = providers.filter((provider) => provider.status === "error").length;
 		// provider.fallback marks a source fallback (usage service -> built-in
 		// HTTP), not old data: a healthy read can carry it, so only servedStale
 		// may light the cached state.
 		const stale = Boolean(usage && usage.servedStale) || providers.some((provider) => provider.servedStale);
-		return { enabled: enabled, providers: providers, failed: failed, stale: stale };
+		return { missing: all.length - providers.length, enabled: enabled, providers: providers, failed: failed, stale: stale };
 	}
 

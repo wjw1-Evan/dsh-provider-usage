@@ -8,9 +8,11 @@
 
 ## 快速安装
 
+从 0.40 升级？先看 [1.0 迁移与兼容说明](docs/upgrade.md)。
+
 需要 Node.js 22+。根据使用的 DSH 配置选择一条命令。
 
-**桌面端**
+**桌面端** — 首次使用先打开 DeepSeek Harness Desktop 完成初始化，完全退出后再安装。
 
 ```sh
 dsh plugin --profile desktop add dsh-multi-provider-usage
@@ -33,15 +35,27 @@ dsh plugin --profile web add dsh-multi-provider-usage
 | GLM Code Plan | 套餐窗口、重置卡 |
 | Kimi Code、MiniMax | 套餐用量、重置时间 |
 | OpenRouter | 账单接口返回的已购额度减去已用金额 |
+| Vercel AI Gateway | 美元余额及有效的 Token Pass 五小时窗口 |
 | Codex、Claude Code | 可选的本地额度快照，带采集时间 |
 
-在「显示与提醒」切换极简、标准和专业模式，可按用量排序或沿用自定义顺序。开启历史后可查看 7 天或 30 天趋势，导出 CSV 和 JSON。每天按 UTC 保留最后一次有效读数，记录余额和当次各窗口的最高已用占比。充值也会改变余额，请勿把余额变化直接当成消费。
+在「显示与提醒」切换极简、标准和专业模式，可按用量排序或沿用自定义顺序。开启历史后可查看 7 天、30 天或最近 30 天内自选日期的趋势，按范围导出 CSV 和 JSON。每天按 UTC 保留最后一次有效读数，记录余额和当次各窗口的最高已用占比。服务商提供 Token 计数时会一并记录，包含可用的输入、输出与缓存明细。跨日累计值不能直接相加。充值也会改变余额，请勿把余额变化直接当成消费。
 
 侧边栏运行时，可选择接收浏览器通知，包括低余额、已用达到 90%、恢复和 GLM 重置卡即将到期。可开启本地时间 22:00 至次日 08:00 静音。**GLM 自动用卡默认关闭**，已有开关值会保留。用卡不可撤销，升级时请核对设置。
 
 ## 扩展账号与快照（仅 DSH）
 
 在启动 DSH 的进程环境中设置以下变量并重启。请勿把真实密钥写入命令历史或代码库。
+
+命名账号格式为 `DSH_QUOTA_<服务代码>_KEY_<别名>`。例如 `DSH_QUOTA_GLM_CN_KEY_WORK`。不需要别名可去掉最后的下划线和别名。
+
+| 服务代码 | 用途 |
+|---|---|
+| `DEEPSEEK`、`OPENROUTER`、`VERCEL` | 余额，Vercel 的 Token Pass 额度单独展示 |
+| `OPENCODE_GO`、`COMMAND_CODE` | 套餐窗口，Command Code 另含可用的充值额度 |
+| `GLM_CN`、`KIMI_CN`、`MINIMAX_CN` | 中国区套餐 |
+| `GLM_INTL`、`KIMI_INTL`、`MINIMAX_INTL` | 国际区套餐 |
+
+扩展账号按指定区域查询，不跨区重试，不自动使用重置卡，不读取 OpenCode 控制台。
 
 - `DSH_QUOTA_OPENROUTER_KEY` 需要账单读取权限，受限赠金可能与后台显示不同。
 - `DSH_QUOTA_DEEPSEEK_KEY_WORK`、`DSH_QUOTA_OPENROUTER_KEY_PERSONAL` 可添加不同账号。后缀为 1 至 32 位大写英文字母、数字或下划线，首位为字母或数字。合计按名称排序读取前 16 个扩展账号。
@@ -54,7 +68,7 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 **macOS 12+** 需要 Xcode 命令行工具。运行 `npx dsh-multi-provider-usage install` 安装菜单栏悬浮面板，支持登录启动和自动更新。新保存的密钥进入 macOS 钥匙串。菜单栏可开启「余额与额度提醒」，首个读数建立基线，此后跨越阈值或恢复时通知。[安装、更新与卸载](docs/guide.zh.md#macos-桌面版)
 
-**Windows 测试版** 使用 Windows PowerShell 和 Windows Forms。在启动环境中配置至少一项 `DEEPSEEK_API_KEY`、`OPENCODE_GO_API_KEY`、`COMMANDCODE_API_KEY`、`ZAI_API_KEY`、`KIMI_API_KEY`、`MINIMAX_API_KEY`。运行 `npx --package=dsh-multi-provider-usage dsh-quota-windows`，只读面板每分钟刷新一次，关闭窗口即停止。需本机策略允许该脚本运行。
+**Windows** 使用 Windows PowerShell 和 Windows Forms。可在「密钥」中保存或删除凭据，也可设置环境变量 `DEEPSEEK_API_KEY`、`OPENCODE_GO_API_KEY`、`COMMANDCODE_API_KEY`、`ZAI_API_KEY`、`KIMI_API_KEY`、`MINIMAX_API_KEY`。运行 `npx --package=dsh-multi-provider-usage dsh-quota-windows`，面板每分钟自动刷新，也可手动刷新，重置时间采用本地时区，关闭窗口即停止。需本机策略允许该脚本运行。
 
 ![侧边栏、桌面与设置预览](docs/tour.gif)
 

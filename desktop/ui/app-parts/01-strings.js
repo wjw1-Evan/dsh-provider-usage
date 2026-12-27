@@ -1,5 +1,9 @@
 	const STRINGS = {
 		zh: {
+			"setup.start": "请在设置中连接服务商",
+			"setup.add": "＋ 添加服务商",
+			"setup.show": "查看未配置项（{count}）",
+			"setup.hide": "收起未配置项",
 			"app.title": "DSH 额度",
 			"action.refresh": "刷新",
 			"action.settings": "设置",
@@ -224,6 +228,10 @@
 			"toast.hideUnavailable": "隐藏功能仅在桌面应用中可用。"
 		},
 		en: {
+			"setup.start": "Connect a provider in Settings",
+			"setup.add": "+ Add provider",
+			"setup.show": "Show unconfigured ({count})",
+			"setup.hide": "Hide unconfigured",
 			"app.title": "DSH Quota",
 			"action.refresh": "Refresh",
 			"action.settings": "Settings",

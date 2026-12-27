@@ -52,3 +52,4 @@ import "./client-design.test.mjs";
 import "./run-registration.test.mjs";
 import "./windows.test.mjs";
 import "./providers-accounts.test.mjs";
+import "./account-scope.test.mjs";

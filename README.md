@@ -10,9 +10,11 @@ See AI coding balances, quota windows and reset times in the **DeepSeek Harness 
 
 ## Quick start
 
+[Upgrading from 0.40? Read the 1.0 migration notes](docs/upgrade.md#english).
+
 Use Node.js 22+ and choose your DSH profile.
 
-**Desktop**
+**Desktop** — open DeepSeek Harness Desktop once, then quit it before installing.
 
 ```sh
 dsh plugin --profile desktop add dsh-multi-provider-usage
@@ -35,15 +37,27 @@ dsh plugin --profile web add dsh-multi-provider-usage
 | GLM Code Plan | Quota windows and reset cards |
 | Kimi Code · MiniMax | Plan usage and reset times |
 | OpenRouter | Remaining credits via the billing API |
+| Vercel AI Gateway | USD balance and active five-hour Token Pass window |
 | Codex · Claude Code | Optional local snapshots with timestamps |
 
-In the sidebar, select **Compact**, **Standard** or **Pro**. Sort by usage or keep your configured order. Turn on history for 7/30-day charts and CSV or JSON export. Each UTC day retains the last fresh balance and highest used percentage across windows at that reading. Changes in balance include top-ups and do not measure spend.
+In the sidebar, select **Compact**, **Standard** or **Pro**. Sort by usage or keep your configured order. Turn on history for 7/30-day charts, custom UTC ranges within 30 days and filtered CSV or JSON exports. Each UTC day retains the last fresh balance and highest used percentage across windows at that reading. Reported token counts include input, output and cache details when available. Do not sum cumulative period totals across days. Changes in balance include top-ups and do not measure spend.
 
 Browser notifications are optional. While the widget is active, it can warn about low balances, 90% usage, recovery and expiring GLM cards. Optional quiet hours run from 22:00 to 08:00 local time. GLM auto-use defaults to **off**. Review any previously saved switch before upgrading. Spending a reset card is irreversible.
 
 ## Extra accounts and snapshots (DSH only)
 
 Set these in the environment of the DSH process and restart. Keep real keys out of shell history and Git.
+
+Use `DSH_QUOTA_<CODE>_KEY_<ALIAS>`, e.g. `DSH_QUOTA_GLM_CN_KEY_WORK`. The suffix (including the underscore) is optional.
+
+| Code | Additional account data |
+|---|---|
+| `DEEPSEEK`, `OPENROUTER`, `VERCEL` | Balance with Token Pass separate for Vercel |
+| `OPENCODE_GO`, `COMMAND_CODE` | Quota windows and available Command Code top-ups |
+| `GLM_CN`, `KIMI_CN`, `MINIMAX_CN` | Mainland China plan |
+| `GLM_INTL`, `KIMI_INTL`, `MINIMAX_INTL` | International plan |
+
+Extra accounts stay in their selected region and skip reset-card redemption and OpenCode console access.
 
 - `DSH_QUOTA_OPENROUTER_KEY` requires access to billing data. Credits reflect purchased credits less usage. Restricted grants may differ.
 - Use `DSH_QUOTA_DEEPSEEK_KEY_WORK` or `DSH_QUOTA_OPENROUTER_KEY_PERSONAL` for named accounts. The suffix is 1–32 uppercase letters, digits or underscores starting with a letter or digit. The first 16 keys in alphabetical order are read.
@@ -56,7 +70,7 @@ The panels cover the first six providers. DSH is optional.
 
 **macOS 12+** requires Xcode Command Line Tools. Run `npx dsh-multi-provider-usage install` for the floating menu bar panel with login startup and automatic updates. Keys saved in Settings use macOS Keychain. Enable Balance & Quota Alerts in the menu bar for threshold and recovery notifications after the first reading. [Installation, updates and removal](docs/guide.md#macos-desktop-companion).
 
-**Windows beta** uses Windows PowerShell and Windows Forms. Set one or more of `DEEPSEEK_API_KEY`, `OPENCODE_GO_API_KEY`, `COMMANDCODE_API_KEY`, `ZAI_API_KEY`, `KIMI_API_KEY`, `MINIMAX_API_KEY` in the launching environment. Run `npx --package=dsh-multi-provider-usage dsh-quota-windows` for a read-only panel that refreshes every minute. Requires local policy to allow the script. Close the window to stop.
+**Windows** uses Windows PowerShell and Windows Forms. Save or delete a credential under Keys, or set one or more of `DEEPSEEK_API_KEY`, `OPENCODE_GO_API_KEY`, `COMMANDCODE_API_KEY`, `ZAI_API_KEY`, `KIMI_API_KEY`, `MINIMAX_API_KEY` in the launching environment. Run `npx --package=dsh-multi-provider-usage dsh-quota-windows` for a panel with manual refresh, 60-second polling and local reset times. Requires local policy to allow the script. Close the window to stop.
 
 ![Product tour with sidebar, desktop and settings previews](docs/tour.gif)
 

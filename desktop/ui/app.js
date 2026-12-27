@@ -86,6 +86,10 @@
 	const TOAST_LEAVE_MS = 120;
 	const STRINGS = {
 		zh: {
+			"setup.start": "请在设置中连接服务商",
+			"setup.add": "＋ 添加服务商",
+			"setup.show": "查看未配置项（{count}）",
+			"setup.hide": "收起未配置项",
 			"app.title": "DSH 额度",
 			"action.refresh": "刷新",
 			"action.settings": "设置",
@@ -310,6 +314,10 @@
 			"toast.hideUnavailable": "隐藏功能仅在桌面应用中可用。"
 		},
 		en: {
+			"setup.start": "Connect a provider in Settings",
+			"setup.add": "+ Add provider",
+			"setup.show": "Show unconfigured ({count})",
+			"setup.hide": "Hide unconfigured",
 			"app.title": "DSH Quota",
 			"action.refresh": "Refresh",
 			"action.settings": "Settings",
@@ -558,6 +566,7 @@
 		// Remembered provider collapse state and the previous balance snapshot
 		// used to animate a changed balance and float its delta chip.
 		collapsed: null,
+		showUnconfigured: false,
 		balances: {},
 		pendingDeltas: {},
 		// The last automatic reset-card use a poll has shown, and the page clock
@@ -1634,16 +1643,22 @@
 		STATUS_DOT.className = "status-dot" + (className ? " " + className : "");
 	}
 
+	function needsCredential(row) {
+		return row.status === "error" && row.code === "no-credential" && !row.lastGoodAt && !row.balance
+			&& !["read-failed", "invalid-response", "service-unavailable"].includes(row.fallback?.reason);
+	}
+
 	function summarize() {
 		const usage = state.usage;
 		const enabled = usage && Array.isArray(usage.enabled) ? usage.enabled : [];
-		const providers = usage && Array.isArray(usage.providers) ? usage.providers : [];
+		const all = usage && Array.isArray(usage.providers) ? usage.providers : [];
+		const providers = state.showUnconfigured ? all : all.filter(row => !needsCredential(row));
 		const failed = providers.filter((provider) => provider.status === "error").length;
 		// provider.fallback marks a source fallback (usage service -> built-in
 		// HTTP), not old data: a healthy read can carry it, so only servedStale
 		// may light the cached state.
 		const stale = Boolean(usage && usage.servedStale) || providers.some((provider) => provider.servedStale);
-		return { enabled: enabled, providers: providers, failed: failed, stale: stale };
+		return { missing: all.length - providers.length, enabled: enabled, providers: providers, failed: failed, stale: stale };
 	}
 
 	function renderStatus() {
@@ -1664,6 +1679,8 @@
 		} else if (usage) {
 			if (!summary.enabled.length) {
 				line = t("status.noProviders");
+			} else if (summary.missing && !summary.providers.length) {
+				line = t("setup.start");
 			} else if (!summary.providers.length || summary.failed >= summary.providers.length) {
 				dot = "is-err";
 				line = t("status.failed");
@@ -1675,7 +1692,7 @@
 				line = t("status.cached");
 			} else {
 				dot = "is-ok";
-				line = t("status.allGood", { count: summary.enabled.length });
+				line = t("status.allGood", { count: summary.enabled.length - summary.missing });
 			}
 		}
 
@@ -2339,7 +2356,29 @@
 			return;
 		}
 
-		for (const provider of providers) PROVIDERS_EL.appendChild(createProviderCard(provider, deltas));
+		const missing = providers.filter(needsCredential);
+		for (const provider of providers) {
+			if (!state.showUnconfigured && needsCredential(provider)) continue;
+			PROVIDERS_EL.appendChild(createProviderCard(provider, deltas));
+		}
+		if (missing.length) {
+			const controls = el("div", "setup-actions");
+			const add = el("button", "button button-primary", t("setup.add"));
+			add.type = "button";
+			add.addEventListener("click", openSettings);
+			const toggle = el("button", "button setup-toggle", state.showUnconfigured
+				? t("setup.hide") : t("setup.show", { count: missing.length }));
+			toggle.type = "button";
+			toggle.setAttribute("aria-expanded", String(state.showUnconfigured));
+			toggle.addEventListener("click", () => {
+				state.showUnconfigured = !state.showUnconfigured;
+				renderUsage();
+				PROVIDERS_EL.querySelector?.(".setup-toggle")?.focus();
+			});
+			controls.appendChild(add);
+			controls.appendChild(toggle);
+			PROVIDERS_EL.appendChild(controls);
+		}
 		renderStatus();
 	}
 

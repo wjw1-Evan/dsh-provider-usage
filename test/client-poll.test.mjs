@@ -470,6 +470,18 @@ test("a slow overlapping poll cannot overwrite a newer snapshot", async () => {
 });
 
 
+// Web Crypto resolves on the worker pool, independently of the React test
+// engine's microtask queue. Wait for an observable result before asserting.
+async function paintHistory(engine, ready) {
+	const deadline = Date.now() + 5000;
+	do {
+		await engine.paint();
+		if (ready()) return;
+		await new Promise(resolve => setTimeout(resolve, 5));
+	} while (Date.now() < deadline);
+	assert.fail("history view did not settle: " + JSON.stringify(findClassName(engine.tree, "dpu-options")));
+}
+
 test("daily snapshots and alerts require consent and ignore stale answers and local snapshots", async () => {
 	const engine = createHookEngine();
 	const { Widget } = loadExportsWith(engine);
@@ -485,11 +497,14 @@ test("daily snapshots and alerts require consent and ignore stale answers and lo
 	const originalCreate = document.createElement;
 	const oldUrl = URL.createObjectURL;
 	const blobs = [];
-	const key = "dsh-multi-provider-usage:daily:v1";
+	const key = "dsh-multi-provider-usage:daily:v2";
 	const body = percent => {
 		const data = usageBody(percent);
 		const base = data.providers[0];
 		base.account = { name: "private-name", ref: "private-ref" };
+		base.windows[0].tokensUsed = 120000;
+		base.windows.push({ key: "weekly", tokensUsed: 2000, percent: 5 });
+		base.meta = { totals: { tokensIn: 100000, tokensOut: 20000 } };
 		data.providers.push(
 			{ ...base, id: "kimi", servedStale: true },
 			{ ...base, id: "claude-local" },
@@ -509,33 +524,39 @@ test("daily snapshots and alerts require consent and ignore stale answers and lo
 	};
 	window.confirm = () => true;
 	URL.createObjectURL = blob => { blobs.push(blob); return "blob:test"; };
-	document.createElement = () => ({ click() {} });
+	document.createElement = tag => tag === "a" ? { click() {} } : originalCreate(tag);
 	const toggle = name => findType(engine.tree, "label")
 		.find(node => node.props.children[1] === "view." + name).props.children[0].props.onChange();
 	const click = label => findType(engine.tree, "button")
 		.find(node => node.props.children === label).props.onClick();
 	try {
-		await engine.mount(Widget, { wide: true, t: key => key });
+		await engine.mount(Widget, { wide: true, t: (key, vars) => key === "view.days" ? key + vars.n : key });
 		assert.equal(saved.has(key), false);
 		const cards = findClassName(engine.tree, "dpu-providers").props.children;
 		assert.deepEqual(cards.map(card => card.key), ["command-code", "kimi", "claude-local", "codex-local", "openrouter:WORK", "=cmd()"]);
 		assert.equal(notifications.length, 0);
 		assert.equal(window.Notification.permission, "default");
 		toggle("history");
-		await engine.paint();
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
 		assert.ok(findClassName(engine.tree, "dpu-trend"));
 		assert.equal(findClassName(engine.tree, "dpu-spark").props.children.length, 7);
-		click("view.days");
+		click("view.days30");
 		await engine.paint();
 		assert.equal(findClassName(engine.tree, "dpu-spark").props.children.length, 30);
-		assert.deepEqual(JSON.parse(saved.get(key)).map(point => point.id), ["command-code", "openrouter:WORK"]);
-		assert.doesNotMatch(saved.get(key), /private/);
+		const snapshots = JSON.parse(saved.get(key));
+		assert.equal(snapshots.length, 2);
+		assert.deepEqual(snapshots.map(point => point.tokens), [120000, null]);
+		assert.equal(snapshots[0].tokensIn, 100000);
+		assert.equal(snapshots[0].tokensOut, 20000);
+		assert.equal(snapshots[0].tokenPeriod, "monthly");
+		assert.match(snapshots[0].scope, /^[0-9a-f]{64}$/);
+		assert.doesNotMatch(saved.get(key), /private|WORK|command-code/);
 		await toggle("alerts");
-		await engine.paint();
+		await paintHistory(engine, () => notifications.length > 0);
 		assert.deepEqual(notifications.map(n => n.body), ["view.high"]);
 		for (const pct of [94, 21]) {
 			findClassName(engine.tree, "dpu-refresh").props.onClick();
-			await engine.paint();
+			await paintHistory(engine, () => JSON.parse(saved.get(key))[0].used === pct && findClassName(engine.tree, "dpu-trend"));
 			const rows = JSON.parse(saved.get(key));
 			assert.equal(rows.length, 2);
 			assert.equal(rows[0].used, pct);
@@ -543,14 +564,123 @@ test("daily snapshots and alerts require consent and ignore stale answers and lo
 		assert.deepEqual(notifications.map(n => n.body), ["view.high", "view.recovered"]);
 		click("CSV");
 		click("JSON");
-		assert.match(await blobs[0].text(), /openrouter:WORK,,42,USD/);
-		assert.deepEqual(JSON.parse(await blobs[1].text()), JSON.parse(saved.get(key)));
+		assert.match(await blobs[0].text(), /openrouter:WORK,.*,,42,USD/);
+		assert.deepEqual(JSON.parse(await blobs[1].text()).map(row => row.id), ["command-code", "openrouter:WORK"]);
+		assert.doesNotMatch(await blobs[1].text(), /scope|private/);
 		click("view.clear");
 		await engine.paint();
 		assert.equal(saved.has(key), false);
 		assert.equal(findClassName(engine.tree, "dpu-trend"), null);
 	} finally {
 		engine.unmount();
+		net.restore();
+		resetTimers();
+		for (const prop of ["localStorage", "Notification", "confirm"]) {
+			if (Object.hasOwn(originals, prop)) window[prop] = originals[prop];
+			else delete window[prop];
+		}
+		document.createElement = originalCreate;
+		URL.createObjectURL = oldUrl;
+	}
+});
+
+test("account isolation, UTC date filters, GLM token series, restart deduplication and separate legacy export", async () => {
+	const prefix = "dsh-multi-provider-usage:";
+	const key = prefix + "daily:v2";
+	const old = prefix + "daily:v1";
+	const today = new Date().toISOString().slice(0, 10);
+	const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+	const saved = new Map([
+		[prefix + "view:v1", JSON.stringify({ history: true, mode: "pro", alerts: true })],
+		[old, JSON.stringify([{ day: today, id: "glm", used: 71 }])]
+	]);
+	const notifications = [];
+	const records = [];
+	const originals = { ...window };
+	const originalCreate = document.createElement;
+	const oldUrl = URL.createObjectURL;
+	window.localStorage = {
+		getItem: key => saved.get(key) ?? null,
+		setItem: (key, value) => saved.set(key, value),
+		removeItem: key => saved.delete(key)
+	};
+	window.Notification = class {
+		static permission = "granted";
+		constructor(title, opts) { notifications.push(opts.body); }
+	};
+	window.confirm = () => true;
+	URL.createObjectURL = blob => { records.push(blob); return "blob:test"; };
+	document.createElement = tag => tag === "a" ? { click() {} } : originalCreate(tag);
+	const snapshot = (accountScope, tokens) => ({ status: 200, body: {
+		providers: [{
+			status: "ok", id: "glm", accountScope, source: "sensitive-ref",
+			account: { name: "same-account-name" },
+			windows: [{ key: "weekly", percent: 93 }],
+			meta: { usage: {
+				totalTokens: tokens, rangeStart: yesterday, rangeEnd: today,
+				totals: { tokensIn: tokens - 4, tokensOut: 4, tokensCached: 1 }
+			} }
+		}]
+	} });
+	const net = installFetch([snapshot("first-secret", 200), snapshot("first-secret", 230),
+		snapshot("second-secret", 900), snapshot("first-secret", 240)]);
+	let engine;
+	const mount = async () => {
+		engine?.unmount();
+		resetTimers();
+		engine = createHookEngine();
+		await engine.mount(loadExportsWith(engine).Widget, { wide: true, t: key => key });
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
+	};
+	const find = name => findType(engine.tree, "button").find(node => node.props.children === name);
+	const dates = () => findType(engine.tree, "input").filter(input => input.props.type === "date");
+	const click = async name => {
+		assert.ok(!find(name).props.disabled);
+		find(name).props.onClick();
+		await engine.paint();
+	};
+	const latest = async () => JSON.parse(await records.at(-1).text());
+	try {
+		await mount();
+		const [first] = JSON.parse(saved.get(key));
+		assert.equal(first.tokens, 200);
+		assert.equal(first.tokensCached, 1);
+		assert.equal(first.tokenStart, yesterday);
+		assert.equal(first.tokenPeriod, "subscription");
+		assert.deepEqual(notifications, ["view.high"]);
+		saved.set(key, JSON.stringify([{ ...first, day: yesterday }, first]));
+		await mount();
+		assert.deepEqual(notifications, ["view.high"], "alert already delivered by the previous mount");
+		await click("view.custom");
+		dates()[1].props.onChange({ target: { value: yesterday } });
+		await engine.paint();
+		await click("JSON");
+		assert.deepEqual((await latest()).map(row => row.tokens), [200]);
+		dates()[0].props.onChange({ target: { value: today } });
+		await engine.paint();
+		assert.equal(find("CSV").props.disabled, true, "inverted range rejects exports");
+		await click("view.today");
+		await click("JSON");
+		assert.deepEqual((await latest()).map(row => row.tokens), [230]);
+		await click("view.legacy");
+		assert.deepEqual((await latest()).map(row => row.used), [71]);
+		findClassName(engine.tree, "dpu-refresh").props.onClick();
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
+		await click("JSON");
+		assert.deepEqual((await latest()).map(row => row.tokens), [900], "no rows from a different scope");
+		assert.equal(notifications.length, 2, "same vendor, different account needs its own alert");
+		findClassName(engine.tree, "dpu-refresh").props.onClick();
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
+		await click("view.custom");
+		await click("JSON");
+		assert.deepEqual((await latest()).map(row => row.tokens), [240]);
+		assert.equal(notifications.length, 2);
+		assert.doesNotMatch(JSON.stringify([...saved]), /first-secret|second-secret|same-account-name|sensitive-ref/);
+		await click("view.clear");
+		assert.equal(saved.has(old), false);
+		assert.equal(saved.has(key), false);
+	} finally {
+		engine?.unmount();
 		net.restore();
 		resetTimers();
 		for (const prop of ["localStorage", "Notification", "confirm"]) {
