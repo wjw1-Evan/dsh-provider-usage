@@ -1,6 +1,7 @@
 // One read per Windows refresh. Only send display data to the local UI.
 import { createUsageCollector } from "../desktop/lib/usage.mjs";
 import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
 
 const keys = {
 	deepseek: "DEEPSEEK_API_KEY",
@@ -17,23 +18,46 @@ export function panelConfig(env) {
 	return { ...enabled, glmRegion: "zai", opencodeConsoleEnabled: false, glmResetAutoUse: false };
 }
 
-export function displayLines({ providers }) {
+export function panelKeys(env, saved = {}) {
+	const result = {};
+	for (const name of Object.values(keys)) {
+		const value = saved[name] ?? env[name];
+		if (typeof value === "string" && value.trim()) result[name] = value.trim();
+	}
+	return result;
+}
+
+const labels = { rolling: "5 小时", "five-hour": "5 小时", weekly: "每周", monthly: "每月", other: "其他" };
+
+export function displayLines({ providers }, zh = false) {
+	const time = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 	return providers.map(p => {
 		const lines = [p.name || p.id];
-		if (p.status === "error") lines.push("Check credentials or connection");
+		if (p.status === "error") lines.push(zh ? "请检查密钥或网络连接" : "Check credentials or connection");
 		else {
 			if (Number.isFinite(p.balance?.amount)) lines.push(p.balance.currency + "  " + p.balance.amount.toFixed(2));
 			for (const w of p.windows ?? []) {
-				if (Number.isFinite(w.percent)) lines.push(w.key + "   " + Math.round(w.percent * 10) / 10 + "% used");
+				if (!Number.isFinite(w.percent)) continue;
+				const used = Math.round(w.percent * 10) / 10;
+				lines.push(zh ? (labels[w.key] || w.key) + "   已用 " + used + "%" : w.key + "   " + used + "% used");
+				const reset = Date.parse(w.resetsAt);
+				if (Number.isFinite(reset)) lines.push((zh ? "  重置时间  " : "  Resets  ") + time.format(reset));
 			}
-			if (lines.length === 1) lines.push("No reading available");
+			if (lines.length === 1) lines.push(zh ? "暂无数据" : "No reading available");
 		}
 		return lines.join("\n");
-	}).join("\n\n") || "Set a provider environment variable, then reopen.\n\n" + Object.values(keys).join("\n");
+	}).join("\n\n") || (zh ? "点击「密钥」添加服务商，或设置环境变量后重新启动。" : "Choose Keys to add a provider, or set a provider environment variable and reopen.") + "\n\n" + Object.values(keys).join("\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-	const config = panelConfig(process.env);
-	const collector = createUsageCollector({ getConfig: () => config, env: process.env });
-	process.stdout.write(displayLines(await collector.collect(false)));
+	try {
+		const input = process.argv.includes("--pipe") ? JSON.parse(readFileSync(0, "utf8")) : {};
+		const env = panelKeys(input.smoke ? {} : process.env, input.saved);
+		const config = panelConfig(env);
+		const collector = createUsageCollector({ getConfig: () => config, env });
+		process.stdout.write(displayLines(await collector.collect(false), input.zh === true));
+	} catch {
+		// Parser and provider errors can quote sensitive input.
+		process.exitCode = 1;
+	}
 }
