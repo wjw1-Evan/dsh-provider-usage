@@ -187,15 +187,15 @@ test("settings patches are whitelisted and credentials are never writable throug
 	assert.equal(Object.hasOwn(next, "notAField"), false);
 });
 
-test("the reset-card switch is on by default and its lead is a closed set", () => {
-	assert.equal(DESKTOP_DEFAULTS.glmResetAutoUse, true);
+test("the reset-card switch is off by default and its lead is a closed set", () => {
+	assert.equal(DESKTOP_DEFAULTS.glmResetAutoUse, false);
 	assert.equal(DESKTOP_DEFAULTS.glmResetAutoUseBefore, "5m");
 	const defaults = normalizeDesktopConfig({});
-	assert.equal(defaults.glmResetAutoUse, true);
+	assert.equal(defaults.glmResetAutoUse, false);
 	assert.equal(defaults.glmResetAutoUseBefore, "5m");
 
-	assert.equal(normalizeDesktopConfig({ glmResetAutoUse: false }).glmResetAutoUse, false);
-	assert.equal(normalizeDesktopConfig({ glmResetAutoUse: "false" }).glmResetAutoUse, true, "only a real boolean turns the switch");
+	assert.equal(normalizeDesktopConfig({ glmResetAutoUse: true }).glmResetAutoUse, true);
+	assert.equal(normalizeDesktopConfig({ glmResetAutoUse: "false" }).glmResetAutoUse, false, "only a real boolean turns the switch");
 	for (const lead of ["5m", "1h", "6h", "24h", "72h"]) {
 		assert.equal(normalizeDesktopConfig({ glmResetAutoUseBefore: lead }).glmResetAutoUseBefore, lead);
 	}
@@ -224,7 +224,7 @@ test("the reset-card switch is on by default and its lead is a closed set", () =
 		writeFileSync(file, JSON.stringify({ version: 1, glmEnabled: false }));
 		const loaded = loadDesktopConfig({ home, env: {} });
 		assert.equal(loaded.config.glmEnabled, false);
-		assert.equal(loaded.config.glmResetAutoUse, true);
+		assert.equal(loaded.config.glmResetAutoUse, false);
 		assert.equal(loaded.config.glmResetAutoUseBefore, "5m");
 	} finally {
 		rmSync(home, { recursive: true, force: true });

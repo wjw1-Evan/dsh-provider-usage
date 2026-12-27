@@ -85,7 +85,7 @@
 		selectValue(CACHE_SELECT, config.cacheMs);
 		// A reset card that expires is simply lost, so spending it is on unless
 		// the settings say otherwise; an unknown lead falls back to the default.
-		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse !== false;
+		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse === true;
 		AUTO_REDEEM_BEFORE.value = AUTO_REDEEM_VALUES.indexOf(config.glmResetAutoUseBefore) >= 0 ? config.glmResetAutoUseBefore : "5m";
 		syncAutoRedeemControls();
 		SHOW_BALANCES.checked = config.showBalances !== false;
@@ -140,7 +140,8 @@
 
 	function credentialNoteText(status) {
 		if (!status.configured) return t("credentials.missing");
-		if (status.source === "override") return t("credentials.saved");
+		if (status.source === "override") return t("credentials.legacy");
+		if (status.source === "keychain") return t("credentials.saved");
 		return t("credentials.fromEnv", { ref: status.ref || "" });
 	}
 
@@ -260,6 +261,7 @@
 			input.value = "";
 			if (state.settings && payload && payload.credentials) {
 				state.settings.credentials = payload.credentials;
+				alertBaselines.clear();
 			}
 			const status = credentialStatus(field.provider);
 			// The row may have been rebuilt by a settings save while the request

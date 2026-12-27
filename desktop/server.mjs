@@ -38,6 +38,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:f
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
+import { createDesktopVault, KeychainAccessError } from "./lib/keychain.mjs";
 import { createCredentialResolver } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
 import { createUpdateService } from "./lib/update.mjs";
@@ -237,6 +238,7 @@ async function readJsonBody(request) {
  *   parentPid?: number | null,
  *   uiDir?: string,
  *   version?: string,
+ *   keychain?: typeof import("./lib/keychain.mjs").nativeKeychain,
  *   collector?: any,
  *   update?: any,
  *   autoRedeem?: any,
@@ -261,11 +263,11 @@ export function createDesktopServer(options = {}) {
 	const appPath = options.appPath ?? runtime?.appPath ?? appInstallPath({ home });
 	const startedAt = Date.now();
 
-	const load = () => loadDesktopConfig({ home, env });
+	const { load, saveCredential } = createDesktopVault({ home, env }, options.keychain);
 
 	/**
 	 * Presence and source of each editable key, never its value. "override"
-	 * means the key is stored in desktop.json; "env" means it comes from the
+	 * means a legacy key in desktop.json; "keychain" is a migrated key; "env" means it comes from the
 	 * process environment. A vendor with several documented names reports the
 	 * one that answers, in the same order its reader tries them.
 	 * @param {ReturnType<typeof load>["config"]} config
@@ -285,7 +287,7 @@ export function createDesktopServer(options = {}) {
 				// The name that answers, or the configured one when none does.
 				ref: described.configured === true ? described.ref : (valid ? configured : ""),
 				configured: described.configured === true,
-				source: described.configured === true ? described.source ?? null : null
+				source: config.keychainId && described.source === "override" ? "keychain" : described.configured === true ? described.source ?? null : null
 			};
 		}
 		return credentials;
@@ -321,7 +323,7 @@ export function createDesktopServer(options = {}) {
 	// account whose quota the panel is showing.
 	const autoRedeem = options.autoRedeem ?? createGlmAutoRedeem({
 		getConfig: () => {
-			const config = load().config;
+			const config = loadDesktopConfig({ home, env }).config;
 			const lead = glmAutoRedeemBeforeMs(config.glmResetAutoUseBefore);
 			return {
 				enabled: config.glmResetAutoUse === true,
@@ -559,7 +561,8 @@ export function createDesktopServer(options = {}) {
 			}
 			const previous = load().config;
 			try {
-				const next = applyDesktopSettings(previous, body.value);
+				// Read the unhydrated document: previous also holds Keychain values.
+				const next = applyDesktopSettings(loadDesktopConfig({ home, env }).config, body.value);
 				saveDesktopConfig(next, { home, env });
 				// Only providers whose identity changed lose their numbers;
 				// a language or cadence change keeps every card as it is.
@@ -618,18 +621,15 @@ export function createDesktopServer(options = {}) {
 				sendJson(response, 400, { error: "invalid-credential-ref" });
 				return;
 			}
-			const credentials = { ...current.credentials };
-			if (value === "") delete credentials[ref];
-			else credentials[ref] = value;
 			try {
-				const config = saveDesktopConfig({ ...current, credentials }, { home, env });
+				const config = saveCredential(ref, value);
 				// The saved key belongs to one provider; the others keep their cache.
 				invalidateFor(collector, current);
 				sendJson(response, 200, { credentials: credentialStatuses(config) });
 			} catch (error) {
 				sendJson(response, 500, {
 					error: "cannot-save-credential",
-					message: error instanceof Error ? error.message : String(error)
+					message: "Could not save credentials. Check macOS Keychain access and desktop.json."
 				});
 			}
 			return;
@@ -746,7 +746,11 @@ export function createDesktopServer(options = {}) {
 				// stderr may be closed by launchd
 			}
 			if (!response.headersSent) {
-				sendJson(response, 500, { error: "internal-error" });
+				if (error instanceof KeychainAccessError) {
+					sendJson(response, 503, { error: "keychain-unavailable", message: error.message });
+				} else {
+					sendJson(response, 500, { error: "internal-error" });
+				}
 			} else {
 				response.destroy();
 			}

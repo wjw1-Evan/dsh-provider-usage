@@ -677,7 +677,7 @@ test("the host answers /usage with the reset-card view, and an unchanged documen
 		const glm = res.body.providers.find((provider) => provider.id === "glm");
 		assert.equal(glm.meta.resetCards.week.length, 1);
 		assert.deepEqual(glm.meta.resetCards.auto, {
-			enabled: true,
+			enabled: false,
 			before: "5m",
 			next: null,
 			used: { count: 1, last: { at: usedAt, kind: "week" } },
@@ -705,7 +705,7 @@ test("a saved switch or lead reaches the schedule with the next response, not a 
 	const { routes, config, disposeAll } = await boot({
 		wire: { glm: GLM_WIRE, glmReset: weeklyInventory(Date.now() + 3 * DAY) },
 		credentialMap: GLM_CREDENTIALS,
-		services: { settings }
+		config: { glmResetAutoUse: true }, services: { settings }
 	});
 	live = config;
 	const autoOf = async () => {
@@ -789,7 +789,7 @@ test("the macOS schedule reads GLM through the collector and spends a due card w
 	const expiry = Date.now() + 2 * MINUTE;
 	const wire = installWire({ glm: GLM_WIRE, glmReset: weeklyInventory(expiry), glmResetUse: { code: 200, success: true, data: null } });
 	let clock = START;
-	const config = normalizeDesktopConfig({ credentials: { ZAI_API_KEY: "sk-glm" } });
+	const config = normalizeDesktopConfig({ glmResetAutoUse: true, credentials: { ZAI_API_KEY: "sk-glm" } });
 	const collector = createUsageCollector({ getConfig: () => config, fetchImpl: globalThis.fetch, now: () => clock });
 	const dir = mkdtempSync(join(tmpdir(), "dsh-auto-redeem-home-"));
 	try {

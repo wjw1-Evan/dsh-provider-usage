@@ -1,7 +1,7 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "0.39.1",
-  "description": "DeepSeek balance plus OpenCode GO, Command Code, GLM Code Plan, Kimi Code and MiniMax quotas and top-up balances in one view: a DSH sidebar widget plus a standalone macOS panel that floats above windows or sits on the desktop and starts at login.",
+  "version": "0.40.0",
+  "description": "DSH Quota sidebar for DeepSeek, OpenCode GO, Command Code, GLM, Kimi, MiniMax, OpenRouter and local Codex and Claude Code snapshots. Includes standalone macOS and Windows panels.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -19,10 +19,16 @@
     "desktop/macos",
     "desktop/ui",
     "cordis.patch.yml",
-    "docs"
+    "docs",
+    "windows",
+    "README.zh.md",
+    "PRIVACY.md"
   ],
   "bin": {
-    "dsh-provider-usage-desktop": "desktop/cli.mjs"
+    "dsh-provider-usage-desktop": "desktop/cli.mjs",
+    "dsh-quota-windows": "windows/cli.mjs",
+    "dsh-multi-provider-usage": "desktop/cli.mjs",
+    "dsh-quota-claude": "lib/claude-status.js"
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
@@ -56,7 +62,12 @@
     "macos",
     "desktop",
     "menu-bar",
-    "status-bar"
+    "status-bar",
+    "dsh-plugin",
+    "openrouter",
+    "codex",
+    "windows",
+    "claude-code"
   ],
   "engines": {
     "node": ">=22"

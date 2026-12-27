@@ -1,4 +1,7 @@
 import AppKit
+import UserNotifications
+
+private let alertsPreference = "QuotaAlertsEnabled"
 
 extension AppDelegate {
 	// MARK: - Status item
@@ -36,6 +39,10 @@ extension AppDelegate {
 		settings.keyEquivalentModifierMask = [.command]
 		settingsItem = settings
 		menu.addItem(settings)
+
+		let alerts = menuItem(localized("余额与额度提醒", "Balance & Quota Alerts"), #selector(toggleQuotaAlerts(_:)), symbol: "bell")
+		alerts.state = UserDefaults.standard.bool(forKey: alertsPreference) ? .on : .off
+		menu.addItem(alerts)
 
 		let update = menuItem(localized("检查更新…", "Check for Updates…"), #selector(checkForUpdates), symbol: "arrow.down.circle")
 		updateItem = update
@@ -148,5 +155,60 @@ extension AppDelegate {
 	@objc private func quitApp() {
 		isQuitting = true
 		NSApp.terminate(nil)
+	}
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+	// Only an explicit menu action may request permission. The panel bridge
+	// cannot enable notifications or send arbitrary strings to the lock screen.
+	@objc private func toggleQuotaAlerts(_ sender: NSMenuItem) {
+		if sender.state == .on {
+			UserDefaults.standard.set(false, forKey: alertsPreference)
+			sender.state = .off
+			return
+		}
+		sender.isEnabled = false
+		UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, error in
+			DispatchQueue.main.async {
+				sender.isEnabled = true
+				let enabled = granted && error == nil
+				UserDefaults.standard.set(enabled, forKey: alertsPreference)
+				sender.state = enabled ? .on : .off
+				if !enabled {
+					let alert = NSAlert()
+					alert.messageText = localized("未能启用提醒", "Could not enable alerts")
+					alert.informativeText = localized("请在系统设置的通知中允许 DSH 额度发送通知，然后重试。", "Allow notifications for DSH Quota in System Settings, then try again.")
+					alert.runModal()
+				}
+			}
+		}
+	}
+
+	func deliverQuotaAlert(_ provider: String, _ kind: String) {
+		guard UserDefaults.standard.bool(forKey: alertsPreference),
+		      let name = ["deepseek": "DeepSeek", "opencode-go": "OpenCode GO",
+		                  "command-code": "Command Code", "glm": "GLM",
+		                  "kimi": "Kimi Code", "minimax": "MiniMax"][provider] else { return }
+		let content = UNMutableNotificationContent()
+		content.title = name
+		switch kind {
+		case "balance-low": content.body = localized("余额已降至提醒值。", "Balance reached your warning threshold.")
+		case "balance-ok": content.body = localized("余额已回到提醒值以上。", "Balance is back above your warning threshold.")
+		case "quota-low": content.body = localized("至少一个周期的额度已用 90% 或以上。", "At least one quota window is 90% used or higher.")
+		case "quota-ok": content.body = localized("所有已报告周期的用量已低于 90%。", "All reported quota windows are below 90% usage.")
+		default: return
+		}
+		let center = UNUserNotificationCenter.current()
+		center.delegate = self
+		let category = kind.hasPrefix("balance") ? "balance" : "quota"
+		let request = UNNotificationRequest(identifier: provider + "." + category, content: content, trigger: nil)
+		center.add(request) { error in
+			if error != nil { logLine("Quota alert could not be delivered") }
+		}
+	}
+
+	func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+	                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+		completionHandler(UserDefaults.standard.bool(forKey: alertsPreference) ? [.banner, .list] : [])
 	}
 }

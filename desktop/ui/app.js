@@ -242,7 +242,7 @@
 			"settings.startup": "启动",
 			"settings.launchAtLogin": "登录时打开",
 			"settings.credentials": "密钥",
-			"settings.credentialsBody": "在这里保存的密钥写入设置文件（0600），并优先于环境变量。清除后会回退到环境变量。",
+			"settings.credentialsBody": "保存密钥时会将已有密钥一并迁移至 macOS 钥匙串。清除后会回退到环境变量。",
 			"settings.fileBody": "设置文件：",
 			"settings.warnings": "设置文件中被忽略的值：",
 			"credentials.opencodeGo": "OpenCode GO API 密钥",
@@ -256,7 +256,8 @@
 			"credentials.save": "保存",
 			"credentials.clear": "清除",
 			"credentials.saving": "保存中…",
-			"credentials.saved": "已保存到 desktop.json。",
+			"credentials.legacy": "已保存到 desktop.json。",
+			"credentials.saved": "已保存到 macOS 钥匙串。",
 			"credentials.fromEnv": "当前来自环境变量 {ref}。",
 			"credentials.missing": "未配置。",
 			"credentials.saveFailed": "保存失败：{error}",
@@ -465,7 +466,7 @@
 			"settings.startup": "Startup",
 			"settings.launchAtLogin": "Open at login",
 			"settings.credentials": "Credentials",
-			"settings.credentialsBody": "Keys saved here are stored in the settings file (mode 0600) and are used before environment variables. Clear a key to fall back to the environment.",
+			"settings.credentialsBody": "Saving a key also moves existing keys from desktop.json to macOS Keychain. Clear a key to fall back to the environment.",
 			"settings.fileBody": "Settings file:",
 			"settings.warnings": "Ignored values in the settings file:",
 			"credentials.opencodeGo": "OpenCode GO API key",
@@ -479,7 +480,8 @@
 			"credentials.save": "Save",
 			"credentials.clear": "Clear",
 			"credentials.saving": "Saving…",
-			"credentials.saved": "Saved in desktop.json.",
+			"credentials.legacy": "Saved in desktop.json.",
+			"credentials.saved": "Saved in macOS Keychain.",
 			"credentials.fromEnv": "Currently from environment variable {ref}.",
 			"credentials.missing": "Not configured.",
 			"credentials.saveFailed": "Could not save: {error}",
@@ -2352,6 +2354,35 @@
 			refreshUsage({ force: false });
 		}, refreshInterval());
 	}
+	// In-memory baseline only. A first observation, a cached response or a
+	// missing window must never produce an alert. Native owns consent and copy.
+	const alertBaselines = new Map();
+	function noteQuotaTransitions(providers) {
+		if (!NATIVE) return;
+		for (const provider of providers) {
+			if (!provider || provider.servedStale || provider.status !== "ok") continue;
+			const id = provider.id;
+			const account = JSON.stringify([provider.account?.ref, provider.account?.id, provider.plan]);
+			function observe(metric, identity, low) {
+				const key = id + "/" + metric;
+				const previous = alertBaselines.get(key);
+				alertBaselines.set(key, { account, identity, low });
+				if (previous && previous.account === account && previous.identity === identity && previous.low !== low) {
+					nativePost({ type: "quota-alert", provider: id, kind: metric + (low ? "-low" : "-ok") });
+				}
+			}
+			const balance = provider.balance;
+			if (!provider.meta?.balanceTransient && numberOf(balance?.amount) !== null) {
+				observe("balance", balance.currency, balanceTone(balance) !== "");
+			}
+			const windows = Array.isArray(provider.windows) ? provider.windows : [];
+			if (windows.length && windows.every((entry) => numberOf(entry?.percent) !== null)) {
+				observe("quota", JSON.stringify(windows.map((entry) => entry.key).sort()),
+					windows.some((entry) => entry.status === "exceeded" || numberOf(entry.percent) >= 90));
+			}
+		}
+	}
+
 	function refreshUsage(options) {
 		const settings = options || {};
 		const force = Boolean(settings.force);
@@ -2400,6 +2431,7 @@
 				state.unauthorized = false;
 				state.lastFetch = Date.now();
 				noteAutoRedeemUse(usage);
+				noteQuotaTransitions(providers);
 				renderUsage();
 			} catch (error) {
 				state.fetchError = error;
@@ -2586,7 +2618,7 @@
 		selectValue(CACHE_SELECT, config.cacheMs);
 		// A reset card that expires is simply lost, so spending it is on unless
 		// the settings say otherwise; an unknown lead falls back to the default.
-		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse !== false;
+		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse === true;
 		AUTO_REDEEM_BEFORE.value = AUTO_REDEEM_VALUES.indexOf(config.glmResetAutoUseBefore) >= 0 ? config.glmResetAutoUseBefore : "5m";
 		syncAutoRedeemControls();
 		SHOW_BALANCES.checked = config.showBalances !== false;
@@ -2641,7 +2673,8 @@
 
 	function credentialNoteText(status) {
 		if (!status.configured) return t("credentials.missing");
-		if (status.source === "override") return t("credentials.saved");
+		if (status.source === "override") return t("credentials.legacy");
+		if (status.source === "keychain") return t("credentials.saved");
 		return t("credentials.fromEnv", { ref: status.ref || "" });
 	}
 
@@ -2761,6 +2794,7 @@
 			input.value = "";
 			if (state.settings && payload && payload.credentials) {
 				state.settings.credentials = payload.credentials;
+				alertBaselines.clear();
 			}
 			const status = credentialStatus(field.provider);
 			// The row may have been rebuilt by a settings save while the request
@@ -2987,6 +3021,7 @@
 		try {
 			const payload = await api("/api/settings", { method: "POST", body: patch });
 			state.settings = payload;
+			alertBaselines.clear();
 			state.config = payload && payload.config ? payload.config : state.config;
 			setLanguage(resolveLang(state.config.locale));
 			buildSelects();

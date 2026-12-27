@@ -159,6 +159,7 @@
 		try {
 			const payload = await api("/api/settings", { method: "POST", body: patch });
 			state.settings = payload;
+			alertBaselines.clear();
 			state.config = payload && payload.config ? payload.config : state.config;
 			setLanguage(resolveLang(state.config.locale));
 			buildSelects();

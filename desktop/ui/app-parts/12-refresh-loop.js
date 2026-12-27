@@ -1,3 +1,32 @@
+	// In-memory baseline only. A first observation, a cached response or a
+	// missing window must never produce an alert. Native owns consent and copy.
+	const alertBaselines = new Map();
+	function noteQuotaTransitions(providers) {
+		if (!NATIVE) return;
+		for (const provider of providers) {
+			if (!provider || provider.servedStale || provider.status !== "ok") continue;
+			const id = provider.id;
+			const account = JSON.stringify([provider.account?.ref, provider.account?.id, provider.plan]);
+			function observe(metric, identity, low) {
+				const key = id + "/" + metric;
+				const previous = alertBaselines.get(key);
+				alertBaselines.set(key, { account, identity, low });
+				if (previous && previous.account === account && previous.identity === identity && previous.low !== low) {
+					nativePost({ type: "quota-alert", provider: id, kind: metric + (low ? "-low" : "-ok") });
+				}
+			}
+			const balance = provider.balance;
+			if (!provider.meta?.balanceTransient && numberOf(balance?.amount) !== null) {
+				observe("balance", balance.currency, balanceTone(balance) !== "");
+			}
+			const windows = Array.isArray(provider.windows) ? provider.windows : [];
+			if (windows.length && windows.every((entry) => numberOf(entry?.percent) !== null)) {
+				observe("quota", JSON.stringify(windows.map((entry) => entry.key).sort()),
+					windows.some((entry) => entry.status === "exceeded" || numberOf(entry.percent) >= 90));
+			}
+		}
+	}
+
 	function refreshUsage(options) {
 		const settings = options || {};
 		const force = Boolean(settings.force);
@@ -46,6 +75,7 @@
 				state.unauthorized = false;
 				state.lastFetch = Date.now();
 				noteAutoRedeemUse(usage);
+				noteQuotaTransitions(providers);
 				renderUsage();
 			} catch (error) {
 				state.fetchError = error;

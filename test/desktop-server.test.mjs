@@ -96,7 +96,13 @@ function request(port, path, options = {}) {
 
 async function startServer(t, overrides = {}) {
 	const home = tempHome();
+	const items = new Map();
 	const instance = createDesktopServer({
+		keychain(operation, account, credentials) {
+			if (operation === "read") return structuredClone(items.get(account));
+			if (operation === "remove") return items.delete(account);
+			items.set(account, structuredClone(credentials));
+		},
 		home,
 		env: {},
 		version: "9.9.9-test",
@@ -109,7 +115,7 @@ async function startServer(t, overrides = {}) {
 		await instance.stop();
 		rmSync(home, { recursive: true, force: true });
 	});
-	return { home, instance, port };
+	return { home, instance, port, items };
 }
 
 test("health, UI, and unknown API routes respond over loopback", async (t) => {
@@ -405,7 +411,7 @@ test("a reset card the schedule already used shows on the GLM card after the inv
 		resetCards: {
 			fiveHour: [],
 			week: [],
-			auto: { enabled: true, before: "5m", next: null, used: { count: 1, last: { at: usedAt, kind: "week" } }, error: null }
+			auto: { enabled: false, before: "5m", next: null, used: { count: 1, last: { at: usedAt, kind: "week" } }, error: null }
 		}
 	});
 	// Only the GLM card gains the segment; the other providers answer as they were read.
@@ -413,8 +419,8 @@ test("a reset card the schedule already used shows on the GLM card after the inv
 	assert.equal(instance.collector.stats().find((entry) => entry.id === "glm").hasValue, true);
 });
 
-test("the credential route saves a key to desktop.json and never returns it", async (t) => {
-	const { home, port } = await startServer(t);
+test("the credential route saves a key to Keychain and never returns it", async (t) => {
+	const { home, port, items } = await startServer(t);
 	const secret = "sk-live-very-secret";
 	const headers = { "x-dsh-desktop": "1", origin: "http://127.0.0.1:" + port };
 
@@ -442,18 +448,20 @@ test("the credential route saves a key to desktop.json and never returns it", as
 	assert.deepEqual(saved.json.credentials["opencode-go"], {
 		ref: "OPENCODE_GO_API_KEY",
 		configured: true,
-		source: "override"
+		source: "keychain"
 	});
 	assert.equal(JSON.stringify(saved.json).includes(secret), false);
 
 	const file = desktopConfigPath({ home, env: {} });
 	const stored = JSON.parse(readFileSync(file, "utf8"));
-	assert.equal(stored.credentials.OPENCODE_GO_API_KEY, secret);
+	assert.deepEqual(stored.credentials, {});
+	assert.equal(items.get(stored.keychainId).OPENCODE_GO_API_KEY, secret);
+	assert.ok(!JSON.stringify(stored).includes(secret));
 	assert.equal(statSync(file).mode & 0o777, 0o600);
 
 	const settings = await request(port, "/api/settings");
 	assert.equal(settings.json.config.credentialOverrideCount, 1);
-	assert.equal(settings.json.credentials["opencode-go"].source, "override");
+	assert.equal(settings.json.credentials["opencode-go"].source, "keychain");
 	assert.equal(JSON.stringify(settings.json).includes(secret), false);
 
 	// Saving ordinary settings must not drop the key.
@@ -464,7 +472,9 @@ test("the credential route saves a key to desktop.json and never returns it", as
 	});
 	assert.equal(patched.status, 200);
 	assert.equal(patched.json.config.credentialOverrideCount, 1);
-	assert.equal(JSON.parse(readFileSync(file, "utf8")).credentials.OPENCODE_GO_API_KEY, secret);
+	assert.ok(!readFileSync(file, "utf8").includes(secret));
+	assert.equal(items.get(stored.keychainId).OPENCODE_GO_API_KEY, secret);
+	assert.equal(patched.json.config.keychainId, undefined);
 
 	const cleared = await request(port, "/api/credentials", {
 		method: "POST",
@@ -472,6 +482,7 @@ test("the credential route saves a key to desktop.json and never returns it", as
 		body: { provider: "opencode-go", value: "" }
 	});
 	assert.equal(cleared.status, 200);
+	assert.deepEqual(items.get(stored.keychainId), {});
 	assert.equal(cleared.json.credentials["opencode-go"].configured, false);
 	assert.equal(Object.hasOwn(JSON.parse(readFileSync(file, "utf8")).credentials, "OPENCODE_GO_API_KEY"), false);
 });
@@ -479,7 +490,7 @@ test("the credential route saves a key to desktop.json and never returns it", as
 test("the credential route knows Kimi Code and MiniMax, and a row reports the key the card reads", async (t) => {
 	// Only the China plan's MiniMax name is in the environment: the row must
 	// not say "missing" while the card reads through that name.
-	const { home, port } = await startServer(t, { env: { MINIMAX_CN_API_KEY: "env-cn-secret" } });
+	const { home, port, items } = await startServer(t, { env: { MINIMAX_CN_API_KEY: "env-cn-secret" } });
 	const headers = { "x-dsh-desktop": "1", origin: "http://127.0.0.1:" + port };
 
 	const before = await request(port, "/api/settings");
@@ -493,9 +504,9 @@ test("the credential route knows Kimi Code and MiniMax, and a row reports the ke
 		body: { provider: "kimi", value: " sk-kimi-secret " }
 	});
 	assert.equal(saved.status, 200);
-	assert.deepEqual(saved.json.credentials.kimi, { ref: "KIMI_API_KEY", configured: true, source: "override" });
+	assert.deepEqual(saved.json.credentials.kimi, { ref: "KIMI_API_KEY", configured: true, source: "keychain" });
 	assert.equal(JSON.stringify(saved.json).includes("sk-kimi-secret"), false, "the value never travels back");
-	assert.equal(JSON.parse(readFileSync(desktopConfigPath({ home, env: {} }), "utf8")).credentials.KIMI_API_KEY, "sk-kimi-secret");
+	assert.equal(items.get(JSON.parse(readFileSync(desktopConfigPath({ home, env: {} }), "utf8")).keychainId).KIMI_API_KEY, "sk-kimi-secret");
 
 	// A key saved for MiniMax lands under the configured name, and outranks the
 	// one the environment carries under the other name.
@@ -505,7 +516,7 @@ test("the credential route knows Kimi Code and MiniMax, and a row reports the ke
 		body: { provider: "minimax", value: "sk-minimax-secret" }
 	});
 	assert.equal(minimax.status, 200);
-	assert.deepEqual(minimax.json.credentials.minimax, { ref: "MINIMAX_API_KEY", configured: true, source: "override" });
+	assert.deepEqual(minimax.json.credentials.minimax, { ref: "MINIMAX_API_KEY", configured: true, source: "keychain" });
 
 	const cleared = await request(port, "/api/credentials", {
 		method: "POST",
@@ -875,4 +886,59 @@ test("the server starts when it is launched through a symlinked path", { timeout
 	child.kill("SIGTERM");
 	const code = await exited;
 	if (process.platform !== "win32") assert.equal(code, 0, "a clean shutdown");
+});
+
+test("Keychain migration verifies the complete legacy set, never downgrades on failure", async (t) => {
+	const { home, port, items } = await startServer(t);
+	const file = desktopConfigPath({ home, env: {} });
+	writeFileSync(file, JSON.stringify({ credentials: { KIMI_API_KEY: "legacy" } }));
+	const save = (provider, value) => request(port, "/api/credentials", {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body: { provider, value }
+	});
+	const migrated = await save("deepseek", "fresh");
+	assert.equal(migrated.status, 200);
+	const stored = JSON.parse(readFileSync(file, "utf8"));
+	assert.deepEqual(stored.credentials, {});
+	assert.deepEqual(items.get(stored.keychainId), { KIMI_API_KEY: "legacy", DEEPSEEK_API_KEY: "fresh" });
+	assert.equal(migrated.json.credentials.kimi.source, "keychain");
+	items.delete(stored.keychainId);
+	const failed = await save("deepseek", "sensitive");
+	assert.equal(failed.status, 500);
+	assert.ok(!failed.body.includes("sensitive"));
+	assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), stored);
+});
+
+test("Keychain migration rolls back a failed readback without exposing values", async (t) => {
+	const operations = [];
+	const { home, port } = await startServer(t, { keychain(op) {
+		operations.push(op);
+		if (op === "read") throw new Error("sensitive");
+	} });
+	const file = desktopConfigPath({ home, env: {} });
+	const previous = JSON.stringify({ credentials: { KIMI_API_KEY: "legacy" } });
+	writeFileSync(file, previous);
+	const failed = await request(port, "/api/credentials", {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body: { provider: "deepseek", value: "sensitive" }
+	});
+	assert.equal(failed.status, 500);
+	assert.ok(!failed.body.includes("sensitive"));
+	assert.deepEqual(operations, ["create", "read", "remove"]);
+	assert.equal(readFileSync(file, "utf8"), previous);
+});
+
+test("a fresh server reads saved keys from Keychain and refuses fallback when locked", async (t) => {
+	const { home, port, items } = await startServer(t, { env: { KIMI_API_KEY: "env-fallback" } });
+	const id = "325a53a1-48b4-40ed-9b6b-94bb79a30f1e";
+	const file = desktopConfigPath({ home, env: {} });
+	writeFileSync(file, JSON.stringify({ keychainId: id }));
+	const locked = await request(port, "/api/settings");
+	assert.equal(locked.status, 503);
+	assert.equal(locked.json.error, "keychain-unavailable");
+	assert.ok(!locked.body.includes("env-fallback"));
+	items.set(id, { KIMI_API_KEY: "from-vault" });
+	const restored = await request(port, "/api/settings");
+	assert.equal(restored.status, 200);
+	assert.equal(restored.json.credentials.kimi.source, "keychain");
+	assert.ok(!restored.body.includes("from-vault"));
+	assert.ok(!restored.body.includes(id));
 });

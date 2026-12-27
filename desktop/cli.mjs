@@ -43,7 +43,7 @@ const HELP = [
 	"",
 	"The app lives in ~/Applications, floats above the desktop (or normal windows),",
 	"and starts at login through a per-user LaunchAgent. Provider credentials are",
-	"read from ~/.dsh-provider-usage/desktop.json or the environment; this CLI never prints them."
+	"read from macOS Keychain, legacy desktop.json or the environment; this CLI never prints them."
 ].join("\n");
 
 /** Flags that may take their value from the following argument. */

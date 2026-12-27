@@ -460,7 +460,7 @@ test("credential rows save and clear a key without rendering its value", async (
 				return ok({
 					credentials: {
 						...statuses,
-						[body.provider]: { ...statuses[body.provider], configured: saved, source: saved ? "override" : null },
+						[body.provider]: { ...statuses[body.provider], configured: saved, source: saved ? "keychain" : null },
 					},
 				});
 			}
@@ -498,7 +498,7 @@ test("credential rows save and clear a key without rendering its value", async (
 	assert.equal(post.headers["X-DSH-Desktop"], "1");
 	assert.deepEqual(JSON.parse(post.body), { provider: "opencode-go", value: secret });
 	assert.equal(input.value, "");
-	assert.equal(note.textContent, "Saved in desktop.json.");
+	assert.equal(note.textContent, "Saved in macOS Keychain.");
 	assert.equal(row.children[2].textContent.includes(secret), false);
 
 	await clear.dispatch("click");
@@ -702,7 +702,7 @@ test("the settings carry the reset-card switch and its lead", async () => {
 		respond: (call) => (call.path === "/api/settings"
 			? settingsPayload(call.method === "POST"
 				? { glmResetAutoUse: false, glmResetAutoUseBefore: "1h" }
-				: { glmResetAutoUseBefore: "6h" })
+				: { glmResetAutoUse: true, glmResetAutoUseBefore: "6h" })
 			: defaultRespond(call)),
 	});
 	await settle();
@@ -711,7 +711,7 @@ test("the settings carry the reset-card switch and its lead", async () => {
 	assert.equal(toggle.tagName, "INPUT", "the markup carries the switch");
 	assert.equal(before.tagName, "SELECT", "the markup carries the lead select");
 	assert.match(INDEX_SOURCE, /<legend data-i18n="settings\.resetCards">/);
-	assert.equal(toggle.checked, true, "spending cards before they expire is on unless turned off");
+	assert.equal(toggle.checked, true, "a saved opt-in is remembered");
 	assert.equal(before.value, "6h", "the saved lead is selected");
 	assert.deepEqual(before.options.map((option) => option.value), ["5m", "1h", "6h", "24h", "72h"]);
 	assert.deepEqual(before.options.map((option) => option.textContent), ["5 minutes", "1 hour", "6 hours", "24 hours", "3 days"]);
@@ -749,12 +749,12 @@ test("the settings carry the reset-card switch and its lead", async () => {
 		respond: (call) => (call.path === "/api/settings" ? settingsPayload({ glmResetAutoUseBefore: "9d" }) : defaultRespond(call)),
 	});
 	await settle();
-	assert.equal(legacy.elements.get("auto-redeem-toggle").checked, true, "a config without the switch keeps it on");
+	assert.equal(legacy.elements.get("auto-redeem-toggle").checked, false, "a config without the switch keeps it off");
 	assert.equal(legacy.elements.get("auto-redeem-before").value, "5m", "an unknown lead falls back to the default");
 	await legacy.elements.get("settings-form").dispatch("submit");
 	await settle();
 	const saved = JSON.parse(legacy.fetchCalls.find((call) => call.method === "POST").body);
-	assert.equal(saved.glmResetAutoUse, true);
+	assert.equal(saved.glmResetAutoUse, false);
 	assert.equal(saved.glmResetAutoUseBefore, "5m");
 
 	// A turned-off switch is remembered; the Chinese labels read as durations.
@@ -2059,4 +2059,42 @@ test("desktop tooltip keeps its pin across hover and focus and transfers ownersh
 	setTipText(b, "");
 	assert.equal(b["aria-expanded"], "false");
 	assert.equal(tip.style.display, "none");
+});
+
+test("native alerts only send fixed events on fresh threshold crossings and recovery", async () => {
+	const provider = {
+		id: "opencode-go", status: "ok", account: { id: "privateAccount" },
+		balance: { currency: "USD", amount: 10 },
+		windows: [{ key: "weekly", percent: 89, status: "ok" }]
+	};
+	const harness = createHarness({
+		native: true, token: "abc",
+		respond: (call) => call.path.startsWith("/api/usage")
+			? ok({ ...usagePayload(), providers: [structuredClone(provider)] }) : defaultRespond(call)
+	});
+	await settle();
+	const alerts = () => harness.posted.filter((m) => m.type === "quota-alert");
+	assert.equal(alerts().length, 0);
+	provider.balance.amount = 5;
+	provider.windows[0].percent = 90;
+	provider.servedStale = true;
+	await harness.window.dshRefresh(true);
+	assert.equal(alerts().length, 0);
+	provider.servedStale = false;
+	await harness.window.dshRefresh(true);
+	await harness.window.dshRefresh(true);
+	assert.deepEqual(alerts().map((m) => m.kind), ["balance-low", "quota-low"]);
+	provider.balance.amount = 6;
+	provider.windows[0].percent = 0;
+	await harness.window.dshRefresh(true);
+	assert.deepEqual(alerts().map((m) => m.kind), ["balance-low", "quota-low", "balance-ok", "quota-ok"]);
+	provider.account.id = "differentAccount";
+	provider.balance.amount = 1;
+	provider.windows[0].percent = 100;
+	await harness.window.dshRefresh(true);
+	assert.equal(alerts().length, 4);
+	for (const alert of alerts()) {
+		assert.deepEqual(Object.keys(alert).sort(), ["kind", "provider", "type"]);
+		assert.equal(alert.provider, "opencode-go");
+	}
 });

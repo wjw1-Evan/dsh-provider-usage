@@ -50,3 +50,5 @@ import "./host-defects.test.mjs";
 import "./client-defects.test.mjs";
 import "./client-design.test.mjs";
 import "./run-registration.test.mjs";
+import "./windows.test.mjs";
+import "./providers-accounts.test.mjs";

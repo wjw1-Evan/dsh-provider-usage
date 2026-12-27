@@ -325,7 +325,7 @@ export function buildDesktopApp(options = {}) {
 
 	// Server, UI, and desktop helper modules.
 	copyFile(join(root, "desktop", "server.mjs"), join(resourceDir, "desktop", "server.mjs"));
-	for (const name of ["atomic-write.mjs", "config.mjs", "credentials.mjs", "launch-agent.mjs", "paths.mjs", "runtime.mjs", "usage.mjs", "update.mjs", "update-runner.mjs"]) {
+	for (const name of ["atomic-write.mjs", "config.mjs", "credentials.mjs", "keychain.mjs", "launch-agent.mjs", "paths.mjs", "runtime.mjs", "usage.mjs", "update.mjs", "update-runner.mjs"]) {
 		copyFile(join(root, "desktop", "lib", name), join(resourceDir, "desktop", "lib", name));
 	}
 	for (const name of ["index.html", "app.js", "style.css"]) {
@@ -342,7 +342,7 @@ export function buildDesktopApp(options = {}) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });
-	for (const name of ["catalog.js", "common.js", "dual-host.js", "registry.js", "deepseek.js", "opencode-go.js", "command-code.js", "glm.js", "kimi.js", "minimax.js"]) {
+	for (const name of ["accounts.js", "codex-snapshot.js", "claude-snapshot.js", "catalog.js", "common.js", "dual-host.js", "registry.js", "deepseek.js", "opencode-go.js", "command-code.js", "glm.js", "kimi.js", "minimax.js"]) {
 		copyFile(join(root, "lib", "providers", name), join(resourceDir, "lib", "providers", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers", "glm"), { recursive: true });
@@ -356,6 +356,12 @@ export function buildDesktopApp(options = {}) {
 	copyFile(join(root, "package.json"), join(resourceDir, "package.json"));
 
 	const arch = process.arch === "arm64" ? "arm64" : "x86_64";
+	// Keep the helper independent of UI code so a UI-only update need not
+	// change the binary that owns the Keychain item.
+	const helper = join(macosDir, "DSHQuotaKeychain");
+	run("xcrun", ["swiftc", "-O", "-swift-version", "5", "-target", arch + "-apple-macos12.0",
+		"-framework", "Security", "-o", helper, join(root, "desktop", "macos", "Keychain.swift")]);
+	run("codesign", ["--force", "--sign", "-", "--timestamp=none", helper]);
 	const compileArgs = [
 		"swiftc",
 		"-O",

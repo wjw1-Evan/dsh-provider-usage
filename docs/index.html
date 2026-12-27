@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH Quota · AI 编程用量与余额</title>
+<meta name="description" content="在 DeepSeek Harness 侧边栏查看 DeepSeek 余额与 AI 编程套餐额度、重置时间和历史趋势。DSH sidebar for AI coding quotas.">
+<link rel="icon" href="icon-180.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f2;color:#132d2b;font:16px/1.65 system-ui,sans-serif}main,nav,footer{width:min(1120px,91%);margin:auto}nav,footer,.brand,.install,.tabs{display:flex;align-items:center;gap:20px;flex-wrap:wrap}nav,footer{padding:24px 0}nav{border-bottom:1px solid #d6dfd8}.brand{margin-right:auto;gap:10px;font-weight:780;font-size:20px}.brand img{border-radius:11px}a{color:inherit;text-underline-offset:5px}button{cursor:pointer;border:none;background:transparent;color:inherit;font:inherit;padding:5px 10px;border-radius:8px}button:hover,button[aria-pressed=true]{background:#dcece4;color:#005542}section{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:6%;padding:64px 0}small{font-weight:650;color:#08765a;letter-spacing:.07em}h1{font-size:clamp(38px,4.7vw,68px);line-height:1.13;letter-spacing:-.05em;margin:22px 0}p{color:#48635e;font-size:18px}h2{font-size:30px;margin:12px 0}figure{margin:0;background:linear-gradient(145deg,#b7e5cd,#c8dff7);padding:24px 12px 0;border-radius:28px;overflow:hidden;text-align:center}.screen{height:485px;overflow:auto;scrollbar-width:thin}.screen img{width:min(95%,330px);display:block;margin:auto;border-radius:14px;box-shadow:0 12px 45px #143b4433}.screen img.wide{width:100%;margin-top:20%}.tabs{gap:4px;margin:26px 0 10px;font-size:14px}.install{background:#122f30;color:white;padding:13px;border-radius:13px;gap:8px;flex-wrap:nowrap}.install code{font-size:14px;overflow-wrap:anywhere;flex:1}.install button{background:#bcf4cd;color:#10352e;white-space:nowrap}aside{font-size:14px;margin-top:12px}article{border-block:1px solid #d6dfd8;padding:36px 0}article p{max-width:820px}footer{font-size:14px}figure button{font-size:14px;margin-bottom:16px}button:focus-visible,a:focus-visible{outline:3px solid #228365}
+@media(max-width:800px){section{display:block;padding:36px 0}figure{margin-top:32px}.screen{height:395px}.screen img.wide{margin-top:6%}nav{gap:10px;font-size:14px}.brand{font-size:17px}.tabs{gap:0}button{padding:6px 8px}footer{gap:12px}}
+</style>
+<nav><span class="brand"><img src="icon-180.png" width="36" height="36" alt="">DSH Quota</span><a href="https://github.com/wjw1-Evan/dsh-provider-usage">GitHub</a><button id="lang">English</button></nav>
+<main>
+<section>
+<div>
+<small>DEEPSEEK HARNESS &nbsp; / &nbsp; MIT</small>
+<h1 data-en="Your AI quotas, side by side.">余额还有多少？<br>额度何时恢复？</h1>
+<p data-en="Track balances, usage and reset times in your DSH sidebar. Keep working without opening a stack of billing tabs.">在 DSH 侧边栏查看余额、用量和重置时间。写代码时，无需逐个打开服务商后台。</p>
+<div class="tabs"><button data-en="DSH Desktop">DSH 桌面</button><button>DSH Web</button><button>macOS</button><button>Windows β</button></div>
+<div class="install"><code id="cmd"></code><button id="copy" data-en="Copy">复制</button></div>
+<aside id="hint"></aside>
+</div>
+<figure><button data-en="Sidebar">侧边栏</button><button data-en="Mac panel">Mac 面板</button><button data-en="Settings">设置</button>
+<div class="screen" tabindex="0"><img id="shot" src="widget.png" alt="DSH Quota"></div></figure>
+</section>
+<article>
+<small data-en="SUPPORTED SERVICES">支持的服务</small>
+<h2>DeepSeek · OpenCode GO · Command Code<br>GLM · Kimi · MiniMax</h2>
+<p data-en="In DSH, add named OpenRouter and DeepSeek accounts or enable a local Codex or Claude Code usage snapshot. The standalone panels cover the six core services above.">DSH 还可添加 OpenRouter 和 DeepSeek 命名账号，或选择读取 Codex 或 Claude Code 本地额度快照。独立桌面面板支持上面的六家服务。</p>
+<p data-en="Opt in to daily history and browser alerts. Export 30 days of local snapshots as CSV or JSON.">按需开启每日历史和浏览器提醒。最近 30 天的本地快照可导出为 CSV 或 JSON。</p>
+</article>
+</main>
+<footer><a id="guide" href="https://github.com/wjw1-Evan/dsh-provider-usage/blob/main/README.zh.md" data-en="Setup">配置指南</a><a href="https://github.com/wjw1-Evan/dsh-provider-usage/blob/main/PRIVACY.md" data-en="Privacy">隐私说明</a><a href="https://github.com/wjw1-Evan/dsh-provider-usage/releases" data-en="Releases">更新日志</a><a href="https://github.com/wjw1-Evan/dsh-provider-usage/issues" data-en="Feedback">反馈</a><a href="https://www.npmjs.com/package/dsh-multi-provider-usage">npm</a></footer>
+<script>
+const $=q=>document.querySelector(q), all=q=>[...document.querySelectorAll(q)];
+const platforms=all('.tabs button'), views=all('figure button');
+const pkg='dsh-multi-provider-usage';
+const commands=['desktop','web'].map(p=>'dsh plugin --profile '+p+' add '+pkg).concat(['npx '+pkg+' install','npx --package='+pkg+' dsh-quota-windows']);
+let current=0,en=location.search==='?lang=en'||(!location.search && !navigator.language.startsWith('zh'));
+function select(items,i){items.forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)))}
+function preview(i){
+ select(views,i);
+ $('#shot').src=['widget.png','desktop.png','settings.png'][i];
+ $('#shot').alt=views[i].textContent;
+ $('#shot').classList.toggle('wide',i===1);
+ $('.screen').scrollTop=0;
+}
+function choose(i){
+ current=i;select(platforms,i);$('#cmd').textContent=commands[i];
+ $('#hint').textContent='Node.js 22+ · '+(i<2?(en?'Restart DSH once after installing.':'安装后重启一次 DSH。'):i===2?(en?'Requires Xcode Command Line Tools.':'需要 Xcode 命令行工具。'):(en?'Read-only. Set provider environment variables first.':'只读面板，请先设置服务商环境变量。'));
+ preview(i===2?1:0);
+}
+function translate(){
+ document.documentElement.lang=en?'en':'zh-CN';
+ document.title=en?'DSH Quota · AI coding usage and balances':'DSH Quota · AI 编程用量与余额';
+ for(const el of all('[data-en]')){el.dataset.zh??=el.innerHTML;el.innerHTML=en?el.dataset.en:el.dataset.zh}
+ $('#lang').textContent=en?'简体中文':'English';
+ $('#guide').href='https://github.com/wjw1-Evan/dsh-provider-usage/blob/main/README'+(en?'':'.zh')+'.md';
+ choose(current);
+}
+platforms.forEach((b,i)=>b.onclick=()=>choose(i));
+views.forEach((b,i)=>b.onclick=()=>preview(i));
+$('#lang').onclick=()=>{en=!en;translate()};
+$('#copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(commands[current]);$('#copy').textContent=en?'Copied':'已复制'}
+ catch{const r=document.createRange();r.selectNodeContents($('#cmd'));getSelection().removeAllRanges();getSelection().addRange(r);$('#copy').textContent=en?'Select & copy':'请手动复制'}
+ setTimeout(()=>$('#copy').textContent=en?'Copy':'复制',1600);
+};
+translate();
+</script>
+</html>

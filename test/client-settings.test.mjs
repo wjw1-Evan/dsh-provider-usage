@@ -816,7 +816,7 @@ test("the GLM settings card offers the reset-card switch and its lead", () => {
 	assert.ok(label !== null, "the GLM card carries the reset-card switch");
 	assert.ok(select !== null, "the lead is chosen beside the switch");
 	assert.equal((tree.match(/"key":"glm-auto-redeem"/g) ?? []).length, 1, "only the GLM card gets the row");
-	assert.equal(label.props.children[0].props.checked, true, "spending cards before they expire is on by default");
+	assert.equal(label.props.children[0].props.checked, true, "an explicit choice is respected");
 	assert.equal(select.props.value, "5m", "five minutes is the default lead");
 	assert.deepEqual(select.props.children.map((option) => option.props.children), [
 		"glm.reset.lead.5m", "glm.reset.lead.1h", "glm.reset.lead.6h", "glm.reset.lead.24h", "glm.reset.lead.72h"
@@ -830,12 +830,12 @@ test("the GLM settings card offers the reset-card switch and its lead", () => {
 	assert.equal(react.peek(1).glmResetAutoUse, false, "the switch updates the form");
 
 	// A descriptor from an older host half carries neither field: the page
-	// still opens on the defaults instead of an unchecked switch.
+	// does not assume consent to spend cards.
 	const legacy = { ...descriptor };
 	delete legacy.glmResetAutoUse;
 	delete legacy.glmResetAutoUseBefore;
 	const fallback = glmAutoRedeemControls(render(legacy));
-	assert.equal(fallback.label.props.children[0].props.checked, true, "a legacy descriptor keeps the switch on");
+	assert.equal(fallback.label.props.children[0].props.checked, false, "an older host without consent defaults to off");
 	assert.equal(fallback.select.props.value, "5m", "a legacy descriptor keeps the default lead");
 
 	// A disabled GLM card has nothing to spend with.

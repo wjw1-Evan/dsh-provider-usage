@@ -1,0 +1,31 @@
+# DSH Quota · 隐私与授权 / Privacy
+
+## 中文
+
+- DSH 端通过宿主的凭据引用和支持的本地登录读取额度。使用哪个接口、地区、文件和环境变量见[凭据说明](docs/guide.zh.md#凭据)。请求会把适用的凭据交给对应服务商。请只使用可信的自定义地址。新增命名账号只读取 DSH 进程中明确设置的扩展变量，别名会出现在界面和导出中，避免使用个人信息。
+- 用量、套餐、重置时间和部分账号信息会由本机服务返回到 DSH 客户端。仅在受信任的 DSH 实例中使用。此版本没有新增分析上报。更新检查访问 npm，macOS 端支持启动时自动更新。
+- 浏览器历史和通知默认关闭。开启历史后，同源页面可访问浏览器本地存储中的每日余额、币种、最高用量百分比、日期和服务商标识。按标识归类，换账号沿用同一标识前请先在「显示与提醒」清除记录。导出文件需自行删除。停止记录后应手动清除旧数据。通知可能在锁屏显示。
+- GLM 自动用卡默认关闭，已保存的开关值会保留。使用重置卡会改变服务商账户状态，无法撤销。请在 DSH 和独立面板分别核对设置。
+- macOS 新保存密钥进入系统钥匙串。旧版 desktop.json 中的密钥会在下次保存密钥并回读验证后迁移。迁移前旧文件仍含密钥，旧备份需自行保护或清理。卸载时加 `--purge` 会删除本地设置和对应钥匙串条目。Windows 测试版从环境变量启用相应服务，不提供密钥编辑器。
+- Codex 在 `DSH_QUOTA_CODEX_LOCAL=1` 时读取 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）近期最多 8 个会话文件各末尾 256 KiB，在本地解析额度事件。Claude Code 使用下方状态栏命令。两者不上传会话正文，仅读取最近 24 小时内未重置的窗口，可能来自之前的登录。删除对应环境变量并重启 DSH 即可停用。
+
+## Claude Code
+
+如需启用，请运行 `npm install -g dsh-multi-provider-usage`，确保 Claude Code 能找到 `dsh-quota-claude`。将下方字段合并进个人 Claude Code 设置。已有状态栏时请保留原命令，按需将同一份标准输入另传给 `dsh-quota-claude --quiet`。启动 DSH 前设置 `DSH_QUOTA_CLAUDE_LOCAL=1`。Claude Code 需在状态栏输入中提供额度数据。
+
+Install the command with `npm install -g dsh-multi-provider-usage`. Merge this field into your [Claude Code status line settings](https://code.claude.com/docs/en/statusline) only if you want to use this status line. To keep an existing command, pipe a copy of the input to `dsh-quota-claude --quiet` instead. Set `DSH_QUOTA_CLAUDE_LOCAL=1` in the DSH environment and restart. Availability depends on Claude Code supplying rate limits.
+
+```json
+{ "statusLine": { "type": "command", "command": "dsh-quota-claude" } }
+```
+
+命令只保存时间戳、百分比和重置时间。停用后可移除状态栏命令并删除快照。The command stores only the timestamp, percentages and resets in `~/.dsh-provider-usage/claude-quota.json` (base directory overridable with `DSH_PROVIDER_USAGE_HOME`). Remove the command and delete the snapshot to stop recording.
+
+## English
+
+- [Credential sources and endpoints](docs/guide.md#credentials) include DSH credential references and supported local sign-ins. Corresponding providers receive authentication when queried. Trust custom endpoints before use. Named accounts use explicit environment variables. Keep aliases non-sensitive as they appear in the UI and exports.
+- Use trusted DSH hosts only. Clients can see quotas, plans, resets and some account information. No new analytics reporting is added. Update checks contact npm. The Mac app can auto-update on launch.
+- Browser history and notifications are opt-in. Same-origin pages can access local daily balances, currency, peak window percentage, date and provider ID. Use Clear History before reusing an ID for another account. Turning recording off does not erase stored rows. Delete exports separately. Alerts may appear on the lock screen.
+- GLM auto-use is off by default. Existing stored values persist. Review both app and plugin settings. Redeeming a card changes the account irreversibly.
+- New Mac credential saves use Keychain. Existing plaintext credentials migrate on the next verified credential save. Protect any old copies and backups. Uninstall with `--purge` removes settings and the associated item. Windows enables providers via environment variables without a credential editor.
+- With `DSH_QUOTA_CODEX_LOCAL=1`, the local reader inspects the last 256 KiB of up to eight recent files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Neither snapshot integration transmits conversation text. Windows that have reset and snapshots older than 24 hours are excluded. Results may belong to a prior login. Unset the variables and restart DSH to disable the readers.

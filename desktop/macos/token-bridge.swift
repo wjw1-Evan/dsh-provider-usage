@@ -17,6 +17,10 @@ extension AppDelegate {
 			return
 		}
 		switch type {
+		case "quota-alert":
+			if let provider = body["provider"] as? String, let kind = body["kind"] as? String {
+				deliverQuotaAlert(provider, kind)
+			}
 		case "resize":
 			if let number = body["height"] as? NSNumber {
 				logLine("resize requested: \(number.doubleValue)")

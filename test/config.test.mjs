@@ -72,9 +72,10 @@ test("normalizers are closed sets with documented defaults", () => {
 	assert.deepEqual([...host.GLM_RESET_AUTO_USE_LEADS], ["5m", "1h", "6h", "24h", "72h"]);
 });
 
-test("the reset-card switch is on by default and its lead is five minutes", () => {
+test("the reset-card switch is off by default and its lead is five minutes", () => {
 	const resolved = host.Config({});
-	assert.equal(unwrap(resolved.glmResetAutoUse), true);
+	assert.equal(unwrap(resolved.glmResetAutoUse), false);
+	assert.equal(unwrap(host.Config({ glmResetAutoUse: true }).glmResetAutoUse), true);
 	assert.equal(unwrap(resolved.glmResetAutoUseBefore), "5m");
 	// The schema itself refuses a lead outside the set, before the normalizer.
 	assert.throws(() => host.Config({ glmResetAutoUseBefore: "bogus" }), /expected "5m" \| "1h" \| "6h" \| "24h" \| "72h"/);

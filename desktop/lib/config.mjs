@@ -3,8 +3,7 @@
  * Desktop settings: a small, explicit schema stored in
  * ~/.dsh-provider-usage/desktop.json.
  *
- * The file holds the panel's settings plus any provider keys entered in
- * Settings; the HTTP API never returns a credential value.
+ * The file holds the panel's settings, a Keychain reference and legacy keys; the HTTP API never returns a credential value.
  *
  * Where a credential may go is closed by default: a provider reads its key
  * from one of its own variable names (or a name with the vendor's prefix),
@@ -71,9 +70,8 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	glmApiKeyEnv: "ZAI_API_KEY",
 	glmBaseUrl: "",
 	glmRegion: "auto",
-	// Spend a reset card before it expires. On by default: a card that expires
-	// is simply lost, and using one cannot be undone.
-	glmResetAutoUse: true,
+	// Spending a reset card cannot be undone. Require a saved opt-in.
+	glmResetAutoUse: false,
 	glmResetAutoUseBefore: GLM_AUTO_REDEEM_DEFAULT_BEFORE,
 	// Kimi Code
 	kimiEnabled: true,
@@ -96,7 +94,8 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	locale: "auto",
 	panelMode: "floating",
 	showBalances: true,
-	// Keys entered in Settings; never returned by /api/settings.
+	// Legacy keys and the Keychain reference are private to the server.
+	keychainId: "",
 	credentials: {}
 });
 
@@ -467,6 +466,8 @@ export function normalizeDesktopConfig(raw) {
 		locale: ["auto", "zh", "en"].includes(locale) ? locale : defaults.locale,
 		panelMode: panelMode === "desktop" ? "desktop" : "floating",
 		showBalances: typeof input.showBalances === "boolean" ? input.showBalances : defaults.showBalances,
+		keychainId: typeof input.keychainId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.keychainId)
+			? input.keychainId : "",
 		credentials: normalizeCredentials(input.credentials)
 	};
 }
@@ -582,7 +583,7 @@ export function applyDesktopSettings(current, patch) {
 
 /** The settings object that is safe to return to the browser. */
 export function publicDesktopConfig(config) {
-	const { credentials, ...rest } = config;
+	const { credentials, keychainId, ...rest } = config;
 	return {
 		...rest,
 		credentialOverrideCount: Object.keys(credentials).length

@@ -199,3 +199,45 @@ test("a tiny non-zero window renders a sliver and a <0.1% label", () => {
 	assert.equal((json.match(/"minWidth":"2px"/g) ?? []).length, 2, "each non-zero fill keeps a visible sliver");
 	assert.match(json, /"width":"0%"/, "a 0% window still gets an empty track");
 });
+
+test("onboarding hides only missing credentials and retains actionable failures or partial balances", () => {
+	const missing = { id: "kimi", status: "error", code: "no-credential", error: "no key" };
+	const setup = renderWidgetData({ providers: [missing] }, key => key);
+	assert.equal(findClassName(setup, "dpu-add").props.children, "view.start");
+	assert.equal(findClassName(setup, "dpu-provider"), null);
+
+	const mixed = renderWidgetData({ providers: [
+		missing,
+		{ ...missing, id: "glm", code: "unauthorized", error: "expired" },
+		{ ...missing, id: "opencode-go", balance: { amount: 10, currency: "USD" } },
+		{ ...missing, id: "command-code", fallback: { reason: "read-failed" } },
+		{ id: "openrouter:TEST", name: "OpenRouter · TEST", status: "ok", meta: { balanceOnly: true },
+			balance: { amount: 5, currency: "USD" }, windows: [] }
+	] }, key => key);
+	const cards = findClassName(mixed, "dpu-providers").props.children;
+	assert.deepEqual(cards.map(card => card.key), ["glm", "opencode-go", "command-code", "openrouter:TEST"]);
+	assert.equal(findClassName(mixed, "dpu-add").props.children, "view.add");
+	assert.match(JSON.stringify(cards.at(-1)), /view.balance/);
+	assert.doesNotMatch(JSON.stringify(cards.at(-1)), /widget.noData/);
+});
+
+test("compact headers expand independently, and usage priority preserves the host order when off", () => {
+	const row = (id, percent) => ({ id, name: id, status: "ok", windows: [{ key: "monthly", percent }] });
+	const data = { providers: [row("kimi", 91), row("glm", 45)], providerOrder: ["glm", "kimi"] };
+	const { Widget } = loadExports();
+	const render = () => { react.rewind(); return Widget({ t: key => key, wide: true }); };
+	react.reset();
+	react.seed(0, data);
+	const first = render();
+	assert.equal(findClassName(first, "dpu-providers").props.children[0].key, "glm");
+	findClassName(first, "dpu-mode").props.children[0].props.onClick();
+	const compact = render();
+	assert.equal(findClassName(compact, "dpu-provider-body"), null);
+	findClassName(compact, "dpu-provider-head").props.onClick();
+	const opened = findClassName(render(), "dpu-providers").props.children;
+	assert.ok(findClassName(opened[0], "dpu-provider-body"));
+	assert.equal(findClassName(opened[1], "dpu-provider-body"), null);
+	findClassName(compact, "dpu-options").props.children[2].props.children[0].props.onChange();
+	assert.equal(findClassName(render(), "dpu-providers").props.children[0].key, "kimi");
+	assert.deepEqual(data.providerOrder, ["glm", "kimi"]);
+});

@@ -20,6 +20,8 @@ import {
 	firstProviderRows,
 	firstProviderTokenLine,
 	findRetryControl,
+	findClassName,
+	findType,
 } from "./support/client-runtime.mjs";
 
 test("a failed read keeps the last document under the cached badge until the host answers again", async () => {
@@ -467,3 +469,95 @@ test("a slow overlapping poll cannot overwrite a newer snapshot", async () => {
 	}
 });
 
+
+test("daily snapshots and alerts require consent and ignore stale answers and local snapshots", async () => {
+	const engine = createHookEngine();
+	const { Widget } = loadExportsWith(engine);
+	resetTimers();
+	const saved = new Map();
+	const notifications = [];
+	const fakeStorage = {
+		getItem: key => saved.get(key) ?? null,
+		setItem: (key, value) => saved.set(key, value),
+		removeItem: key => saved.delete(key)
+	};
+	const originals = { ...window };
+	const originalCreate = document.createElement;
+	const oldUrl = URL.createObjectURL;
+	const blobs = [];
+	const key = "dsh-multi-provider-usage:daily:v1";
+	const body = percent => {
+		const data = usageBody(percent);
+		const base = data.providers[0];
+		base.account = { name: "private-name", ref: "private-ref" };
+		data.providers.push(
+			{ ...base, id: "kimi", servedStale: true },
+			{ ...base, id: "claude-local" },
+			{ ...base, id: "codex-local", meta: { snapshotAt: new Date().toISOString() } },
+			{ ...base, id: "openrouter:WORK", windows: [], balance: { amount: 42, currency: "USD" } },
+			{ ...base, id: "=cmd()" }
+		);
+		data.servedStale = true;
+		return data;
+	};
+	const net = installFetch([93, 94, 21].map(percent => ({ status: 200, body: body(percent) })));
+	window.localStorage = fakeStorage;
+	window.Notification = class {
+		static permission = "default";
+		static async requestPermission() { return this.permission = "granted"; }
+		constructor(title, options) { notifications.push({ title, ...options }); }
+	};
+	window.confirm = () => true;
+	URL.createObjectURL = blob => { blobs.push(blob); return "blob:test"; };
+	document.createElement = () => ({ click() {} });
+	const toggle = name => findType(engine.tree, "label")
+		.find(node => node.props.children[1] === "view." + name).props.children[0].props.onChange();
+	const click = label => findType(engine.tree, "button")
+		.find(node => node.props.children === label).props.onClick();
+	try {
+		await engine.mount(Widget, { wide: true, t: key => key });
+		assert.equal(saved.has(key), false);
+		const cards = findClassName(engine.tree, "dpu-providers").props.children;
+		assert.deepEqual(cards.map(card => card.key), ["command-code", "kimi", "claude-local", "codex-local", "openrouter:WORK", "=cmd()"]);
+		assert.equal(notifications.length, 0);
+		assert.equal(window.Notification.permission, "default");
+		toggle("history");
+		await engine.paint();
+		assert.ok(findClassName(engine.tree, "dpu-trend"));
+		assert.equal(findClassName(engine.tree, "dpu-spark").props.children.length, 7);
+		click("view.days");
+		await engine.paint();
+		assert.equal(findClassName(engine.tree, "dpu-spark").props.children.length, 30);
+		assert.deepEqual(JSON.parse(saved.get(key)).map(point => point.id), ["command-code", "openrouter:WORK"]);
+		assert.doesNotMatch(saved.get(key), /private/);
+		await toggle("alerts");
+		await engine.paint();
+		assert.deepEqual(notifications.map(n => n.body), ["view.high"]);
+		for (const pct of [94, 21]) {
+			findClassName(engine.tree, "dpu-refresh").props.onClick();
+			await engine.paint();
+			const rows = JSON.parse(saved.get(key));
+			assert.equal(rows.length, 2);
+			assert.equal(rows[0].used, pct);
+		}
+		assert.deepEqual(notifications.map(n => n.body), ["view.high", "view.recovered"]);
+		click("CSV");
+		click("JSON");
+		assert.match(await blobs[0].text(), /openrouter:WORK,,42,USD/);
+		assert.deepEqual(JSON.parse(await blobs[1].text()), JSON.parse(saved.get(key)));
+		click("view.clear");
+		await engine.paint();
+		assert.equal(saved.has(key), false);
+		assert.equal(findClassName(engine.tree, "dpu-trend"), null);
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+		for (const prop of ["localStorage", "Notification", "confirm"]) {
+			if (Object.hasOwn(originals, prop)) window[prop] = originals[prop];
+			else delete window[prop];
+		}
+		document.createElement = originalCreate;
+		URL.createObjectURL = oldUrl;
+	}
+});

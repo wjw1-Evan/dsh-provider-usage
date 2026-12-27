@@ -33,3 +33,13 @@ jobs:
         run: npm ci --legacy-peer-deps --no-audit --no-fund
       - name: Test
         run: npm test
+
+  windows-panel:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - run: node windows/cli.mjs --smoke-test

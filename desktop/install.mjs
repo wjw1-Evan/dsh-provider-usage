@@ -8,11 +8,12 @@
  * local server, so it stays useful when DSH is not running.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { buildDesktopApp, PACKAGE_DIR, APP_BUNDLE_NAME, BUNDLE_IDENTIFIER } from "./build.mjs";
+import { loadDesktopConfig } from "./lib/config.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
 import {
 	appExecutablePath,
@@ -524,6 +525,16 @@ export function uninstallDesktop(options = {}) {
 	bootout();
 	disableAgent({ home });
 
+	if (settingsTarget !== null && process.platform === "darwin" && resolve(home) === resolve(homedir())) {
+		const { keychainId } = loadDesktopConfig({ home, env }).config;
+		if (keychainId) {
+			// Only the opaque account identifier goes on argv. The application
+			// may already have been removed before a later uninstall --purge.
+			const result = spawnSync("/usr/bin/security", ["delete-generic-password",
+				"-s", "com.dsh.provider-usage.desktop.credentials", "-a", keychainId], { stdio: "ignore" });
+			if (result.status !== 0 && result.status !== 44) throw new Error("Cannot remove the Keychain item. Unlock Keychain and retry --purge.");
+		}
+	}
 	rmSync(appTarget, { recursive: true, force: true });
 	if (!quiet) console.log("[desktop] removed " + appTarget);
 

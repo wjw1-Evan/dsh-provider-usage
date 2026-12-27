@@ -130,3 +130,14 @@ test("the shell keeps its quit, navigation and geometry safeguards", () => {
 	assert.match(panel, /targetSize\.width = min\(size\.width/, "the panel size is clamped before its position");
 	assert.match(panel, /max\(visible\.minX \+ 8, min\(origin\.x/, "the position clamp keeps its lower bound");
 });
+
+test("notification permission only comes from the explicit menu switch", () => {
+	const source = readFileSync(new URL("../desktop/macos/status-item.swift", import.meta.url), "utf8");
+	const toggle = source.slice(source.indexOf("@objc private func toggleQuotaAlerts"), source.indexOf("func deliverQuotaAlert"));
+	assert.match(toggle, /requestAuthorization\(options: \[\.alert\]\)/);
+	assert.equal(source.match(/requestAuthorization\(/g)?.length, 1);
+	assert.match(source, /func deliverQuotaAlert[\s\S]*guard UserDefaults\.standard\.bool\(forKey: alertsPreference\)/);
+	const bridge = readFileSync(new URL("../desktop/macos/token-bridge.swift", import.meta.url), "utf8");
+	assert.match(bridge, /case "quota-alert":/);
+	assert.doesNotMatch(bridge, /requestAuthorization|toggleQuotaAlerts/);
+});

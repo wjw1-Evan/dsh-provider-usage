@@ -411,7 +411,7 @@ test("the chat command marks stale data, counts down to resets and shows the res
 	const { routes, commands, wire, disposeAll } = await boot({
 		wire: { glm: { zai: glmCreditFixture(), bigmodel: null }, glmReset: { code: 200, success: true, data: { fiveHourResets: [], weekResets: [{ recordId: 16, grantType: "GLOBAL", expireTime: glmMonitorStamp(new Date(expiry)), available: true }] } } },
 		credentialMap: CREDS,
-		config: { ...onlyGo, opencodeGoSource: "builtin", cacheMs: 0, glmEnabled: true, glmRegion: "zai" }
+		config: { ...onlyGo, opencodeGoSource: "builtin", cacheMs: 0, glmEnabled: true, glmResetAutoUse: true, glmRegion: "zai" }
 	});
 	try {
 		const command = commands.find((candidate) => candidate.name === "provider-usage");
