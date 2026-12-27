@@ -1,5 +1,7 @@
 	function createProviderCard(provider, deltas) {
 		const info = PROVIDER_INDEX[provider.id] || { name: provider.name || provider.id, short: provider.short || String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
+		const alias = state.config?.accountAliases?.[provider.id];
+		const name = alias ? info.name + " · " + alias : info.name;
 		const card = el("article", "provider provider-" + provider.id);
 		const collapsed = collapsedProviders().has(provider.id);
 		if (collapsed) card.classList.add("is-collapsed");
@@ -15,7 +17,7 @@
 		// the keyboard as well as the pointer.
 		const badge = el("button", "provider-badge", info.short);
 		badge.type = "button";
-		badge.setAttribute("aria-label", String(info.name || provider.id || ""));
+		badge.setAttribute("aria-label", String(name || provider.id || ""));
 		if (provider.status !== "ok") badge.classList.add("is-muted");
 		top.appendChild(badge);
 
@@ -25,7 +27,7 @@
 		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
 
 		const title = el("div", "provider-title");
-		title.appendChild(el("h2", null, info.name));
+		title.appendChild(el("h2", null, name));
 		head.appendChild(title);
 
 		const chip = providerChip(provider);

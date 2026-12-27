@@ -439,73 +439,44 @@ test("saving settings posts a normalised patch with the token and the desktop he
 	assert.deepEqual(harness.posted.filter((message) => message.type === "panel-mode").map((message) => message.mode), ["floating", "desktop"]);
 });
 
-test("credential rows save and clear a key without rendering its value", async () => {
-	const secret = "sk-test-secret";
-	const statuses = {
-		deepseek: { ref: "DEEPSEEK_API_KEY", configured: false, source: null },
-		"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null },
-		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
-		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
-		glm: { ref: "ZAI_API_KEY", configured: true, source: "env" },
-		kimi: { ref: "KIMI_API_KEY", configured: false, source: null },
-		minimax: { ref: "MINIMAX_CN_API_KEY", configured: true, source: "override" }
-	};
-	const harness = createHarness({
-		token: "abc",
-		respond: (call) => {
-			if (call.path === "/api/settings") return settingsPayload({ minimaxApiKeyEnv: "MINIMAX_CN_API_KEY" }, statuses);
-			if (call.path === "/api/credentials" && call.method === "POST") {
-				const body = JSON.parse(call.body);
-				const saved = body.value !== "";
-				return ok({
-					credentials: {
-						...statuses,
-						[body.provider]: { ...statuses[body.provider], configured: saved, source: saved ? "keychain" : null },
-					},
-				});
-			}
-			return defaultRespond(call);
-		},
-	});
+test("one account editor creates and removes a default key without displaying its value", async () => {
+	const credentials = { glm: { configured: true, source: "env", ref: "ZAI_API_KEY" },
+		minimax: { configured: true, source: "override", ref: "MINIMAX_CN_API_KEY" } };
+	const harness = createHarness({ token: "abc", respond: call => {
+		if (call.path === "/api/settings") return settingsPayload({}, credentials);
+		if (call.path === "/api/credentials") {
+			const change = JSON.parse(call.body);
+			return settingsPayload({accountAliases: { "opencode-go": change.alias }}, {
+				...credentials, [change.provider]: { configured: change.action !== "delete", source: "keychain" }
+			});
+		}
+		return defaultRespond(call);
+	} });
 	await settle();
-
-	const list = harness.elements.get("credential-list");
-	assert.equal(list.children.length, 7);
-	// Row 0 is the DeepSeek balance; the top-up flow below uses OpenCode GO.
-	const row = list.children[1];
-	const input = row.children[1].children[0];
-	const save = row.children[1].children[1];
-	const clear = row.children[1].children[2];
-	const note = row.children[2];
-	assert.equal(input.type, "password");
-	assert.equal(note.textContent, "Not configured.");
-	assert.equal(list.children[4].children[2].textContent, "Currently from environment variable ZAI_API_KEY.");
-	// The two new providers have their own rows, with the same note semantics.
-	assert.match(list.children[5].children[0].children[0].textContent, /Kimi/);
-	assert.equal(list.children[5].children[2].textContent, "Not configured.");
-	assert.equal(list.children[5].children[1].children[0].id, "credential-input-kimi");
-	assert.match(list.children[6].children[0].children[0].textContent, /MiniMax/);
-	assert.equal(list.children[6].children[0].children[1].textContent, "MINIMAX_CN_API_KEY", "the ref named in settings is shown beside the label");
-	assert.equal(list.children[6].children[2].textContent, "Saved in desktop.json.");
-
-	input.value = secret;
-	await save.dispatch("click");
+	const field = id => harness.elements.get("extra-" + id);
+	const list = field("list");
+	assert.equal(list.children.length, 2);
+	assert.match(list.children[0].children[0].children[0].textContent, /ZAI_API_KEY/);
+	assert.match(list.children[1].children[0].children[0].textContent, /desktop.json/);
+	assert.match(INDEX_SOURCE, /type="password" id="extra-key"/);
+	field("vendor").value = "OPENCODE_GO";
+	field("alias").value = "work";
+	field("key").value = "sk-test-secret";
+	await field("save").dispatch("click");
 	await settle();
-
-	const post = harness.fetchCalls.find((call) => call.path === "/api/credentials" && call.method === "POST");
-	assert.ok(post, "credential POST sent");
+	const post = harness.fetchCalls.find(call => call.path === "/api/credentials");
 	assert.equal(post.headers.Authorization, "Bearer abc");
 	assert.equal(post.headers["X-DSH-Desktop"], "1");
-	assert.deepEqual(JSON.parse(post.body), { provider: "opencode-go", value: secret });
-	assert.equal(input.value, "");
-	assert.equal(note.textContent, "Saved in macOS Keychain.");
-	assert.equal(row.children[2].textContent.includes(secret), false);
-
+	assert.equal(JSON.parse(post.body).provider, "opencode-go");
+	assert.equal(field("key").value, "");
+	assert.match(list.children[0].children[0].textContent, /OpenCode GO · WORK/);
+	assert.equal(list.children[0].children[0].children[0].textContent, "Saved in macOS Keychain.");
+	const clear = list.children[0].children[3];
+	await clear.dispatch("click");
+	assert.equal(list.children.length, 3);
 	await clear.dispatch("click");
 	await settle();
-	const posts = harness.fetchCalls.filter((call) => call.path === "/api/credentials");
-	assert.equal(JSON.parse(posts[posts.length - 1].body).value, "");
-	assert.equal(note.textContent, "Not configured.");
+	assert.equal(list.children.length, 2);
 });
 
 test("a source fallback marks built-in delivery, not cached data", async () => {
@@ -699,11 +670,14 @@ test("the settings carry the reset-card switch and its lead", async () => {
 	const harness = createHarness({
 		native: true,
 		token: "abc",
-		respond: (call) => (call.path === "/api/settings"
-			? settingsPayload(call.method === "POST"
+		respond: call => {
+			const credentials = { glm: { configured: true, source: "keychain" } };
+			if (call.path === "/api/credentials") return settingsPayload({ glmEnabled: JSON.parse(call.body).enabled }, credentials);
+			if (call.path === "/api/settings") return settingsPayload(call.method === "POST"
 				? { glmResetAutoUse: false, glmResetAutoUseBefore: "1h" }
-				: { glmResetAutoUse: true, glmResetAutoUseBefore: "6h" })
-			: defaultRespond(call)),
+				: { glmResetAutoUse: true, glmResetAutoUseBefore: "6h" }, credentials);
+			return defaultRespond(call);
+		},
 	});
 	await settle();
 	const toggle = harness.elements.get("auto-redeem-toggle");
@@ -723,7 +697,7 @@ test("the settings carry the reset-card switch and its lead", async () => {
 	assert.equal(before.disabled, true, "the lead follows its switch");
 	toggle.checked = true;
 	await toggle.dispatch("change");
-	const glm = harness.elements.get("provider-glm");
+	const glm = harness.elements.get("extra-list").children[0].children[1];
 	glm.checked = false;
 	await glm.dispatch("change");
 	assert.equal(toggle.disabled, true, "a disabled GLM card has nothing to spend with");
@@ -1691,45 +1665,39 @@ test("a Kimi Code card without a key says which variable to set", async () => {
 	assert.equal(harness.elements.get("status-line").textContent, "1 of 2 providers available");
 });
 
-test("the Settings sheet switches Kimi Code and MiniMax and saves both with the rest", async () => {
-	const harness = createHarness({
-		native: true,
-		token: "abc",
-		respond: (call) => (call.path === "/api/settings"
-			? settingsPayload({ kimiEnabled: true, kimiApiKeyEnv: "KIMI_API_KEY", minimaxEnabled: true, minimaxApiKeyEnv: "MINIMAX_CN_API_KEY" })
-			: defaultRespond(call)),
-	});
+test("Kimi and MiniMax are dynamic accounts, with two independently configurable Kimi regions", async () => {
+	const credentials = { kimi: { configured: true, source: "keychain" }, minimax: { configured: true, source: "env", ref: "MINIMAX_CN_API_KEY" } };
+	const config = { kimiEnabled: true, kimiRegion: "cn", minimaxEnabled: true, minimaxRegion: "cn" };
+	const harness = createHarness({ token: "abc", respond: call => {
+		if (call.path === "/api/settings") return settingsPayload(config, credentials);
+		if (call.path === "/api/credentials") return settingsPayload({ ...config, kimiEnabled: JSON.parse(call.body).enabled }, credentials);
+		if (call.path === "/api/accounts") return ok({extraAccounts: { accounts: [{ vendor: "KIMI_INTL", alias: "LAB", enabled: true, ref: "opaque" }] }});
+		return defaultRespond(call);
+	} });
 	await settle();
-	const kimi = harness.elements.get("provider-kimi");
-	const minimax = harness.elements.get("provider-minimax");
-	assert.equal(kimi.tagName, "INPUT", "the markup carries the Kimi switch");
-	assert.equal(minimax.tagName, "INPUT", "the markup carries the MiniMax switch");
-	assert.equal(kimi.checked, true, "both are on unless turned off");
-	assert.equal(minimax.checked, true);
-	assert.equal(harness.elements.get("provider-note-kimi").textContent, "Key: KIMI_API_KEY");
-	assert.equal(harness.elements.get("provider-note-minimax").textContent, "Key: MINIMAX_CN_API_KEY");
-	assert.match(INDEX_SOURCE, /<strong>Kimi Code<\/strong><small id="provider-note-kimi"><\/small>/);
-	assert.match(INDEX_SOURCE, /<strong>MiniMax Coding Plan<\/strong><small id="provider-note-minimax"><\/small>/);
-
-	// Turning Kimi off is saved with the next save; MiniMax stays as it was.
-	kimi.checked = false;
-	await kimi.dispatch("change");
-	assert.equal(harness.elements.get("provider-note-kimi").textContent, "Disabled");
-	assert.equal(harness.elements.get("provider-note-minimax").textContent, "Key: MINIMAX_CN_API_KEY", "one switch only changes its own note");
+	assert.doesNotMatch(INDEX_SOURCE, /provider-kimi|provider-minimax|credential-list" id="credential-list"/);
+	const field = id => harness.elements.get("extra-" + id);
+	const list = field("list");
+	const toggle = list.children[0].children[1];
+	assert.match(list.children[0].children[0].textContent, /Kimi Code · CN/);
+	assert.match(list.children[1].children[0].textContent, /MiniMax · CN/);
+	toggle.checked = false;
+	await toggle.dispatch("change");
+	await settle();
+	assert.equal(list.children[0].children[1].checked, false);
+	assert.equal(list.children[1].children[1].checked, true);
+	assert.equal(harness.fetchCalls.at(-1).path, "/api/usage?refresh=1");
+	field("vendor").value = "KIMI_INTL";
+	field("alias").value = "lab";
+	field("key").value = "test-intl";
+	await field("save").dispatch("click");
+	await settle();
+	assert.equal(list.children.length, 3);
+	assert.match(list.children[2].children[0].textContent, /Kimi Code · Intl · LAB/);
+	assert.equal(JSON.parse(harness.fetchCalls.find(c => c.path === "/api/accounts").body).vendor, "KIMI_INTL");
 	await harness.elements.get("settings-form").dispatch("submit");
-	await settle();
-	const post = harness.fetchCalls.find((call) => call.path === "/api/settings" && call.method === "POST");
-	assert.ok(post, "settings POST sent");
-	const saved = JSON.parse(post.body);
-	assert.equal(saved.kimiEnabled, false);
-	assert.equal(saved.minimaxEnabled, true);
-	assert.equal(saved.opencodeGoEnabled, true, "the older switches are saved with them");
-
-	// A settings file from before the two providers existed opens on "on".
-	const legacy = createHarness({ token: "abc" });
-	await settle();
-	assert.equal(legacy.elements.get("provider-kimi").checked, true);
-	assert.equal(legacy.elements.get("provider-minimax").checked, true);
+	const patch = JSON.parse(harness.fetchCalls.find(c => c.method === "POST" && c.path === "/api/settings").body);
+	assert.equal(Object.hasOwn(patch, "kimiEnabled"), false, "general settings cannot overwrite account switches");
 });
 
 test("a refused settings patch marks its field and names the rule", async () => {
@@ -1761,7 +1729,7 @@ test("a refused settings patch marks its field and names the rule", async () => 
 		"the message says which rule the value broke");
 });
 
-test("a settings save only forces a usage read when a provider switch changed", async () => {
+test("saving general settings uses cached reads and leaves accounts alone", async () => {
 	const harness = createHarness({ native: true, token: "abc" });
 	await settle();
 	const usageCalls = () => harness.fetchCalls.filter((call) => call.path.startsWith("/api/usage"));
@@ -1771,13 +1739,7 @@ test("a settings save only forces a usage read when a provider switch changed", 
 	const plain = usageCalls().slice(before);
 	assert.equal(plain.length, 1);
 	assert.equal(plain[0].path, "/api/usage", "a cosmetic save lets the server reuse its cache");
-	const kimi = harness.elements.get("provider-kimi");
-	kimi.checked = false;
-	await harness.elements.get("settings-form").dispatch("submit");
-	await settle();
-	const forced = usageCalls().slice(before + 1);
-	assert.equal(forced.length, 1);
-	assert.equal(forced[0].path, "/api/usage?refresh=1", "a provider switch is an identity change");
+	assert.equal(harness.fetchCalls.filter(c => c.path === "/api/credentials").length, 0);
 });
 
 test("the settings sheet lists values a hand-edited file lost", async () => {
@@ -1828,82 +1790,42 @@ test("the panel stylesheet lets a long meta line give way at its plan before the
 	assert.match(STYLE_SOURCE, /\.provider-meta-sep\s*\{[^}]*white-space:\s*pre;/);
 });
 
-test("saving settings keeps a credential draft that was not sent yet", async () => {
+test("a general settings save preserves an unsent credential draft and requires explicit confirmation", async () => {
 	const harness = createHarness({ token: "abc" });
 	await settle();
-	const row = harness.elements.get("credential-list").children[0];
-	const input = row.children[1].children[0];
+	const input = harness.elements.get("extra-key");
 	input.value = "sk-unsent-draft";
 	await harness.elements.get("settings-form").dispatch("submit");
 	await settle();
-	const rebuilt = harness.elements.get("credential-list").children[0];
-	assert.notEqual(rebuilt, row, "the settings save rebuilds the credential rows");
-	assert.equal(rebuilt.children[1].children[0].value, "sk-unsent-draft", "the typed key survives the rebuild");
-	assert.equal(harness.fetchCalls.filter((call) => call.path === "/api/credentials").length, 0, "the draft was never posted");
+	assert.equal(input.value, "sk-unsent-draft");
+	assert.equal(harness.fetchCalls.filter(call => call.method === "POST").length, 0);
+	await harness.elements.get("extra-cancel").dispatch("click");
+	assert.equal(input.value, "");
 });
 
-test("a credential row stays single-flight and reports the server's final state", async () => {
-	let releaseSave = null;
-	const statuses = {
-		deepseek: { ref: "DEEPSEEK_API_KEY", configured: false, source: null },
-		"opencode-go": { ref: "OPENCODE_GO_API_KEY", configured: false, source: null },
-		"opencode-console": { ref: "OPENCODE_CONSOLE_TOKEN", configured: false, source: null },
-		"command-code": { ref: "COMMANDCODE_API_KEY", configured: false, source: null },
-		glm: { ref: "ZAI_API_KEY", configured: false, source: null },
-		kimi: { ref: "KIMI_API_KEY", configured: false, source: null },
-		minimax: { ref: "MINIMAX_API_KEY", configured: false, source: null }
-	};
-	const harness = createHarness({
-		token: "abc",
-		respond: (call) => {
-			if (call.path === "/api/settings") return settingsPayload({}, statuses);
-			if (call.path === "/api/credentials") {
-				const body = JSON.parse(call.body);
-				if (body.value !== "") {
-					return new Promise((resolve) => {
-						releaseSave = () => resolve(ok({
-							credentials: {
-								...statuses,
-								[body.provider]: { ...statuses[body.provider], configured: true, source: "override" }
-							}
-						}));
-					});
-				}
-				return ok({ credentials: { ...statuses, [body.provider]: { ...statuses[body.provider], configured: false, source: null } } });
-			}
-			return defaultRespond(call);
-		}
-	});
+test("account saves are single-flight and settle before another edit", async () => {
+	let releaseSave;
+	const harness = createHarness({ token: "abc", respond: call => {
+		if (call.path === "/api/credentials") return new Promise(resolve => {
+			releaseSave = () => resolve(settingsPayload({}, { deepseek: { configured: true, source: "keychain" } }));
+		});
+		return defaultRespond(call);
+	} });
 	await settle();
-	const row = harness.elements.get("credential-list").children[0];
-	const input = row.children[1].children[0];
-	const save = row.children[1].children[1];
-	const clear = row.children[1].children[2];
-	input.value = "sk-secret";
-	const pending = save.dispatch("click");
+	const field = id => harness.elements.get("extra-" + id);
+	field("vendor").value = "DEEPSEEK";
+	field("key").value = "sk-secret";
+	const pending = field("save").dispatch("click");
 	await settle();
-	assert.equal(input.disabled, true);
-	assert.equal(save.disabled, true, "Save is disabled while the request is in flight");
-	assert.equal(clear.disabled, true, "Clear is disabled while the request is in flight");
-	await clear.dispatch("click");
-	assert.equal(harness.fetchCalls.filter((call) => call.path === "/api/credentials").length, 1, "a click while busy is ignored");
-
-	// A settings save rebuilds the rows while the request is still pending: the
-	// new row keeps the draft and stays disabled.
+	assert.equal(field("settings").disabled, true);
+	await field("save").dispatch("click");
 	await harness.elements.get("settings-form").dispatch("submit");
-	await settle();
-	const rebuilt = harness.elements.get("credential-list").children[0];
-	assert.notEqual(rebuilt, row);
-	assert.equal(rebuilt.children[1].children[0].value, "sk-secret");
-	assert.equal(rebuilt.children[1].children[0].disabled, true);
-
-	assert.equal(typeof releaseSave, "function");
+	assert.equal(harness.fetchCalls.filter(c => c.method === "POST").length, 1);
 	releaseSave();
 	await pending;
-	await settle();
-	assert.equal(rebuilt.children[1].children[0].value, "", "a successful save clears the draft");
-	assert.equal(rebuilt.children[2].textContent, "Saved in desktop.json.", "the visible row follows the server's final state");
-	assert.equal(rebuilt.children[1].children[1].disabled, false);
+	assert.equal(field("settings").disabled, false);
+	assert.equal(field("key").value, "");
+	assert.match(field("list").children[0].children[0].textContent, /DeepSeek/);
 });
 
 test("an exhausted update poll ends in the failed phase with a retry", async () => {
@@ -1949,13 +1871,15 @@ test("the provider mark is a keyboard-operable button", async () => {
 	assert.equal(card.classList.contains("is-collapsed"), true, "the button still collapses the card");
 });
 
-test("credential buttons name the provider they belong to", async () => {
-	const harness = createHarness({ token: "abc" });
+test("account actions identify the provider and never delete external credentials", async () => {
+	const harness = createHarness({token: "abc", respond: call => call.path === "/api/settings"
+		? settingsPayload({}, { deepseek: { configured: true, source: "env" }, glm: { configured: true, source: "keychain" } })
+		: defaultRespond(call) });
 	await settle();
-	const rows = harness.elements.get("credential-list").children;
-	assert.match(rows[0].children[1].children[1].getAttribute("aria-label"), /DeepSeek/);
-	assert.match(rows[0].children[1].children[2].getAttribute("aria-label"), /DeepSeek/);
-	assert.match(rows[4].children[1].children[1].getAttribute("aria-label"), /GLM/);
+	const rows = harness.elements.get("extra-list").children;
+	assert.match(rows[0].children[2].getAttribute("aria-label"), /DeepSeek/);
+	assert.equal(rows[0].children.length, 3);
+	assert.match(rows[1].children[3].getAttribute("aria-label"), /GLM/);
 });
 
 test("the settings sheet is a modal dialog and gives focus back to its opener", async () => {
@@ -2131,7 +2055,7 @@ test("account editor adds a named provider, preserves its key when editing, and 
 	});
 	await settle();
 	const field = name => harness.elements.get("extra-" + name);
-	assert.equal(field("vendor").options.length, 11);
+	assert.equal(field("vendor").options.length, 12);
 	field("key").value = "prior-provider";
 	field("vendor").value = "VERCEL";
 	await field("vendor").dispatch("change");
@@ -2163,7 +2087,7 @@ test("settings group detected accounts without enabling them and reclassify keys
 		if (call.path === "/api/settings") return settingsPayload({ kimiEnabled: false }, credentials);
 		if (call.path === "/api/credentials") {
 			const body = JSON.parse(call.body);
-			return ok({ credentials: { ...credentials, deepseek: { configured: !!body.value, source: "keychain" } } });
+			return settingsPayload({ kimiEnabled: false }, { ...credentials, deepseek: { configured: !!body.value, source: "keychain" } });
 		}
 		return defaultRespond(call);
 	} });
@@ -2172,22 +2096,26 @@ test("settings group detected accounts without enabling them and reclassify keys
 	assert.ok(!harness.fetchCalls.some(call => call.path === "/api/discovery"));
 	harness.window.dshOpenSettings();
 	await settle();
-	const configured = () => get("configured-providers").children;
-	assert.deepEqual(configured(), [get("switch-command-code"), get("switch-kimi")]);
-	assert.equal(get("provider-kimi").checked, false);
+	const configured = () => get("extra-list").children;
+	assert.equal(configured().length, 2);
+	assert.match(configured()[0].children[0].textContent, /Command Code/);
+	assert.match(configured()[1].children[0].textContent, /Kimi/);
+	assert.equal(configured()[1].children[1].checked, false);
 	assert.deepEqual(get("configured-snapshots").children, [get("switch-codex")]);
 	assert.deepEqual(get("more-snapshots").children, [get("switch-claude")]);
 	assert.equal(get("extra-codex").checked, false);
 	assert.equal(get("more-providers").open, false);
 	assert.equal(get("detected-accounts").children.length, 1);
 	assert.equal(harness.fetchCalls.filter(call => call.method === "POST").length, 0);
-	const [input, save, clear] = get("credential-list").children[0].children[1].children;
-	input.value = "fake";
-	await save.dispatch("click");
+	get("extra-vendor").value = "DEEPSEEK";
+	get("extra-key").value = "fake";
+	await get("extra-save").dispatch("click");
 	await settle();
-	assert.ok(configured().includes(get("switch-deepseek")));
+	assert.match(configured()[0].children[0].textContent, /DeepSeek/);
+	const clear = configured()[0].children[3];
+	await clear.dispatch("click");
 	await clear.dispatch("click");
 	await settle();
-	assert.ok(!configured().includes(get("switch-deepseek")));
-	assert.ok(get("more-primary").children.includes(get("switch-deepseek")));
+	assert.equal(configured().length, 2);
+	assert.ok(get("extra-vendor").options.some(option => option.value === "DEEPSEEK"));
 });

@@ -1037,7 +1037,7 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 	};
 	const net = installFetch([
 		{ status: 200, body: { revision: 3, value: { extraAccounts: null }, extraAccounts: initial,
-			detection: { providers: { kimi: { credentialRef: "KIMI_WORK" } } } } },
+			detection: { providers: { kimi: { configured: true, credentialRef: "KIMI_WORK" } } } } },
 		{ status: 502, body: { providers: [{ id: "deepseek:OLD", status: "error", error: "fixture failure" }] } },
 		{ status: 200, body: { ok: true, revision: 4 } },
 		{ status: 200, body: { revision: 4, value: { extraAccounts: saved } } },
@@ -1061,10 +1061,15 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 	try {
 		await engine.mount(exports.SettingsPage, { t: key => key });
 		assert.deepEqual(engine.peek(1).extraAccounts, initial);
-		assert.equal(findType(listed(), exports.UsageSection)[0].props.provider.error, "fixture failure");
+		assert.equal(findType(listed(), exports.UsageSection).find(section => section.props.provider?.id === "deepseek:OLD").props.provider.error, "fixture failure");
 		assert.doesNotMatch(JSON.stringify(engine.tree), /cfg.unsaved/);
-		await press("extra.remove");
-		await press("＋ OpenRouter");
+		const add = async vendor => {
+			await change(findType(section(), "select")[0], vendor);
+			await press("extra.add");
+		};
+		findType(listed(), "button").filter(node => node.props.children === "extra.remove").at(-1).props.onClick();
+		await engine.paint();
+		await add("OPENROUTER");
 		await change(controls("text")[0], "work");
 		assert.equal(controls("text")[1].props.value, "DSH_QUOTA_OPENROUTER_KEY_WORK");
 		await change(controls("text")[1], "DEEPSEEK_PRIVATE_KEY");
@@ -1072,15 +1077,17 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 		await press("cfg.save");
 		assert.equal(net.requests.length, 2, "wrong-vendor credential cannot be submitted");
 		await change(controls("text")[1], "OPENROUTER_BILLING_KEY");
-		await press("＋ Vercel AI Gateway");
+		await add("VERCEL");
 		await change(controls("checkbox")[1], false);
-		await press("extra.add");
+		await add("KIMI_INTL");
 		const vendors = findType(section(), "select");
-		assert.deepEqual(findType(vendors[0], "option").map(item => item.props.value).sort(), [
+		assert.deepEqual(findType(vendors[0], "option").map(item => item.props.value).filter(Boolean).sort(), [
 			"COMMAND_CODE", "DEEPSEEK", "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL",
 			"MINIMAX_CN", "MINIMAX_INTL", "OPENCODE_GO", "OPENROUTER", "VERCEL"
 		]);
-		await change(vendors[2], "KIMI_CN");
+		assert.equal(controls("text")[4].props.value, "ACCOUNT_2", "a detected account already occupies the default slot");
+		await change(controls("text")[4], "");
+		await change(findType(section(), "select")[1], "KIMI_CN");
 		assert.equal(controls("text")[5].props.value, "DSH_QUOTA_KIMI_CN_KEY", "a vendor switch resets the ref");
 		assert.match(JSON.stringify(findType(section(), "datalist")[2]), /KIMI_WORK/);
 		await change(controls("text")[5], "KIMI_WORK");
@@ -1116,7 +1123,8 @@ test("extra account validation enforces unique aliases and the 16-account limit,
 		return exports.SettingsPage({ t: key => key });
 	};
 	const button = label => findType(render(), "button").find(node => node.props.children === label);
-	assert.equal(button("＋ OpenRouter").props.disabled, true);
+	const picker = findClassName(render(), "dpu-extra-accounts");
+	assert.equal(findType(picker, "option").find(node => node.props.value === "OPENROUTER").props.disabled, true);
 	assert.equal(button("cfg.save").props.disabled, false);
 	accounts[0].alias = "A1";
 	assert.equal(button("cfg.save").props.disabled, true);
@@ -1162,7 +1170,8 @@ test("settings list groups detected, saved and missing providers without enablin
 		assert.match(JSON.stringify(listed), /DEEPSEEK_API_KEY/);
 		assert.match(JSON.stringify(listed), /OPENCODE_GO_API_KEY/);
 		assert.doesNotMatch(JSON.stringify(listed), /ZAI_API_KEY|Claude Code/);
-		assert.match(JSON.stringify(more), /ZAI_API_KEY/);
+		assert.doesNotMatch(JSON.stringify(more), /ZAI_API_KEY|KIMI_API_KEY/, "no fixed fields for missing vendors");
+		assert.equal(findType(more, "option").filter(node => node.props.value === "KIMI_CN").length, 1);
 		assert.match(JSON.stringify(more), /Claude Code/);
 		assert.match(JSON.stringify(listed), /Codex/);
 		assert.deepEqual(engine.peek(1).extraAccounts, extraAccounts);
@@ -1172,6 +1181,48 @@ test("settings list groups detected, saved and missing providers without enablin
 		await engine.paint();
 		assert.equal(engine.peek(1).extraAccounts.accounts[1].ref, "OPENROUTER_API_KEY");
 		assert.equal(net.requests.length, 2, "linking still requires an explicit save");
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+	}
+});
+
+test("every online provider uses the same add and remove controls with no fixed account rows", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const net = installFetch([
+		{ status: 200, body: { revision: 1, value: {}, extraAccounts: { codex: false, claude: false, accounts: [] }, detection: { providers: {} } } },
+		{ status: 200, body: { providers: [] } }
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: key => key });
+		const more = () => findClassName(engine.tree, "dpu-extra-accounts");
+		const cards = () => findType(more(), "div").filter(node => node.props.className === "dpu-account-card");
+		const select = () => findType(more(), "select")[0];
+		const click = async (node, label) => {
+			findType(node, "button").find(button => button.props.children === label).props.onClick();
+			await engine.paint();
+		};
+		const vendors = findType(select(), "option").map(option => option.props.value).filter(Boolean);
+		assert.equal(vendors.length, 11);
+		for (const vendor of vendors) {
+			assert.equal(cards().length, 0, vendor);
+			select().props.onChange({ target: { value: vendor } });
+			await engine.paint();
+			await click(more(), "extra.add");
+			await click(more(), "extra.add");
+			assert.equal(cards().length, 2, vendor);
+			for (const card of cards()) {
+				assert.equal(findType(card, "input").filter(input => input.props.type === "text").length, 2, vendor);
+				assert.ok(findType(card, "input").some(input => input.props.type === "checkbox"));
+			}
+			await click(cards()[0], "extra.remove");
+			await click(cards()[0], "extra.remove");
+		}
+		assert.equal(cards().length, 0);
+		assert.equal(net.requests.length, 2);
 	} finally {
 		engine.unmount();
 		net.restore();

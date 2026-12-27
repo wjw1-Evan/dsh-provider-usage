@@ -1,12 +1,11 @@
 // Offline discovery for the Windows settings dialog. Inputs from Credential
-// Manager are presence flags and row indices. Return no keys, refs or paths.
+// Manager are vendor codes and enable flags. Return no keys, refs or paths.
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACCOUNT_VENDORS, EXTRA_KEY_REFS, detectLocalAccounts, environmentExtras } from "../lib/providers/accounts.js";
 
-const primary = ["DEEPSEEK_API_KEY", "OPENCODE_GO_API_KEY", "COMMANDCODE_API_KEY", "ZAI_API_KEY", "KIMI_API_KEY", "MINIMAX_API_KEY"];
 const alternate = {
 	OPENCODE_GO: ["OPENCODE_API_KEY", "OPENCODE_CONSOLE_TOKEN"],
 	GLM_CN: ["ZAI_CODING_CN_API_KEY", "ZHIPU_API_KEY", "BIGMODEL_API_KEY", "GLM_API_KEY"],
@@ -20,48 +19,40 @@ async function filePresent(path) {
 	return Boolean(info?.isFile() && info.size > 0);
 }
 
+const familyOf = vendor => vendor.replace(/_(INTL|CN)$/, "");
+
 export async function providerGroups(input, env = process.env) {
 	const groups = { providers: [], more: [] };
-	const append = (kind, index, state) => {
-		const row = kind === "new" ? { kind, index: -1, vendor: ACCOUNT_VENDORS[index], state } : { kind, index, state };
-		groups[state === "setup" ? "more" : "providers"].push(row);
-	};
+	if (input.smoke) env = {};
 	const home = env.USERPROFILE || env.HOME || homedir();
 	const opencode = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode");
-	const cli = input.smoke ? {} : {
-		OPENCODE_GO_API_KEY: await filePresent(join(opencode, "auth.json")) || await filePresent(join(opencode, "opencode.db")),
-		COMMANDCODE_API_KEY: await filePresent(join(home, ".commandcode", "auth.json"))
-	};
-	if (input.smoke) env = {};
 	const local = input.smoke ? {} : await detectLocalAccounts(env, home);
 	const detected = new Set(environmentExtras(env).accounts.map(a => a.vendor));
 	for (const [vendor, names] of Object.entries(alternate)) {
 		if (names.some(key => hasValue(env[key]))) detected.add(vendor);
 	}
-	const vendorForKey = ["DEEPSEEK", "OPENCODE_GO", "COMMAND_CODE", "GLM_INTL", "KIMI_INTL", "MINIMAX_INTL"];
-	const covered = new Set();
-	primary.forEach((key, index) => {
-		const state = input.saved?.[index] === true ? "saved" : hasValue(env[key]) ? "env"
-			: cli[key] || detected.has(vendorForKey[index]) ? "detected" : "setup";
-		append("key", index, state);
-		if (state !== "setup") covered.add(vendorForKey[index]);
-	});
-	for (const [index, row] of (input.accounts ?? []).entries()) {
-		if (!ACCOUNT_VENDORS.includes(row.vendor)) throw new Error("Unknown account");
-		append("account", index, row.enabled === true ? "saved" : "off");
-		covered.add(row.vendor);
+	if (!input.smoke) {
+		if (await filePresent(join(opencode, "auth.json")) || await filePresent(join(opencode, "opencode.db"))) detected.add("OPENCODE_GO");
+		if (await filePresent(join(home, ".commandcode", "auth.json"))) detected.add("COMMAND_CODE");
 	}
-	// Group missing regional vendors under Add account. OpenRouter and
-	// Vercel have no main credential control, so give each a direct entry.
-	for (const vendor of ACCOUNT_VENDORS) {
-		if (covered.has(vendor) || (input.accounts ?? []).length >= 16) continue;
-		if (detected.has(vendor)) append("new", ACCOUNT_VENDORS.indexOf(vendor), "detected");
-		else if (Object.hasOwn(EXTRA_KEY_REFS, vendor)) append("new", ACCOUNT_VENDORS.indexOf(vendor), "setup");
+	const accounts = input.accounts ?? [];
+	if (accounts.some(row => !ACCOUNT_VENDORS.includes(row?.vendor))) throw new Error("Unknown account");
+	// A provider owns all of its accounts, including environment-backed and
+	// pre-multi-account slots. Region is selected inside the account editor.
+	for (const family of new Set(ACCOUNT_VENDORS.map(familyOf))) {
+		const vendors = ACCOUNT_VENDORS.filter(vendor => familyOf(vendor) === family);
+		const rows = accounts.filter(row => vendors.includes(row.vendor));
+		const hint = vendors.find(vendor => detected.has(vendor));
+		const vendor = rows[0]?.vendor ?? hint ?? vendors[0];
+		const state = rows.length ? (rows.some(row => row.enabled) ? "saved" : "off") : hint ? "detected" : "setup";
+		groups[state === "setup" ? "more" : "providers"].push({
+			kind: "provider", vendor, state, count: rows.length, active: rows.filter(row => row.enabled).length
+		});
 	}
 	for (const [index, key] of ["codex", "claude"].entries()) {
-		append("snapshot", index, input[key] === true ? "enabled" : local[key] ? "detected" : "setup");
+		const state = input[key] === true ? "enabled" : local[key] ? "detected" : "setup";
+		groups[state === "setup" ? "more" : "providers"].push({ kind: "snapshot", index, state });
 	}
-	if ((input.accounts ?? []).length < 16) append("add", 0, "setup");
 	return groups;
 }
 

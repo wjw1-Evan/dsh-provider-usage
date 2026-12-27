@@ -1,11 +1,3 @@
-	function updateProviderNotes() {
-		if (!state.config) return;
-		for (const row of PROVIDER_SWITCHES) {
-			row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
-		}
-		syncAutoRedeemControls();
-	}
-
 	async function loadSettings() {
 		try {
 			const payload = await api("/api/settings");

@@ -8,7 +8,8 @@ test("Windows panel reads configured providers only, without copying credentials
 	assert.equal(config.kimiEnabled, false);
 	assert.equal(config.glmResetAutoUse, false);
 	assert.ok(!JSON.stringify(config).includes("sensitive"));
-	assert.match(displayLines({providers: []}), /DEEPSEEK_API_KEY/);
+	assert.match(displayLines({providers: []}), /Settings/);
+	assert.doesNotMatch(displayLines({providers: []}), /API_KEY/);
 	const text = displayLines({providers: [
 		{name:"DeepSeek", balance:{currency:"CNY", amount:42}, account:"sensitive"},
 		{name:"GO", windows:[{key:"weekly", percent:43.33}]},
@@ -105,8 +106,9 @@ test("Windows settings separate detected and saved providers from setup without 
 		const env = { USERPROFILE: home, HOME: home, DSH_PROVIDER_USAGE_HOME: home, XDG_DATA_HOME: home };
 		const empty = await providerGroups({}, env);
 		assert.deepEqual(empty.providers, []);
-		assert.equal(empty.more.filter(row => row.kind === "key").length, 6);
-		assert.deepEqual(empty.more.filter(row => row.kind === "new").map(row => row.vendor), ["OPENROUTER", "VERCEL"]);
+		assert.deepEqual(empty.more.filter(row => row.kind === "provider").map(row => row.vendor), [
+			"DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO", "GLM_CN", "KIMI_CN", "MINIMAX_CN"
+		]);
 		assert.equal(empty.more.filter(row => row.kind === "snapshot").length, 2);
 		for (const [folder, file] of [[".codex", "auth.json"], [".claude", ".credentials.json"], [".commandcode", "auth.json"], ["opencode", "auth.json"]]) {
 			mkdirSync(join(home, folder));
@@ -117,40 +119,68 @@ test("Windows settings separate detected and saved providers from setup without 
 			OPENROUTER_API_KEY: "private-router", DSH_QUOTA_GLM_CN_KEY_TEAM: "private-team",
 			MINIMAX_API_KEY: "  ", RANDOM_API_KEY: "private-other"
 		});
-		const input = { saved: [true], codex: false, claude: false, accounts: [] };
+		// Credential Manager passes existing saved and environment slots as
+		// ordinary rows, not their secret values or reference names.
+		const input = { codex: false, claude: false, accounts: [
+			{ vendor: "DEEPSEEK", enabled: true }, { vendor: "KIMI_INTL", enabled: true }
+		] };
+		const original = structuredClone(input);
 		const visible = await providerGroups(input, env);
-		const keys = visible.providers.filter(row => row.kind === "key");
-		assert.deepEqual(keys.map(row => row.index), [0, 1, 2, 4]);
-		assert.deepEqual(keys.map(row => row.state), ["saved", "detected", "detected", "env"]);
-		assert.deepEqual(visible.providers.filter(row => row.kind === "new").map(row => row.vendor), ["OPENROUTER", "VERCEL", "GLM_CN"]);
+		const vendors = visible.providers.filter(row => row.kind === "provider");
+		assert.deepEqual(vendors.filter(row => row.state === "saved").map(row => row.vendor), ["DEEPSEEK", "KIMI_INTL"]);
+		assert.deepEqual(vendors.filter(row => row.state === "detected").map(row => row.vendor),
+			["OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO", "GLM_CN"]);
 		assert.deepEqual(visible.providers.filter(row => row.kind === "snapshot").map(row => row.state), ["detected", "detected"]);
 		assert.doesNotMatch(JSON.stringify(visible), /private|TEAM|auth.json|API_KEY|quota-windows-presence/);
 		assert.deepEqual(panelKeys(env), { KIMI_API_KEY: "private-env" }, "detection never enrolls an additional account");
-		assert.deepEqual(input, { saved: [true], codex: false, claude: false, accounts: [] });
+		assert.deepEqual(input, original);
 	} finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("Windows settings regroup saved accounts, disabled rows, snapshot switches and deletions", async () => {
-	const settings = { smoke: true, accounts: [], saved: [] };
+	const settings = { smoke: true, accounts: [] };
 	const env = { OPENROUTER_API_KEY: "ignored-in-smoke" };
 	assert.equal((await providerGroups(settings, env)).providers.length, 0);
-	settings.saved[1] = true;
 	settings.codex = true;
 	settings.accounts.push({ vendor: "OPENROUTER", enabled: true }, { vendor: "VERCEL", enabled: false });
 	const groups = await providerGroups(settings, env);
 	assert.deepEqual(groups.providers, [
-		{ kind: "key", index: 1, state: "saved" },
-		{ kind: "account", index: 0, state: "saved" },
-		{ kind: "account", index: 1, state: "off" },
+		{ kind: "provider", vendor: "OPENROUTER", state: "saved", count: 1, active: 1 },
+		{ kind: "provider", vendor: "VERCEL", state: "off", count: 1, active: 0 },
 		{ kind: "snapshot", index: 0, state: "enabled" }
 	]);
-	assert.equal(groups.more.some(row => row.kind === "new"), false);
+	assert.equal(groups.more.some(row => row.vendor === "OPENROUTER" || row.vendor === "VERCEL"), false);
 	settings.accounts.shift();
-	settings.saved[1] = false;
 	settings.codex = false;
 	const changed = await providerGroups(settings, env);
-	assert.deepEqual(changed.providers, [{ kind: "account", index: 0, state: "off" }]);
+	assert.deepEqual(changed.providers, [{ kind: "provider", vendor: "VERCEL", state: "off", count: 1, active: 0 }]);
 	assert.ok(changed.more.some(row => row.vendor === "OPENROUTER"));
-	assert.ok(changed.more.some(row => row.kind === "key" && row.index === 1));
 	assert.ok(changed.more.some(row => row.kind === "snapshot" && row.index === 0));
+});
+
+test("Windows uses one account entry per vendor across regions, legacy defaults and named credentials", async () => {
+	const accounts = ACCOUNT_VENDORS.map(vendor => ({ vendor, enabled: true }));
+	accounts.push({ vendor: "KIMI_INTL", enabled: false }, { vendor: "DEEPSEEK", enabled: true });
+	const { providers, more } = await providerGroups({ smoke: true, accounts });
+	assert.equal(providers.length, 8);
+	assert.ok(providers.every(row => row.kind === "provider"));
+	assert.ok(more.every(row => row.kind === "snapshot"));
+	assert.deepEqual(providers.find(row => row.vendor.startsWith("KIMI")), {
+		kind: "provider", vendor: "KIMI_CN", state: "saved", count: 3, active: 2
+	});
+	assert.equal(providers.find(row => row.vendor === "DEEPSEEK").count, 2);
+	const panel = readFileSync(new URL("../windows/panel.ps1", import.meta.url), "utf8");
+	assert.doesNotMatch(panel, /Edit-Keys|\$refs = @|\$names = @/);
+	assert.match(panel, /'provider' \{ Edit-Accounts/);
+});
+
+test("disabled legacy environment rows cannot be reactivated by the Windows worker", () => {
+	const args = [fileURLToPath(new URL("../windows/snapshot.mjs", import.meta.url)), "--pipe"];
+	const output = spawnSync(process.execPath, args, {
+		env: { ...process.env, KIMI_API_KEY: "blocked-env" }, timeout: 5000,
+		input: JSON.stringify({ extra: { legacy: {}, accounts: [] } }), encoding: "utf8"
+	});
+	assert.equal(output.status, 0);
+	assert.match(output.stdout, /Settings/);
+	assert.doesNotMatch(output.stdout + output.stderr, /Kimi|blocked-env/);
 });

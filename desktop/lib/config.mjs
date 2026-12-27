@@ -95,6 +95,7 @@ export const DESKTOP_DEFAULTS = Object.freeze({
 	locale: "auto",
 	panelMode: "floating",
 	showBalances: true,
+	accountAliases: {},
 	extraAccounts: normalizeExtraAccounts(undefined),
 	// Legacy keys and the Keychain reference are private to the server.
 	keychainId: "",
@@ -490,6 +491,9 @@ export function normalizeDesktopConfig(raw) {
 		showBalances: typeof input.showBalances === "boolean" ? input.showBalances : defaults.showBalances,
 		keychainId: typeof input.keychainId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.keychainId)
 			? input.keychainId : "",
+		accountAliases: Object.fromEntries([...DESKTOP_PROVIDER_IDS, "opencode-console"]
+			.filter(id => typeof input.accountAliases?.[id] === "string" && /^[A-Z0-9][A-Z0-9_]{0,31}$/.test(input.accountAliases[id]))
+			.map(id => [id, input.accountAliases[id]])),
 		extraAccounts: readDesktopAccounts(input.extraAccounts),
 		credentials: normalizeCredentials(input.credentials)
 	};

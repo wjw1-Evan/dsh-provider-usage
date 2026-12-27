@@ -25,7 +25,6 @@
 		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {
 			void checkForAppUpdate(true, { manual: true });
 		});
-		for (const row of PROVIDER_SWITCHES) row.toggle.addEventListener("change", updateProviderNotes);
 		AUTO_REDEEM_TOGGLE.addEventListener("change", syncAutoRedeemControls);
 
 		PROVIDERS_EL.addEventListener("click", (event) => {

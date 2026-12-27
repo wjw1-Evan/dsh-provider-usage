@@ -916,3 +916,37 @@ test("settings discovery suggests local credentials but leaves saved accounts an
 	assert.ok(!body.extraAccounts.accounts.some(row => refs.includes(row.ref)));
 	assert.equal(wire.requests.length, 0);
 });
+
+test("Kimi primary and named accounts keep their labels, regions and enable flags independently", async t => {
+	const config = {
+		deepseekEnabled: false, opencodeGoEnabled: false, commandCodeEnabled: false,
+		glmEnabled: false, kimiEnabled: true, minimaxEnabled: false, updateCheck: false
+	};
+	const settings = makeSettings({ value: config, onUpdate: patch => Object.assign(config, patch) });
+	const before = globalThis.fetch;
+	t.after(() => { globalThis.fetch = before; });
+	const { routes, wire } = boot({ settings, config, credentialMap: { KIMI_WORK: "key-one", KIMI_HOME: "key-two" } });
+	const path = "/provider-usage/settings";
+	const post = patch => callRoute(routes, path, {
+		method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ patch })
+	});
+	const primary = { id: "kimi", alias: "WORK", removed: false };
+	const second = { vendor: "KIMI_INTL", alias: "HOME", ref: "KIMI_HOME", enabled: true };
+	for (const bad of [[primary, primary], [{ ...primary, alias: "bad!" }], [{ ...primary, key: "secret" }], [{ ...primary, id: "unknown" }]]) {
+		assert.equal((await post({ primaryAccounts: bad })).status, 400);
+	}
+	assert.equal((await post({
+		primaryAccounts: [primary], kimiApiKeyEnv: "KIMI_WORK", kimiRegion: "cn",
+		extraAccounts: { accounts: [second], codex: false, claude: false }
+	})).status, 200);
+	const usage = async () => (await callRoute(routes, "/provider-usage/usage")).body.providers;
+	const both = await usage();
+	assert.equal(both.length, 2);
+	assert.match(both[0].name, /WORK$/);
+	assert.match(both[1].name, /HOME$/);
+	assert.ok(wire.requests.some(r => r.url.includes("api.kimi.com")));
+	assert.ok(wire.requests.some(r => r.url.includes("api.kimi.ai")));
+	assert.doesNotMatch(JSON.stringify(both), /key-one|key-two/);
+	assert.equal((await post({ primaryAccounts: [{ ...primary, removed: true }], kimiEnabled: false, kimiApiKeyEnv: "" })).status, 200);
+	assert.deepEqual((await usage()).map(row => row.id), ["kimi_intl:HOME"]);
+});

@@ -25,7 +25,6 @@
 	const SETTINGS_PATH = document.getElementById("config-path");
 	const SETTINGS_WARNINGS = document.getElementById("settings-warnings");
 	const SETTINGS_WARNINGS_LIST = document.getElementById("settings-warnings-list");
-	const CREDENTIAL_LIST = document.getElementById("credential-list");
 	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
 	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
 	const REFRESH_SELECT = document.getElementById("refresh-select");
@@ -41,26 +40,6 @@
 	const UPDATE_STATUS = document.getElementById("update-status");
 	const UPDATE_CHECK = document.getElementById("update-check");
 	const TOAST = document.getElementById("toast");
-
-	/**
-	 * The provider switches of the Settings sheet. `id` names the switch
-	 * (`provider-<id>`) and its note (`provider-note-<id>`); the other two name
-	 * the settings fields the switch and the note read.
-	 */
-	const PROVIDER_SWITCHES = [
-		{ id: "deepseek", enabledKey: "deepseekEnabled", refKey: "deepseekApiKeyEnv" },
-		{ id: "opencode-go", enabledKey: "opencodeGoEnabled", refKey: "opencodeGoApiKeyEnv" },
-		{ id: "command-code", enabledKey: "commandCodeEnabled", refKey: "commandCodeApiKeyEnv" },
-		{ id: "glm", enabledKey: "glmEnabled", refKey: "glmApiKeyEnv" },
-		{ id: "kimi", enabledKey: "kimiEnabled", refKey: "kimiApiKeyEnv" },
-		{ id: "minimax", enabledKey: "minimaxEnabled", refKey: "minimaxApiKeyEnv" }
-	].map((row) => ({
-		...row,
-		toggle: document.getElementById("provider-" + row.id),
-		note: document.getElementById("provider-note-" + row.id)
-	}));
-	// The reset-card controls follow the GLM switch alone.
-	const PROVIDER_GLM = PROVIDER_SWITCHES.find((row) => row.id === "glm").toggle;
 
 	const PROVIDER_META = [
 		{ id: "deepseek", name: "DeepSeek", short: "DS", order: 0 },

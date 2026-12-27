@@ -1038,3 +1038,56 @@ test("local provider discovery returns presence without provider requests or sil
 	assert.ok(!readFileSync(desktopConfigPath({ home, env }), "utf8").includes("secret"));
 	assert.equal(requests, 0);
 });
+
+test("the unified editor stores a regional default and additional Kimi account independently", async t => {
+	const { home, port, items } = await startServer(t);
+	const post = (body, route = "/api/credentials") => request(port, route, {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body
+	});
+	const base = { provider: "kimi", vendor: "KIMI_CN", enabled: true, alias: "WORK", action: "add", value: "primary-secret" };
+	assert.equal((await post({ ...base, region: "auto" })).status, 400);
+	const added = await post({ ...base, region: "CN" });
+	assert.equal(added.status, 200);
+	assert.equal(added.json.config.kimiRegion, "cn");
+	assert.equal(added.json.config.accountAliases.kimi, "WORK");
+	assert.ok(!added.body.includes("primary-secret"));
+	assert.equal((await post({ ...base, region: "INTL" })).status, 400, "adding again cannot replace the default");
+	const other = await post({ vendor: "KIMI_INTL", alias: "HOME", enabled: true, action: "add", value: "named-secret" }, "/api/accounts");
+	assert.equal(other.status, 200);
+	const ref = other.json.extraAccounts.accounts[0].ref;
+	const renamed = await post({ ...base, action: "edit", alias: "TEAM", enabled: false, value: "" });
+	assert.equal(renamed.json.config.kimiRegion, "cn");
+	assert.equal(renamed.json.config.accountAliases.kimi, "TEAM");
+	assert.equal(renamed.json.config.kimiEnabled, false);
+	assert.equal(renamed.json.config.extraAccounts.accounts[0].ref, ref);
+	assert.deepEqual([...items.values()], [{ KIMI_API_KEY: "primary-secret", [ref]: "named-secret" }]);
+	const update = await post({ ...base, action: "edit", value: "updated-secret" });
+	assert.equal(update.json.config.kimiEnabled, true);
+	assert.equal(update.json.config.kimiRegion, "cn");
+	assert.deepEqual([...items.values()], [{ KIMI_API_KEY: "updated-secret", [ref]: "named-secret" }]);
+	const deleted = await post({ ...base, action: "delete", value: "" });
+	assert.equal(deleted.json.config.accountAliases.kimi, undefined);
+	assert.equal(deleted.json.credentials.kimi.configured, false);
+	assert.deepEqual([...items.values()], [{ [ref]: "named-secret" }]);
+	assert.ok(!readFileSync(desktopConfigPath({home, env: {}}), "utf8").includes("secret"));
+});
+
+test("environment accounts remain external and a GLM key replacement resets spending consent", async t => {
+	const { port, items } = await startServer(t, { env: { ZAI_API_KEY: "external-secret" } });
+	const post = (body, route = "/api/credentials") => request(port, route, {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body
+	});
+	await post({ glmResetAutoUse: true }, "/api/settings");
+	const base = { provider: "glm", vendor: "GLM", enabled: false, alias: "WORK", action: "edit", value: "" };
+	const disabled = await post(base);
+	assert.equal(disabled.json.config.glmEnabled, false);
+	assert.equal(disabled.json.config.glmResetAutoUse, true);
+	assert.equal(items.size, 0);
+	assert.ok(!disabled.body.includes("external-secret"));
+	assert.equal((await post({ ...base, action: "delete" })).status, 400);
+	const override = await post({ ...base, enabled: true, value: "replacement" });
+	assert.equal(override.json.config.glmResetAutoUse, false);
+	assert.equal(override.json.credentials.glm.source, "keychain");
+	const fallback = await post({ ...base, action: "delete" });
+	assert.equal(fallback.json.credentials.glm.source, "env");
+});

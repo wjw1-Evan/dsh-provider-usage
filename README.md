@@ -46,19 +46,21 @@ Browser notifications are optional. While the widget is active, it can warn abou
 
 ## Account settings
 
-Settings lists detected logins, API keys and saved accounts first. Expand **More providers and accounts** at the bottom of the same list to configure other services. Saving an account moves it to the main list. Disabled accounts remain editable. Removing a link can leave a local credential available for setup.
+All eight online providers share one account manager in 1.3. Settings lists detected logins, API keys and saved accounts first. Expand **More providers and accounts** at the bottom of the same list to configure other services. Saving an account moves it to the main list. Disabled accounts remain editable. Removing a link can leave a local credential available for setup.
 
 OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` and `VERCEL_AI_GATEWAY_API_KEY`. Confirm a suggested key before use. Local files can suggest Codex or Claude Code without enabling snapshot reads.
 
 | App | Where to configure |
 |---|---|
-| DSH | Open Settings, select Use credential and save, or expand More providers and accounts to configure one manually |
+| DSH | Open Settings → More providers and accounts. Select a provider and region, choose Add account, enter an alias and credential name, then save |
 | macOS | Settings → More providers and accounts. Choose a provider and region, enter an alias and key, then add the account. Each edit saves separately in Keychain |
-| Windows | Settings → More providers and accounts → Add another account. Save a key, replace it, disable or delete the account. To change alias or vendor, delete and add again |
+| Windows | Settings → select a provider → Add account. Save a key, replace it, disable or delete the account. To change alias or vendor, delete and add again |
 
 Each app independently supports 16 additional accounts plus two local snapshot switches. Codex requires a recent session. [Claude Code requires status line setup](PRIVACY.md). Snapshots may reflect a previous login.
 
-**DSH example** Save your key in DSH Credentials as `OPENROUTER_WORK`. Choose **+ OpenRouter**, set the alias to `WORK`, enter `OPENROUTER_WORK` as the credential name, and save. Never paste an API key in the reference field. Removing the association leaves the DSH credential intact. Use a separate alias and credential for another account.
+**Two Kimi Code accounts in DSH**. Store separate keys as `KIMI_WORK` and `KIMI_HOME` in DSH Credentials. Select the Kimi Code region, click Add account, and enter alias `WORK` and reference `KIMI_WORK`. Repeat with `HOME` and `KIMI_HOME`, then save. You can also edit a detected account directly. Removing the association leaves the DSH credential intact. Never paste an API key in the reference field.
+
+Existing default accounts retain automatic login and region settings. Changing the default GLM credential clears automatic reset-card permission. Windows requires a new account to change a saved alias or region. Disable environment-backed accounts in the panel or remove their keys at the source.
 
 [DSH settings](docs/dsh-accounts.png) · [Mac settings](docs/mac-accounts.png)
 

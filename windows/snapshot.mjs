@@ -58,7 +58,7 @@ export function displayLines({ providers }, zh = false) {
 			if (lines.length === 1) lines.push(zh ? "暂无数据" : "No reading available");
 		}
 		return lines.join("\n");
-	}).join("\n\n") || (zh ? "打开「设置」查看服务商列表，添加密钥或启用本地快照。" : "Open Settings to configure provider keys, accounts and local snapshots.") + "\n\n" + Object.values(keys).join("\n");
+	}).join("\n\n") || (zh ? "打开「设置」查看服务商列表，添加密钥或启用本地快照。" : "Open Settings to configure provider keys, accounts and local snapshots.");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -73,7 +73,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			}
 			input = JSON.parse(data.trim());
 		}
-		const env = panelKeys(input.smoke ? {} : process.env, input.saved);
+		// Managed accounts have already resolved the selected slot. A
+		// disabled environment-backed row must not be re-enabled here.
+		const env = input.smoke ? {} : input.extra?.legacy
+			? panelKeys({}, input.extra.legacy) : panelKeys(process.env, input.saved);
 		const config = panelConfig(env);
 		const collector = createUsageCollector({ getConfig: () => config, env });
 		const [primary, extra] = await Promise.all([

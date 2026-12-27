@@ -92,6 +92,18 @@ const CREDENTIAL_FALLBACK_REFS = {
 	minimax: MINIMAX_KNOWN_REFS
 };
 
+// These adapter settings preserve the richer primary account features and
+// existing environment / Keychain overrides behind the shared account editor.
+const ACCOUNT_OPTIONS = {
+	deepseek: ["deepseekEnabled"],
+	"opencode-go": ["opencodeGoEnabled"],
+	"opencode-console": ["opencodeConsoleEnabled"],
+	"command-code": ["commandCodeEnabled"],
+	glm: ["glmEnabled", "glmRegion", "bigmodel", "zai"],
+	kimi: ["kimiEnabled", "kimiRegion", "cn", "intl"],
+	minimax: ["minimaxEnabled", "minimaxRegion", "cn", "intl"]
+};
+
 const MIME_TYPES = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
@@ -716,16 +728,45 @@ export function createDesktopServer(options = {}) {
 				return;
 			}
 			const current = load().config;
-			const ref = CREDENTIAL_PROVIDERS[provider](current);
+			const edit = body.value;
+			const status = credentialStatuses(current)[provider];
+			const managed = edit.action !== undefined;
+			const ref = managed && status.configured ? status.ref : CREDENTIAL_PROVIDERS[provider](current);
+			let patch;
+			if (managed) {
+				const [flag, regionKey, cn, intl] = ACCOUNT_OPTIONS[provider];
+				const invalid = () => sendJson(response, 400, { error: "invalid-account" });
+				if (typeof edit.alias !== "string" || !/^(?:[A-Z0-9][A-Z0-9_]{0,31})?$/.test(edit.alias)
+					|| typeof edit.enabled !== "boolean" || !["add", "edit", "delete"].includes(edit.action)) return invalid();
+				if (edit.action === "add" && (status.configured || !value)) return invalid();
+				if (edit.action === "delete" && (value || !["override", "keychain"].includes(status.source))) return invalid();
+				const accountAliases = { ...current.accountAliases, [provider]: edit.action === "delete" ? "" : edit.alias };
+				patch = { accountAliases, [flag]: edit.enabled };
+				// Pin a newly added regional account to the selected host. Existing
+				// keys retain their original route, including custom endpoints.
+				if (edit.action === "add" && regionKey) {
+					if (!["CN", "INTL"].includes(edit.region)) return invalid();
+					patch[regionKey] = edit.region === "CN" ? cn : intl;
+				}
+				// Never carry an automatic spend authorization to another key.
+				if (provider === "glm" && (value || edit.action === "delete")) patch.glmResetAutoUse = false;
+			}
 			if (!isCredentialRefName(ref)) {
 				sendJson(response, 400, { error: "invalid-credential-ref" });
 				return;
 			}
 			try {
-				const config = saveCredential(ref, value);
-				// The saved key belongs to one provider; the others keep their cache.
+				if (managed && edit.action === "edit" && !value) {
+					const disk = loadDesktopConfig({ home, env });
+					if (disk.error) return sendJson(response, 409, { error: "repair-settings" });
+					saveDesktopConfig({ ...disk.config, ...patch }, { home, env });
+				} else {
+					saveCredential(ref, value, undefined, patch);
+				}
+				const config = load().config;
 				invalidateFor(collector, current);
-				sendJson(response, 200, { credentials: credentialStatuses(config) });
+				autoRedeem.invalidateConfig?.();
+				sendJson(response, 200, { credentials: credentialStatuses(config), ...(managed ? { config: publicDesktopConfig(config) } : {}) });
 			} catch (error) {
 				sendJson(response, 500, {
 					error: "cannot-save-credential",

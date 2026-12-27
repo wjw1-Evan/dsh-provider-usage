@@ -94,8 +94,7 @@
 		if (field === "glmResetAutoUseBefore") return AUTO_REDEEM_BEFORE;
 		if (field === "showBalances") return SHOW_BALANCES;
 		if (field === "panelMode") return document.querySelector('input[name="panelMode"]:checked');
-		const row = PROVIDER_SWITCHES.find((entry) => entry.enabledKey === field);
-		return row ? row.toggle : null;
+		return null;
 	}
 
 	/** Every control a save can mark: one list for setting and clearing. */
@@ -103,7 +102,7 @@
 		const modes = Array.from(document.getElementsByName("panelMode") || []);
 		return [
 			REFRESH_SELECT, CACHE_SELECT, LOCALE_SELECT, AUTO_REDEEM_TOGGLE,
-			AUTO_REDEEM_BEFORE, SHOW_BALANCES, ...PROVIDER_SWITCHES.map((row) => row.toggle),
+			AUTO_REDEEM_BEFORE, SHOW_BALANCES,
 			...modes
 		].filter((control) => control && typeof control === "object");
 	}
@@ -133,6 +132,12 @@
 	async function saveSettings(event) {
 		event.preventDefault();
 		if (accountBusy || state.saving || !state.config) return;
+		if (extraUI.key.value || (extraUI.alias.value && extraUI.alias.value !== editingAccount?.alias)) {
+			moreProviders.open = true;
+			extraUI.status.textContent = t("extra.pending");
+			extraUI.save.focus();
+			return;
+		}
 		const modeInput = document.querySelector('input[name="panelMode"]:checked');
 		const patch = {
 			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
@@ -149,17 +154,11 @@
 			const value = Number(input.value);
 			if (Number.isFinite(value)) patch[key] = value;
 		}
-		for (const row of PROVIDER_SWITCHES) patch[row.enabledKey] = row.toggle.checked;
 
 		state.saving = true;
 		setSettingsBusy(true);
 		setSettingsStatus("", null);
 		clearSettingsFieldMarks();
-		// Only a provider switch that actually changed changes an identity the
-		// server caches by; the other settings just need the next poll's
-		// numbers, not a forced upstream read.
-		const identityChanged = Object.keys(patch).some((key) => key.endsWith("Enabled")
-			&& state.config !== null && (state.config[key] ?? true) !== patch[key]);
 		try {
 			const payload = await api("/api/settings", { method: "POST", body: patch });
 			state.settings = payload;
@@ -172,7 +171,7 @@
 			if (NATIVE) nativePost({ type: "panel-mode", mode: normalizePanelMode(state.config.panelMode) });
 			closeSettings();
 			showToast(t("settings.saved"));
-			refreshUsage({ force: identityChanged });
+			refreshUsage({ force: false });
 		} catch (error) {
 			markSettingsField(error);
 			setSettingsStatus(t("settings.saveFailed", { error: error.message }), false);

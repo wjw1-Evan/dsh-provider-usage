@@ -638,7 +638,7 @@ test("a save posts trimmed credential refs", async () => {
 		{ status: 200, body: { ok: true, revision: 3, value, detection: null } },
 		usage,
 		{ status: 200, body: { ok: true, revision: 4 } },
-		{ status: 200, body: { ok: true, revision: 4, value: { ...value, glmApiKeyEnv: "ZAI_CODING_KEY" }, detection: null } },
+		{ status: 200, body: { ok: true, revision: 4, value: { ...value, glmApiKeyEnv: "ZAI_CODING_KEY", glmResetAutoUse: false }, detection: null } },
 		usage
 	]);
 	try {
@@ -649,7 +649,7 @@ test("a save posts trimmed credential refs", async () => {
 		await findType(engine.tree, "button").find((button) => button.props.children === "cfg.save").props.onClick();
 		await engine.paint();
 		const write = net.requests.find((request) => request.init.method === "POST");
-		assert.deepEqual(JSON.parse(write.init.body), { patch: { glmApiKeyEnv: "ZAI_CODING_KEY" }, expectedRevision: 3 }, "the host's trim is applied before posting");
+		assert.deepEqual(JSON.parse(write.init.body), { patch: { glmApiKeyEnv: "ZAI_CODING_KEY", glmResetAutoUse: false }, expectedRevision: 3 }, "trim the reference and clear automatic spend permission on a new key");
 		assert.equal(engine.peek(1).glmApiKeyEnv, "ZAI_CODING_KEY");
 		assert.doesNotMatch(text(engine.tree), /cfg\.unsaved/);
 	} finally {

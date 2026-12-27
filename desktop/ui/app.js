@@ -27,7 +27,6 @@
 	const SETTINGS_PATH = document.getElementById("config-path");
 	const SETTINGS_WARNINGS = document.getElementById("settings-warnings");
 	const SETTINGS_WARNINGS_LIST = document.getElementById("settings-warnings-list");
-	const CREDENTIAL_LIST = document.getElementById("credential-list");
 	const AUTO_REDEEM_TOGGLE = document.getElementById("auto-redeem-toggle");
 	const AUTO_REDEEM_BEFORE = document.getElementById("auto-redeem-before");
 	const REFRESH_SELECT = document.getElementById("refresh-select");
@@ -43,26 +42,6 @@
 	const UPDATE_STATUS = document.getElementById("update-status");
 	const UPDATE_CHECK = document.getElementById("update-check");
 	const TOAST = document.getElementById("toast");
-
-	/**
-	 * The provider switches of the Settings sheet. `id` names the switch
-	 * (`provider-<id>`) and its note (`provider-note-<id>`); the other two name
-	 * the settings fields the switch and the note read.
-	 */
-	const PROVIDER_SWITCHES = [
-		{ id: "deepseek", enabledKey: "deepseekEnabled", refKey: "deepseekApiKeyEnv" },
-		{ id: "opencode-go", enabledKey: "opencodeGoEnabled", refKey: "opencodeGoApiKeyEnv" },
-		{ id: "command-code", enabledKey: "commandCodeEnabled", refKey: "commandCodeApiKeyEnv" },
-		{ id: "glm", enabledKey: "glmEnabled", refKey: "glmApiKeyEnv" },
-		{ id: "kimi", enabledKey: "kimiEnabled", refKey: "kimiApiKeyEnv" },
-		{ id: "minimax", enabledKey: "minimaxEnabled", refKey: "minimaxApiKeyEnv" }
-	].map((row) => ({
-		...row,
-		toggle: document.getElementById("provider-" + row.id),
-		note: document.getElementById("provider-note-" + row.id)
-	}));
-	// The reset-card controls follow the GLM switch alone.
-	const PROVIDER_GLM = PROVIDER_SWITCHES.find((row) => row.id === "glm").toggle;
 
 	const PROVIDER_META = [
 		{ id: "deepseek", name: "DeepSeek", short: "DS", order: 0 },
@@ -86,7 +65,12 @@
 	const TOAST_LEAVE_MS = 120;
 	const STRINGS = {
 		zh: {
-			"extra.title": "更多账号",
+			"extra.title": "管理账号",
+			"extra.pending": "请先保存或取消正在编辑的账号。",
+			"extra.default": "默认账号",
+			"extra.auto": "自动区域",
+			"extra.source": "OpenCode 控制台令牌",
+			"extra.aliasNeeded": "请输入不同的账号别名。",
 			"extra.hint": "密钥保存在钥匙串。别名可留空，或用大写字母、数字和下划线。每项单独保存，立即生效。",
 			"extra.vendor": "服务商",
 			"extra.alias": "别名（例如 WORK）",
@@ -333,7 +317,12 @@
 			"toast.hideUnavailable": "隐藏功能仅在桌面应用中可用。"
 		},
 		en: {
-			"extra.title": "Additional accounts",
+			"extra.title": "Manage accounts",
+			"extra.pending": "Save or cancel the account draft first.",
+			"extra.default": "Default",
+			"extra.auto": "Auto region",
+			"extra.source": "OpenCode console token",
+			"extra.aliasNeeded": "Choose a different account alias.",
 			"extra.hint": "Keys stay in Keychain. Optional aliases use A–Z, digits and underscores. Each change here saves separately and takes effect immediately.",
 			"extra.vendor": "Provider",
 			"extra.alias": "Alias (e.g. WORK)",
@@ -2228,6 +2217,8 @@
 	}
 	function createProviderCard(provider, deltas) {
 		const info = PROVIDER_INDEX[provider.id] || { name: provider.name || provider.id, short: provider.short || String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
+		const alias = state.config?.accountAliases?.[provider.id];
+		const name = alias ? info.name + " · " + alias : info.name;
 		const card = el("article", "provider provider-" + provider.id);
 		const collapsed = collapsedProviders().has(provider.id);
 		if (collapsed) card.classList.add("is-collapsed");
@@ -2243,7 +2234,7 @@
 		// the keyboard as well as the pointer.
 		const badge = el("button", "provider-badge", info.short);
 		badge.type = "button";
-		badge.setAttribute("aria-label", String(info.name || provider.id || ""));
+		badge.setAttribute("aria-label", String(name || provider.id || ""));
 		if (provider.status !== "ok") badge.classList.add("is-muted");
 		top.appendChild(badge);
 
@@ -2253,7 +2244,7 @@
 		head.setAttribute("aria-expanded", collapsed ? "false" : "true");
 
 		const title = el("div", "provider-title");
-		title.appendChild(el("h2", null, info.name));
+		title.appendChild(el("h2", null, name));
 		head.appendChild(title);
 
 		const chip = providerChip(provider);
@@ -2609,20 +2600,6 @@
 			: launch.enabled ? t("settings.launchEnabled") : t("settings.launchDisabled");
 	}
 
-	/** Editable key rows; `refKey` is the desktop settings field naming the credential ref. */
-	const CREDENTIAL_FIELDS = [
-		{ provider: "deepseek", labelKey: "credentials.deepseek", refKey: "deepseekApiKeyEnv" },
-		{ provider: "opencode-go", labelKey: "credentials.opencodeGo", refKey: "opencodeGoApiKeyEnv" },
-		{ provider: "opencode-console", labelKey: "credentials.opencodeConsole", refKey: "opencodeConsoleApiKeyEnv" },
-		{ provider: "command-code", labelKey: "credentials.commandCode", refKey: "commandCodeApiKeyEnv" },
-		{ provider: "glm", labelKey: "credentials.glm", refKey: "glmApiKeyEnv" },
-		{ provider: "kimi", labelKey: "credentials.kimi", refKey: "kimiApiKeyEnv" },
-		{ provider: "minimax", labelKey: "credentials.minimax", refKey: "minimaxApiKeyEnv" }
-	];
-	const CREDENTIAL_INPUT_PREFIX = "credential-input-";
-	/** Providers whose credential request is in flight; their rows stay disabled. */
-	const credentialBusy = new Set();
-
 	function selectValue(select, value) {
 		const text = String(value);
 		const exists = Array.prototype.some.call(select.options, (option) => option.value === text);
@@ -2679,18 +2656,13 @@
 
 	/** The lead only matters while the switch is on and GLM itself is enabled. */
 	function syncAutoRedeemControls() {
-		AUTO_REDEEM_TOGGLE.disabled = !PROVIDER_GLM.checked;
-		AUTO_REDEEM_BEFORE.disabled = !PROVIDER_GLM.checked || !AUTO_REDEEM_TOGGLE.checked;
+		AUTO_REDEEM_TOGGLE.disabled = state.config?.glmEnabled === false;
+		AUTO_REDEEM_BEFORE.disabled = state.config?.glmEnabled === false || !AUTO_REDEEM_TOGGLE.checked;
 	}
 
 	function populateSettings() {
 		if (!state.config) return;
 		const config = state.config;
-
-		for (const row of PROVIDER_SWITCHES) {
-			row.toggle.checked = config[row.enabledKey] !== false;
-			row.note.textContent = noteFor(row.toggle.checked, config[row.refKey]);
-		}
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
@@ -2717,7 +2689,6 @@
 
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
 		renderSettingsWarnings();
-		renderCredentialRows();
 		editAccount(null);
 		renderExtraAccounts();
 
@@ -2756,160 +2727,24 @@
 		if (status.source === "keychain") return t("credentials.saved");
 		return t("credentials.fromEnv", { ref: status.ref || "" });
 	}
-
-	/** The credential row currently in the document for `provider`, if any. */
-	function credentialRow(provider) {
-		if (!CREDENTIAL_LIST || !CREDENTIAL_LIST.children) return null;
-		for (const row of Array.from(CREDENTIAL_LIST.children)) {
-			const controls = row && row.children ? row.children[1] : null;
-			const input = controls && controls.children ? controls.children[0] : null;
-			if (input && input.id === CREDENTIAL_INPUT_PREFIX + provider) return row;
-		}
-		return null;
-	}
-
-	/** Disable one row's input and both buttons while its request is in flight. */
-	function setCredentialRowBusy(provider, busy) {
-		const row = credentialRow(provider);
-		if (!row) return;
-		for (const node of Array.from(row.children[1].children)) {
-			if (node) node.disabled = busy;
-		}
-	}
-
-	/** Values typed into the rows that are about to be rebuilt, keyed by provider. */
-	function credentialDrafts() {
-		const drafts = new Map();
-		if (!CREDENTIAL_LIST || !CREDENTIAL_LIST.children) return drafts;
-		for (const row of Array.from(CREDENTIAL_LIST.children)) {
-			const controls = row && row.children ? row.children[1] : null;
-			const input = controls && controls.children ? controls.children[0] : null;
-			if (!input || typeof input.id !== "string" || input.id.indexOf(CREDENTIAL_INPUT_PREFIX) !== 0) continue;
-			drafts.set(input.id.slice(CREDENTIAL_INPUT_PREFIX.length), input.value);
-		}
-		return drafts;
-	}
-
-	/**
-	 * Rebuild the key rows. A saved value is never sent back to the page, so
-	 * the row only shows its presence and source; a draft typed into a row but
-	 * not yet submitted is carried across the rebuild.
-	 */
-	function renderCredentialRows() {
-		if (!CREDENTIAL_LIST || !state.config) return;
-		// The rows are rebuilt on every settings load/save: keep what was typed
-		// (and not yet sent) instead of silently dropping it.
-		const drafts = credentialDrafts();
-		CREDENTIAL_LIST.replaceChildren();
-		for (const field of CREDENTIAL_FIELDS) {
-			const status = credentialStatus(field.provider);
-			const row = el("div", "credential-row");
-			const head = el("div", "credential-head");
-			const label = el("label", "credential-label", t(field.labelKey));
-			const refValue = state.config[field.refKey] || "";
-			head.appendChild(label);
-			// The env-var name is useful when one is configured; the empty
-			// placeholder used to render as a stray dash at the row's right edge.
-			if (refValue !== "") head.appendChild(el("code", "credential-ref", refValue));
-
-			const controls = el("div", "credential-controls");
-			const input = el("input", "credential-input");
-			input.type = "password";
-			input.autocomplete = "new-password";
-			input.spellcheck = false;
-			input.placeholder = t("credentials.placeholder");
-			input.id = CREDENTIAL_INPUT_PREFIX + field.provider;
-			input.value = drafts.get(field.provider) || "";
-			label.setAttribute("for", input.id);
-			const save = el("button", "button button-ghost credential-save", t("credentials.save"));
-			save.type = "button";
-			save.setAttribute("aria-label", t("credentials.save") + " · " + t(field.labelKey));
-			const clear = el("button", "button button-ghost credential-clear", t("credentials.clear"));
-			clear.type = "button";
-			clear.setAttribute("aria-label", t("credentials.clear") + " · " + t(field.labelKey));
-			if (credentialBusy.has(field.provider)) {
-				input.disabled = true;
-				save.disabled = true;
-				clear.disabled = true;
-			}
-			controls.appendChild(input);
-			controls.appendChild(save);
-			controls.appendChild(clear);
-
-			const note = el("p", "settings-hint credential-note", credentialNoteText(status));
-			note.classList.toggle("is-ok", status.configured === true);
-			save.addEventListener("click", () => saveCredential(field, input, note, false));
-			clear.addEventListener("click", () => saveCredential(field, input, note, true));
-			input.addEventListener("keydown", (event) => {
-				if (event.key !== "Enter") return;
-				event.preventDefault();
-				saveCredential(field, input, note, false);
-			});
-
-			row.appendChild(head);
-			row.appendChild(controls);
-			row.appendChild(note);
-			CREDENTIAL_LIST.appendChild(row);
-		}
-	}
-
-	/**
-	 * Save (or with `clear`, remove) one key through the API. The response
-	 * carries presence/source only, never the value.
-	 */
-	async function saveCredential(field, input, note, clear) {
-		if (credentialBusy.has(field.provider)) return;
-		const value = clear ? "" : String(input.value || "").trim();
-		if (!clear && value === "") return;
-		credentialBusy.add(field.provider);
-		setCredentialRowBusy(field.provider, true);
-		note.textContent = t("credentials.saving");
-		note.classList.remove("is-ok");
-		try {
-			const payload = await api("/api/credentials", {
-				method: "POST",
-				body: { provider: field.provider, value }
-			});
-			input.value = "";
-			if (state.settings && payload && payload.credentials) {
-				state.settings.credentials = payload.credentials;
-				renderProviderGroups();
-				alertBaselines.clear();
-			}
-			const status = credentialStatus(field.provider);
-			// The row may have been rebuilt by a settings save while the request
-			// was in flight: update the row that is on screen now, never a
-			// detached one.
-			const row = credentialRow(field.provider);
-			if (row) {
-				const rowInput = row.children[1].children[0];
-				const rowNote = row.children[2];
-				if (rowInput) rowInput.value = "";
-				if (rowNote) {
-					rowNote.textContent = credentialNoteText(status);
-					rowNote.classList.toggle("is-ok", status.configured === true);
-				}
-			}
-			showToast(t(clear ? "credentials.cleared" : "credentials.saved"));
-			refreshUsage({ force: true });
-		} catch (error) {
-			const row = credentialRow(field.provider);
-			const rowNote = row ? row.children[2] : note;
-			if (rowNote) {
-				rowNote.textContent = t("credentials.saveFailed", { error: error.message });
-				rowNote.classList.remove("is-ok");
-			}
-		} finally {
-			credentialBusy.delete(field.provider);
-			setCredentialRowBusy(field.provider, false);
-		}
-	}
-	const EXTRA_VENDORS = {
+	// Every online account uses the same editor. Existing full-feature adapters
+	// retain their configured route, Keychain reference and optional CLI login.
+	const ACCOUNT_TYPES = {
 		OPENROUTER: "OpenRouter", VERCEL: "Vercel AI Gateway", DEEPSEEK: "DeepSeek",
 		OPENCODE_GO: "OpenCode GO", COMMAND_CODE: "Command Code",
 		GLM_CN: "GLM · BigModel", GLM_INTL: "GLM · Z.ai",
 		KIMI_CN: "Kimi Code · CN", KIMI_INTL: "Kimi Code · Intl",
-		MINIMAX_CN: "MiniMax · CN", MINIMAX_INTL: "MiniMax · Intl"
+		MINIMAX_CN: "MiniMax · CN", MINIMAX_INTL: "MiniMax · Intl",
+		OPENCODE_CONSOLE: "OpenCode Console"
+	};
+	const ADAPTERS = {
+		deepseek: { type: "DEEPSEEK", key: "deepseek" },
+		"opencode-go": { type: "OPENCODE_GO", key: "opencodeGo" },
+		"opencode-console": { type: "OPENCODE_CONSOLE", key: "opencodeConsole", local: "opencode" },
+		"command-code": { type: "COMMAND_CODE", key: "commandCode", local: "commandCode" },
+		glm: { type: "GLM", key: "glm", regions: { bigmodel: "CN", zai: "INTL", global: "INTL" } },
+		kimi: { type: "KIMI", key: "kimi", regions: { cn: "CN", intl: "INTL" } },
+		minimax: { type: "MINIMAX", key: "minimax", regions: { cn: "CN", intl: "INTL" } }
 	};
 	const extraUI = {};
 	for (const id of ["settings", "vendor", "list", "key", "alias", "save", "cancel", "status", "codex", "claude"]) {
@@ -2918,64 +2753,50 @@
 	const moreProviders = document.getElementById("more-providers");
 	let discovered = {};
 	let discoveryRequest = 0;
+	let editingAccount = null;
+	let accountBusy = false;
 
-	// Run only when opening Settings. The server returns booleans and vendor
-	// ids, never credentials, account names, session text or filesystem paths.
 	async function discoverProviders() {
 		const request = ++discoveryRequest;
 		try {
 			const data = await api("/api/discovery");
 			if (request !== discoveryRequest || !Array.isArray(data?.vendors)) return;
 			discovered = data;
-			renderProviderGroups();
-		} catch { /* Keep the saved accounts available even if discovery fails. */ }
+			renderExtraAccounts();
+		} catch { /* Local discovery must never block editing configured accounts. */ }
 	}
 
-	function renderProviderGroups() {
-		if (!state.config) return;
-		const primary = [], missing = [], snapshots = [], hiddenSnapshots = [];
-		for (const row of PROVIDER_SWITCHES) {
-			const local = (row.id === "command-code" && discovered.commandCode)
-				|| (row.id === "opencode-go" && (discovered.opencode || credentialStatus("opencode-console").configured));
-			const configured = credentialStatus(row.id).configured;
-			if (local && !configured && row.toggle.checked) row.note.textContent = t("discovery.local");
-			else row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
-			(configured || local ? primary : missing).push(document.getElementById("switch-" + row.id));
+	function adapterAccounts() {
+		const result = [];
+		for (const [provider, adapter] of Object.entries(ADAPTERS)) {
+			const status = credentialStatus(provider);
+			if (!status.configured && !discovered[adapter.local]) continue;
+			const region = state.config[adapter.key + "Region"] || "auto";
+			const suffix = adapter.regions?.[region];
+			const vendor = adapter.type + (suffix ? "_" + suffix : "");
+			const label = ACCOUNT_TYPES[vendor] || PROVIDER_INDEX[provider].name + " · " + (region === "auto" ? t("extra.auto") : region);
+			result.push({
+				provider, vendor, label,
+				alias: state.config.accountAliases?.[provider] || "",
+				enabled: state.config[adapter.key + "Enabled"] !== false,
+				canRemove: status.source === "keychain" || status.source === "override",
+				source: status.configured ? credentialNoteText(status) : t("discovery.local")
+			});
 		}
-		const extra = state.config.extraAccounts || { accounts: [] };
-		for (const id of ["codex", "claude"]) {
-			(extra[id] || discovered[id] ? snapshots : hiddenSnapshots).push(document.getElementById("switch-" + id));
-		}
-		document.getElementById("configured-providers").replaceChildren(...primary);
-		document.getElementById("more-primary").replaceChildren(...missing);
-		document.getElementById(credentialStatus("glm").configured ? "configured-glm" : "more-glm")
-			.replaceChildren(document.getElementById("glm-reset-options"));
-		document.getElementById("configured-snapshots").replaceChildren(...snapshots);
-		document.getElementById("more-snapshots").replaceChildren(...hiddenSnapshots);
-		const detected = document.getElementById("detected-accounts");
-		detected.replaceChildren();
-		for (const vendor of discovered.vendors || []) {
-			if (!Object.hasOwn(EXTRA_VENDORS, vendor) || extra.accounts.some(a => a.vendor === vendor && !a.alias)) continue;
-			const row = el("div", "credential-controls extra-account");
-			const label = el("div", "switch-text");
-			label.appendChild(el("strong", "", EXTRA_VENDORS[vendor]));
-			label.appendChild(el("small", "", t("discovery.key")));
-			row.appendChild(label);
-			const use = el("button", "button button-ghost", t("discovery.import"));
-			use.type = "button";
-			use.addEventListener("click", () => changeAccount({ action: "import", vendor }));
-			row.appendChild(use);
-			detected.appendChild(row);
-		}
-		document.getElementById("providers-empty").hidden = Boolean(primary.length || snapshots.length || extra.accounts.length || detected.children.length);
+		return result;
 	}
 
-	let editingAccount = null;
-	let accountBusy = false;
 	function editAccount(row) {
 		editingAccount = row;
+		extraUI.vendor.replaceChildren();
+		const options = row ? [[row.vendor, row.label || ACCOUNT_TYPES[row.vendor]]] : Object.entries(ACCOUNT_TYPES);
+		for (const [value, name] of options) {
+			const option = el("option", "", value === "OPENCODE_CONSOLE" ? t("extra.source") : name);
+			option.value = value;
+			extraUI.vendor.appendChild(option);
+		}
 		extraUI.vendor.disabled = Boolean(row);
-		extraUI.vendor.value = row ? row.vendor : "OPENROUTER";
+		extraUI.vendor.value = row ? row.vendor : options[0][0];
 		extraUI.alias.value = row ? row.alias : "";
 		extraUI.alias.placeholder = t("extra.alias");
 		extraUI.key.value = "";
@@ -2992,14 +2813,23 @@
 		SETTINGS_SAVE.disabled = true;
 		extraUI.status.textContent = t("credentials.saving");
 		try {
-			const result = await api("/api/accounts", { method: "POST", body });
-			state.config.extraAccounts = result.extraAccounts;
+			const result = await api(body.provider ? "/api/credentials" : "/api/accounts", { method: "POST", body });
+			if (body.provider) {
+				state.settings.credentials = result.credentials;
+				state.settings.config = state.config = result.config;
+				if (body.provider === "glm" && (body.value || body.action === "delete")) {
+					AUTO_REDEEM_TOGGLE.checked = false;
+				}
+				syncAutoRedeemControls();
+			} else {
+				state.config.extraAccounts = result.extraAccounts;
+			}
 			alertBaselines.clear();
 			state.balances = {};
-			if (body.action === "add" || (body.ref && body.ref === editingAccount?.ref)) editAccount(null);
+			if (body.action === "add" || (body.provider && body.provider === editingAccount?.provider)
+				|| (body.ref && body.ref === editingAccount?.ref)) editAccount(null);
 			renderExtraAccounts();
 			extraUI.status.textContent = t("settings.saved");
-			// A forced request already running may still refer to the old key.
 			if (state.inflight) await state.inflight;
 			void refreshUsage({ force: true });
 		} catch (error) {
@@ -3012,80 +2842,123 @@
 		}
 	}
 
-	function renderExtraAccounts() {
-		renderProviderGroups();
-		const extra = state.config.extraAccounts || { accounts: [] };
-		extraUI.codex.checked = Boolean(extra.codex);
-		extraUI.claude.checked = Boolean(extra.claude);
-		extraUI.list.replaceChildren();
-		for (const account of extra.accounts) {
-			const label = EXTRA_VENDORS[account.vendor] + (account.alias ? " · " + account.alias : "");
-			const row = el("div", "credential-controls extra-account");
-			row.appendChild(el("span", "credential-label", label));
-			const toggle = el("input", "switch");
-			toggle.type = "checkbox";
-			toggle.checked = account.enabled;
-			toggle.setAttribute("aria-label", label);
-			toggle.addEventListener("change", () => changeAccount({ ...account, enabled: toggle.checked, action: "edit", value: "" }));
-			row.appendChild(toggle);
-			const edit = el("button", "button button-ghost", t("extra.edit"));
-			edit.type = "button";
-			edit.setAttribute("aria-label", t("extra.edit") + " · " + label);
-			edit.addEventListener("click", () => {
-				moreProviders.open = true;
-				editAccount(account);
-				extraUI.alias.focus();
-			});
-			row.appendChild(edit);
+	function accountRequest(account, action, changes = {}) {
+		const { provider, ref, enabled, alias, vendor } = account;
+		return changeAccount({ provider, ref, action, enabled, alias, vendor, value: "", ...changes });
+	}
+
+	function renderAccount(account) {
+		const label = (account.label || ACCOUNT_TYPES[account.vendor]) + " · " + (account.alias || t("extra.default"));
+		const row = el("div", "credential-controls extra-account");
+		const heading = el("span", "credential-label", label);
+		if (account.source) heading.appendChild(el("small", "settings-hint", account.source));
+		row.appendChild(heading);
+		const toggle = el("input", "switch");
+		toggle.type = "checkbox";
+		toggle.checked = account.enabled;
+		toggle.setAttribute("aria-label", label);
+		toggle.addEventListener("change", () => accountRequest(account, "edit", { enabled: toggle.checked }));
+		row.appendChild(toggle);
+		const edit = el("button", "button button-ghost", t("extra.edit"));
+		edit.type = "button";
+		edit.setAttribute("aria-label", t("extra.edit") + " · " + label);
+		edit.addEventListener("click", () => {
+			moreProviders.open = true;
+			editAccount(account);
+			extraUI.alias.focus();
+		});
+		row.appendChild(edit);
+		if (account.canRemove !== false) {
 			const remove = el("button", "button button-ghost", t("extra.delete"));
 			remove.type = "button";
+			remove.setAttribute("aria-label", t("extra.delete") + " · " + label);
 			let armed = false;
 			remove.addEventListener("click", () => {
-				if (armed) return changeAccount({ action: "delete", ref: account.ref });
+				if (armed) return accountRequest(account, "delete");
 				armed = true;
 				remove.textContent = t("extra.confirm");
 				setTimeout(() => { armed = false; remove.textContent = t("extra.delete"); }, 4000);
 			});
 			row.appendChild(remove);
-			extraUI.list.appendChild(row);
 		}
+		return row;
+	}
+
+	function renderExtraAccounts() {
+		if (!state.config) return;
+		const extra = state.config.extraAccounts || { accounts: [] };
+		const primary = adapterAccounts();
+		const rows = [...primary, ...extra.accounts];
+		extraUI.list.replaceChildren(...rows.map(renderAccount));
+		document.getElementById("glm-reset-options").hidden = !primary.some(account => account.provider === "glm");
+		const snapshots = [], hiddenSnapshots = [];
+		for (const id of ["codex", "claude"]) {
+			extraUI[id].checked = Boolean(extra[id]);
+			(extra[id] || discovered[id] ? snapshots : hiddenSnapshots).push(document.getElementById("switch-" + id));
+		}
+		document.getElementById("configured-snapshots").replaceChildren(...snapshots);
+		document.getElementById("more-snapshots").replaceChildren(...hiddenSnapshots);
+		const detected = document.getElementById("detected-accounts");
+		detected.replaceChildren();
+		for (const vendor of discovered.vendors || []) {
+			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor && !a.alias)) continue;
+			const row = el("div", "credential-controls extra-account");
+			const label = el("div", "switch-text");
+			label.appendChild(el("strong", "", ACCOUNT_TYPES[vendor]));
+			label.appendChild(el("small", "", t("discovery.key")));
+			row.appendChild(label);
+			const use = el("button", "button button-ghost", t("discovery.import"));
+			use.type = "button";
+			use.addEventListener("click", () => changeAccount({ action: "import", vendor }));
+			row.appendChild(use);
+			detected.appendChild(row);
+		}
+		document.getElementById("providers-empty").hidden = Boolean(rows.length || snapshots.length || detected.children.length);
 	}
 
 	function bindExtraAccounts() {
-		for (const [value, name] of Object.entries(EXTRA_VENDORS)) {
-			const option = el("option", "", name);
-			option.value = value;
-			extraUI.vendor.appendChild(option);
-		}
-		// Do not carry a pending key to a different provider or region.
 		extraUI.vendor.addEventListener("change", () => { extraUI.key.value = ""; });
-		const submit = () => changeAccount({
-			action: editingAccount ? "edit" : "add",
-			ref: editingAccount?.ref,
-			enabled: editingAccount?.enabled ?? true,
-			vendor: extraUI.vendor.value,
-			alias: extraUI.alias.value.trim().toUpperCase(),
-			value: extraUI.key.value.trim()
-		});
+		for (const input of [extraUI.alias, extraUI.key]) {
+			input.addEventListener("input", () => { extraUI.cancel.hidden = false; });
+			input.addEventListener("keydown", event => {
+				if (event.key === "Enter") {
+					event.preventDefault();
+					submit();
+				}
+			});
+		}
+		const submit = () => {
+			const vendor = extraUI.vendor.value;
+			const alias = extraUI.alias.value.trim().toUpperCase();
+			const value = extraUI.key.value.trim();
+			const primary = adapterAccounts();
+			const present = [...primary, ...(state.config.extraAccounts?.accounts || [])];
+			const same = account => editingAccount && (account.provider
+				? account.provider === editingAccount.provider : account.ref === editingAccount.ref);
+			if (present.some(account => !same(account) && account.vendor === vendor && account.alias === alias)) {
+				extraUI.status.textContent = t("extra.aliasNeeded");
+				return;
+			}
+			if (editingAccount) return accountRequest(editingAccount, "edit", { alias, value });
+			const [provider] = Object.entries(ADAPTERS).find(([, adapter]) =>
+				adapter.type === vendor || (adapter.regions && vendor.startsWith(adapter.type + "_"))) || [];
+			const occupied = primary.some(account => account.provider === provider);
+			if (!value || (occupied && vendor === "OPENCODE_CONSOLE")) {
+				extraUI.status.textContent = t("extra.invalid");
+				return;
+			}
+			const body = { action: "add", vendor, alias, value, enabled: true };
+			if (provider && !occupied) {
+				body.provider = provider;
+				if (ADAPTERS[provider].regions) body.region = vendor.split("_").pop();
+			}
+			return changeAccount(body);
+		};
 		extraUI.save.addEventListener("click", submit);
 		extraUI.cancel.addEventListener("click", () => editAccount(null));
-		for (const input of [extraUI.alias, extraUI.key]) input.addEventListener("keydown", event => {
-			if (event.key === "Enter") {
-				event.preventDefault();
-				submit();
-			}
-		});
 		for (const input of [extraUI.codex, extraUI.claude]) input.addEventListener("change", () =>
 			changeAccount({ action: "snapshots", codex: extraUI.codex.checked, claude: extraUI.claude.checked }));
 	}
-	function updateProviderNotes() {
-		if (!state.config) return;
-		for (const row of PROVIDER_SWITCHES) {
-			row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
-		}
-		syncAutoRedeemControls();
-	}
-
 	async function loadSettings() {
 		try {
 			const payload = await api("/api/settings");
@@ -3210,8 +3083,7 @@
 		if (field === "glmResetAutoUseBefore") return AUTO_REDEEM_BEFORE;
 		if (field === "showBalances") return SHOW_BALANCES;
 		if (field === "panelMode") return document.querySelector('input[name="panelMode"]:checked');
-		const row = PROVIDER_SWITCHES.find((entry) => entry.enabledKey === field);
-		return row ? row.toggle : null;
+		return null;
 	}
 
 	/** Every control a save can mark: one list for setting and clearing. */
@@ -3219,7 +3091,7 @@
 		const modes = Array.from(document.getElementsByName("panelMode") || []);
 		return [
 			REFRESH_SELECT, CACHE_SELECT, LOCALE_SELECT, AUTO_REDEEM_TOGGLE,
-			AUTO_REDEEM_BEFORE, SHOW_BALANCES, ...PROVIDER_SWITCHES.map((row) => row.toggle),
+			AUTO_REDEEM_BEFORE, SHOW_BALANCES,
 			...modes
 		].filter((control) => control && typeof control === "object");
 	}
@@ -3249,6 +3121,12 @@
 	async function saveSettings(event) {
 		event.preventDefault();
 		if (accountBusy || state.saving || !state.config) return;
+		if (extraUI.key.value || (extraUI.alias.value && extraUI.alias.value !== editingAccount?.alias)) {
+			moreProviders.open = true;
+			extraUI.status.textContent = t("extra.pending");
+			extraUI.save.focus();
+			return;
+		}
 		const modeInput = document.querySelector('input[name="panelMode"]:checked');
 		const patch = {
 			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
@@ -3265,17 +3143,11 @@
 			const value = Number(input.value);
 			if (Number.isFinite(value)) patch[key] = value;
 		}
-		for (const row of PROVIDER_SWITCHES) patch[row.enabledKey] = row.toggle.checked;
 
 		state.saving = true;
 		setSettingsBusy(true);
 		setSettingsStatus("", null);
 		clearSettingsFieldMarks();
-		// Only a provider switch that actually changed changes an identity the
-		// server caches by; the other settings just need the next poll's
-		// numbers, not a forced upstream read.
-		const identityChanged = Object.keys(patch).some((key) => key.endsWith("Enabled")
-			&& state.config !== null && (state.config[key] ?? true) !== patch[key]);
 		try {
 			const payload = await api("/api/settings", { method: "POST", body: patch });
 			state.settings = payload;
@@ -3288,7 +3160,7 @@
 			if (NATIVE) nativePost({ type: "panel-mode", mode: normalizePanelMode(state.config.panelMode) });
 			closeSettings();
 			showToast(t("settings.saved"));
-			refreshUsage({ force: identityChanged });
+			refreshUsage({ force: false });
 		} catch (error) {
 			markSettingsField(error);
 			setSettingsStatus(t("settings.saveFailed", { error: error.message }), false);
@@ -3352,7 +3224,6 @@
 		if (UPDATE_CHECK) UPDATE_CHECK.addEventListener("click", () => {
 			void checkForAppUpdate(true, { manual: true });
 		});
-		for (const row of PROVIDER_SWITCHES) row.toggle.addEventListener("change", updateProviderNotes);
 		AUTO_REDEEM_TOGGLE.addEventListener("change", syncAutoRedeemControls);
 
 		PROVIDERS_EL.addEventListener("click", (event) => {
