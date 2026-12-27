@@ -1046,7 +1046,7 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 			{ id: "claude-local", status: "ok", windows: [], meta: { snapshotAt: "2026-12-10T18:00:00Z" } }
 		] } }
 	]);
-	const listed = () => findClassName(engine.tree, "dpu-provider-list");
+	const listed = () => findClassName(engine.tree, "dpu-listed-accounts");
 	const section = () => findClassName(engine.tree, "dpu-extra-accounts");
 	const button = label => findType(engine.tree, "button").find(node => node.props.children === label);
 	const controls = type => findType(section(), "input").filter(input => input.props.type === type);
@@ -1151,8 +1151,12 @@ test("settings list groups detected, saved and missing providers without enablin
 	try {
 		await engine.mount(exports.SettingsPage, { t: key => key });
 		const group = name => findClassName(engine.tree, name);
-		const listed = group("dpu-provider-list");
+		const listed = group("dpu-listed-accounts");
 		const more = group("dpu-extra-accounts");
+		const list = group("dpu-provider-list");
+		assert.deepEqual(list.props.children, [listed, more], "one list with an inline disclosure after saved accounts");
+		assert.equal(findType(engine.tree, "summary").filter(node => node.props.children === "extra.title").length, 1);
+		assert.doesNotMatch(JSON.stringify(engine.tree), /extra\.jump/);
 		assert.equal(more.type, "details");
 		assert.ok(!more.props.open);
 		assert.match(JSON.stringify(listed), /DEEPSEEK_API_KEY/);

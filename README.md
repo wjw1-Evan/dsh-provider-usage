@@ -46,7 +46,7 @@ Browser notifications are optional. While the widget is active, it can warn abou
 
 ## Account settings
 
-Starting with 1.2, Settings lists detected logins, API keys and saved accounts first. Expand **More providers and accounts** for unconfigured services. Saving an account moves it to the main list. Disabled accounts remain editable. Removing a link can leave a local credential available for setup.
+Settings lists detected logins, API keys and saved accounts first. Expand **More providers and accounts** at the bottom of the same list to configure other services. Saving an account moves it to the main list. Disabled accounts remain editable. Removing a link can leave a local credential available for setup.
 
 OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` and `VERCEL_AI_GATEWAY_API_KEY`. Confirm a suggested key before use. Local files can suggest Codex or Claude Code without enabling snapshot reads.
 

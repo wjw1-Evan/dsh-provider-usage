@@ -186,8 +186,8 @@ test("every settings-page control carries its hover and focus class", () => {
 		const expected = tag === "button" ? 'className: "dpu-cfg-' : 'className: "dpu-cfg-input"';
 		assert.ok(props.includes(expected), "a <" + tag + "> without its dpu-cfg class:\n" + props);
 	}
-	// 9 button templates (including account actions and jump), 3 text fields, 3 selects.
-	assert.equal(seen.length, 15, "buttons, text inputs and selects on the settings page");
+	// 8 button templates (including account actions), 3 text fields, 3 selects.
+	assert.equal(seen.length, 14, "buttons, text inputs and selects on the settings page");
 	assert.equal([...SETTINGS_SOURCE.matchAll(/className: "dpu-cfg"/g)].length, 3, "each of the page's three roots resolves the scale variables");
 	assert.doesNotMatch(SETTINGS_SOURCE, /padding: "3px 10px"|padding: "4px 6px"/, "small controls read PS.buttonSmall / PS.selectSmall");
 

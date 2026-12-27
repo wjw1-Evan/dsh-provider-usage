@@ -44,7 +44,7 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 ## 设置服务商与多账号
 
-从 1.2 起，「服务商列表」优先显示本机检测到的登录、API Key 和已保存的账号。未配置的项目收在「更多服务商和账号」。保存后自动移入主列表。停用的已保存账号仍可编辑。删除后如果本机仍有对应密钥或登录，可能继续显示为检测结果。
+设置会优先显示本机检测到的登录、API Key 和已保存的账号。在同一列表底部展开「更多服务商和账号」，即可配置其他服务。保存后自动移入主列表。停用的已保存账号仍可编辑。删除后如果本机仍有对应密钥或登录，可能继续显示为检测结果。
 
 OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_API_KEY` 和 `VERCEL_AI_GATEWAY_API_KEY`。检测到的密钥需确认后才关联。Codex 和 Claude Code 的本地文件只提示可能有账号，读取快照要单独开启。
 
