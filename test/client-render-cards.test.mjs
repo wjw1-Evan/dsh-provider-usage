@@ -248,3 +248,51 @@ test("compact headers expand independently, and usage priority preserves the hos
 	assert.equal(findClassName(load(true), "dpu-providers").props.children[0].key, "kimi");
 	assert.deepEqual(data.providerOrder, ["glm", "kimi"]);
 });
+
+test("compact shows every quota window on one line and preserves warnings and reset details", () => {
+	const saved = window.localStorage;
+	const { Widget } = loadExports();
+	const resetsAt = new Date(Date.now() + 7200000).toISOString();
+	const data = { providers: [{
+		id: "opencode-go", name: "OpenCode GO", status: "ok", plan: { name: "Team" },
+		windows: [
+			{ key: "rolling", labelKey: "window.five-hour", windowMs: 18000000, percent: 0.01, resetsAt },
+			{ key: "weekly", windowMs: 604800000, percent: 110, status: "exceeded", resetsAt }
+		]
+	}] };
+	const render = mode => {
+		window.localStorage = { getItem: key => key.endsWith(":view:v1") ? JSON.stringify({ mode }) : null };
+		react.reset();
+		react.seed(0, data);
+		return Widget({ wide: true, t: key => key });
+	};
+	try {
+		const compact = render("compact");
+		const rows = findType(compact, "div").filter(node => node.props.className === "dpu-compact-row");
+		assert.equal(rows.length, 2);
+		assert.equal(rows[0].props.children[0].props.children, "compact.five-hour");
+		assert.equal(findClassName(rows[0], "dpu-compact-reset").props.children, "time.hours");
+		assert.equal(findClassName(rows[0], "dpu-fill").props.style.minWidth, "2px");
+		assert.equal(findClassName(rows[1], "dpu-fill").props.style.width, "100%");
+		assert.match(rows[1].props.title, /time.resetsAt/);
+		assert.ok(findClassName(rows[1], "dpu-window-status dpu-status-exceeded"));
+		assert.equal(findClassName(compact, "dpu-timetrack"), null);
+		assert.equal(findClassName(compact, "dpu-provider-pct"), null);
+		assert.equal(findClassName(compact, "dpu-plan"), null);
+		findClassName(compact, "dpu-provider-head").props.onClick();
+		react.rewind();
+		const folded = Widget({ wide: true, t: key => key });
+		assert.ok(findClassName(folded, "dpu-provider-pct"));
+		assert.equal(findClassName(folded, "dpu-provider-body"), null);
+		for (const mode of ["standard", "pro"]) {
+			const full = render(mode);
+			assert.ok(findClassName(full, "dpu-timetrack"));
+			assert.ok(findClassName(full, "dpu-plan"));
+			assert.equal(findClassName(full, "dpu-compact-row"), null);
+		}
+	} finally {
+		react.reset();
+		if (saved === undefined) delete window.localStorage;
+		else window.localStorage = saved;
+	}
+});
