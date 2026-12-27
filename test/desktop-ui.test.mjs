@@ -2055,7 +2055,7 @@ test("account editor adds a named provider, preserves its key when editing, and 
 	});
 	await settle();
 	const field = name => harness.elements.get("extra-" + name);
-	assert.equal(field("vendor").options.length, 18);
+	assert.equal(field("vendor").options.length, 23);
 	field("key").value = "prior-provider";
 	field("vendor").value = "VERCEL";
 	await field("vendor").dispatch("change");
@@ -2228,5 +2228,88 @@ test("MiMo Token Plan shows billing-period credits and Moonshot shows the accoun
 		assert.equal(wallet.textContent, "¥15.00");
 		assert.match(wallet.title, /¥12.00.*¥1.50.*¥4.50.*¥10.00/);
 		assert.doesNotMatch(wallet.title, /Granted|赠送/);
+	}
+});
+
+test("Qwen region changes stay within each plan and Copilot has its own billing token", async () => {
+	const accounts = [
+		{vendor: "QWEN_TOKEN_PLAN_TEAM_CN", ref: "QWEN_TOKEN_PLAN_TEAM_CN_BILLING", enabled: true, alias: "LAB"},
+		{vendor: "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", ref: "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING", enabled: false, alias: "DEV"},
+		{vendor: "GITHUB_COPILOT", ref: "GITHUB_COPILOT_BILLING_TOKEN", enabled: true, alias: ""}
+	];
+	const harness = createHarness({token: "abc", respond: call => {
+		if (call.path === "/api/settings") return settingsPayload({ extraAccounts: { accounts }, locale: "zh" });
+		if (call.path === "/api/accounts") return ok({extraAccounts: { accounts }});
+		return defaultRespond(call);
+	}});
+	await settle();
+	const field = id => harness.elements.get("extra-" + id);
+	const options = () => field("vendor").options.map(o => o.value);
+	const edit = i => field("list").children[i].children[2].dispatch("click");
+	assert.ok(options().includes("GITHUB_COPILOT"));
+	await edit(0);
+	assert.match(field("vendor").options[0].textContent, /团队版/);
+	assert.match(field("key-hint").textContent, /seat:.*GetSubscriptionSeatDetails/);
+	field("key").value = "sk-incorrect";
+	await field("save").dispatch("click");
+	assert.match(field("status").textContent, /seat:/);
+	assert.equal(harness.fetchCalls.some(call => call.path === "/api/accounts"), false);
+	field("key").value = "";
+	assert.deepEqual(options(), ["QWEN_TOKEN_PLAN_TEAM_CN", "QWEN_TOKEN_PLAN_TEAM_INTL"]);
+	field("vendor").value = "QWEN_TOKEN_PLAN_TEAM_INTL";
+	field("alias").value = "work";
+	await field("save").dispatch("click");
+	const changes = harness.fetchCalls.filter(c => c.path === "/api/accounts").map(c => JSON.parse(c.body));
+	assert.deepEqual(changes[0], {action: "edit", vendor: "QWEN_TOKEN_PLAN_TEAM_INTL", alias: "WORK", enabled: true, ref: accounts[0].ref, value: ""});
+	await edit(1);
+	assert.match(field("vendor").options[0].textContent, /个人版/);
+	assert.match(field("key-hint").textContent, /bl:work.*console:/);
+	assert.deepEqual(options(), ["QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN"]);
+	for (const invalid of ["console:sk-test", "bl:../work", "bl:--test"]) {
+		field("key").value = invalid;
+		await field("save").dispatch("click");
+		assert.match(field("status").textContent, /bl:work/);
+	}
+	field("key").value = "bl:work";
+	await field("save").dispatch("click");
+	const saved = harness.fetchCalls.filter(c => c.path === "/api/accounts");
+	assert.equal(saved.length, 2);
+	assert.equal(JSON.parse(saved[1].body).value, "bl:work");
+	await edit(2);
+	assert.deepEqual(options(), ["GITHUB_COPILOT"]);
+	assert.match(field("key-hint").textContent, /GitHub.*Plan/);
+	assert.equal(field("key-hint").hidden, false);
+});
+
+test("Copilot usage without a limit shows actual units and period with no percentage or fake balance", async () => {
+	for (const [locale, used, unit, expected] of [["en", 37.5, "credits", "37.5 credits used"], ["en", 1, "requests", "1 request used"], ["zh", 0, "requests", "已用 0 次请求"]]) {
+		const id = "github_copilot:LAB";
+		const payload = {...usagePayload(), enabled: [id], providers: [
+			{id, name: "GitHub Copilot · LAB", status: "ok", windows: [], balance: null, meta: {usageOnly: true, period: "2026-12", used, unit}}
+		]};
+		const harness = createHarness({token: "abc", respond: call => call.path === "/api/settings" ? settingsPayload({locale}) : ok(payload)});
+		await settle();
+		const card = providerCard(harness, id);
+		assert.equal(findByClass(card, "provider-usage").textContent, expected);
+		assert.match(findByClass(card, "provider-period").textContent, /2026-12/);
+		for (const name of ["provider-pct", "provider-windows", "provider-balance", "window-bars"]) assert.equal(findByClass(card, name), null);
+	}
+});
+
+test("Qwen labels distinguish the five-hour, daily, weekly and billing-period windows", async () => {
+	const id = "qwen_token_plan_individual_intl:TEST";
+	const windows = ["five-hour", "daily", "weekly", "billing-period"].map((key, index) => ({
+		key, percent: 5 + index, used: 5 + index, cap: 100, resetsAt: "2030-01-05T05:00:00Z"
+	}));
+	const payload = {...usagePayload(), enabled: [id], providers: [{id, name: "Qwen Token Plan · TEST", status: "ok", windows}]};
+	for (const [locale, expected] of [["en", ["5-hour window", "Daily", "Weekly", "Billing period"]], ["zh", ["5 小时窗口", "日窗口", "周窗口", "计费周期"]]]) {
+		const harness = createHarness({token: "abc", respond: call => call.path === "/api/settings" ? settingsPayload({locale}) : ok(payload)});
+		await settle();
+		const card = providerCard(harness, id);
+		const rows = findByClass(card, "provider-windows").children;
+		assert.deepEqual(rows.map(row => findByClass(row, "window-label-name").textContent), expected);
+		assert.equal(findByClass(card, "provider-pct").textContent, "8%");
+		assert.equal(findByClass(card, "window-metric").textContent, "5 / 100");
+		assert.ok(findByClass(card, "window-reset").title);
 	}
 });

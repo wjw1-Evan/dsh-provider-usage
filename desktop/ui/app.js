@@ -83,6 +83,14 @@
 			"extra.failed": "保存失败，请检查钥匙串权限。",
 			"extra.snapshot": "本地快照可能来自上次登录的账号。Codex 读取本地会话额度记录，Claude Code 需先配置 dsh-quota-claude 状态栏命令。",
 			"extra.balance": "余额",
+			"extra.qwenTeam": "Qwen Token Plan 团队版",
+			"extra.copilotKey": "使用 GitHub 细粒度个人访问令牌（github_pat_ 开头），将用户权限 Plan 设为只读。仅统计个人账单。",
+			"extra.qwenTeamKey": "按 seat:席位ID:AccessKeyId:AccessKeySecret 填写。使用专用凭据，仅授权 GetSubscriptionSeatDetails。",
+			"extra.qwenIndividualKey": "推荐填写百炼 CLI 配置名，如 bl:work。也可使用 console:控制台访问令牌。模型 API Key 无法查询用量。",
+			"extra.qwenIndividual": "Qwen Token Plan 个人版",
+			"usageOnly.credits": "已用 {used} 积分",
+			"usageOnly.requests": "已用 {used} 次请求",
+			"usageOnly.period": "{period} · 未提供额度上限",
 			"setup.start": "请在设置中连接服务商",
 			"setup.add": "＋ 添加服务商",
 			"setup.show": "查看未配置项（{count}）",
@@ -108,6 +116,7 @@
 			"chip.exceeded": "已超限",
 			"window.rolling": "5 小时窗口",
 			"window.five-hour": "5 小时窗口",
+			"window.daily": "日窗口",
 			"window.weekly": "周窗口",
 			"window.monthly": "月窗口",
 			"window.billing-period": "计费周期",
@@ -343,6 +352,16 @@
 			"extra.failed": "Could not save. Check Keychain access.",
 			"extra.snapshot": "Local snapshots can reflect an earlier login. Codex reads local session quota records. Claude Code requires the dsh-quota-claude statusLine command.",
 			"extra.balance": "Balance",
+			"extra.qwenTeam": "Qwen Token Plan Team",
+			"extra.copilotKey": "Use a GitHub fine-grained personal access token (github_pat_) with read-only Plan access. Personal billing only.",
+			"extra.qwenTeamKey": "Enter seat:seatId:AccessKeyId:AccessKeySecret. Use dedicated credentials with only GetSubscriptionSeatDetails permission.",
+			"extra.qwenIndividualKey": "Use a Bailian CLI profile such as bl:work (recommended) or console:token with a console access token. Model API keys cannot query usage.",
+			"extra.qwenIndividual": "Qwen Token Plan Individual",
+			"usageOnly.credit": "{used} credit used",
+			"usageOnly.request": "{used} request used",
+			"usageOnly.credits": "{used} credits used",
+			"usageOnly.requests": "{used} requests used",
+			"usageOnly.period": "{period} · No limit reported",
 			"setup.start": "Connect a provider in Settings",
 			"setup.add": "+ Add provider",
 			"setup.show": "Show unconfigured ({count})",
@@ -368,6 +387,7 @@
 			"chip.exceeded": "Exceeded",
 			"window.rolling": "5-hour window",
 			"window.five-hour": "5-hour window",
+			"window.daily": "Daily",
 			"window.weekly": "Weekly",
 			"window.monthly": "Monthly",
 			"window.billing-period": "Billing period",
@@ -2246,6 +2266,17 @@
 			type: t(last.kind === "week" ? "glm.reset.week" : "glm.reset.fiveHour")
 		}));
 	}
+	// A billing total without a reported limit has no percentage or reset
+	// estimate. Preserve zero and fractional usage in the collapsed header.
+	function usageOnlySummary(provider) {
+		const meta = provider.meta;
+		if (provider.status !== "ok" || !meta?.usageOnly || !Number.isFinite(meta.used) || meta.used < 0
+			|| !["credits", "requests"].includes(meta.unit) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(meta.period)) return null;
+		const used = panelFormatter("usageOnly", () => new Intl.NumberFormat(locale, { maximumFractionDigits: 12 })).format(meta.used);
+		const unit = lang === "en" && meta.used === 1 ? meta.unit.slice(0, -1) : meta.unit;
+		return { amount: t("usageOnly." + unit, { used }), period: t("usageOnly.period", { period: meta.period }) };
+	}
+
 	function createProviderCard(provider, deltas) {
 		const info = PROVIDER_INDEX[provider.id] || { name: provider.name || provider.id, short: provider.short || String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const alias = state.config?.accountAliases?.[provider.id];
@@ -2283,9 +2314,10 @@
 
 		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		const percent = primaryPercent(provider);
-		// A balance-only provider (DeepSeek) shows its money chip instead of a
-		// meaningless "—".
-		if (percent !== null || windows.length > 0 || !provider.balance) {
+		const usage = !windows.length && !provider.balance ? usageOnlySummary(provider) : null;
+		if (usage) {
+			head.appendChild(el("span", "provider-usage", usage.amount));
+		} else if (percent !== null || windows.length > 0 || !provider.balance) {
 			head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
 		}
 		top.appendChild(head);
@@ -2306,6 +2338,8 @@
 		const body = el("div", "provider-body");
 		if (windows.length) {
 			body.appendChild(renderWindows(windows, provider));
+		} else if (usage) {
+			body.appendChild(el("p", "provider-meta provider-period", usage.period));
 		} else if (provider.status !== "error") {
 			const note = providerBalanceNote(provider);
 			body.appendChild(note || el("p", "provider-meta", t("provider.noData")));
@@ -2771,6 +2805,11 @@
 		XIAOMI_TOKEN_PLAN_SGP: "Xiaomi MiMo Token Plan · SGP",
 		XIAOMI_TOKEN_PLAN_AMS: "Xiaomi MiMo Token Plan · AMS",
 		MOONSHOT_CN: "Moonshot · CN", MOONSHOT_INTL: "Moonshot · Intl",
+		get QWEN_TOKEN_PLAN_TEAM_CN() { return t("extra.qwenTeam") + " · CN"; },
+		get QWEN_TOKEN_PLAN_TEAM_INTL() { return t("extra.qwenTeam") + " · Intl"; },
+		get QWEN_TOKEN_PLAN_INDIVIDUAL_CN() { return t("extra.qwenIndividual") + " · CN"; },
+		get QWEN_TOKEN_PLAN_INDIVIDUAL_INTL() { return t("extra.qwenIndividual") + " · Intl"; },
+		GITHUB_COPILOT: "GitHub Copilot",
 		OPENCODE_CONSOLE: "OpenCode Console"
 	};
 	const ADAPTERS = {
@@ -2826,6 +2865,23 @@
 		return vendor.replace(/_(CN|INTL|SGP|AMS)$/, "");
 	}
 
+	// Hints and immediate form feedback mirror the server-side account
+	// checks. Only the server resolves environment or Keychain values.
+	const ACCOUNT_KEYS = {
+		XIAOMI: ["extra.mimoKey", /^sk-\S+$/],
+		XIAOMI_TOKEN_PLAN: ["extra.mimoKey", /^tp-\S+$/],
+		QWEN_TOKEN_PLAN_TEAM: ["extra.qwenTeamKey", /^seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+$/],
+		QWEN_TOKEN_PLAN_INDIVIDUAL: ["extra.qwenIndividualKey", /^(?:bl:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|console:(?!sk-)\S+)$/],
+		GITHUB_COPILOT: ["extra.copilotKey", /^github_pat_\S+$/]
+	};
+
+	function updateAccountHint() {
+		const hint = document.getElementById("extra-key-hint");
+		const rule = ACCOUNT_KEYS[accountFamily(extraUI.vendor.value)];
+		hint.textContent = rule ? t(rule[0]) : "";
+		hint.hidden = !rule;
+	}
+
 	function editAccount(row) {
 		editingAccount = row;
 		extraUI.vendor.replaceChildren();
@@ -2844,6 +2900,7 @@
 		}
 		extraUI.vendor.disabled = options.length === 1;
 		extraUI.vendor.value = row ? row.vendor : options[0][0];
+		updateAccountHint();
 		extraUI.alias.value = row ? row.alias : "";
 		extraUI.alias.placeholder = t("extra.alias");
 		extraUI.key.value = "";
@@ -2973,6 +3030,7 @@
 	function bindExtraAccounts() {
 		extraUI.vendor.addEventListener("change", () => {
 			if (!editingAccount) extraUI.key.value = "";
+			updateAccountHint();
 		});
 		for (const input of [extraUI.alias, extraUI.key]) {
 			input.addEventListener("input", () => { extraUI.cancel.hidden = false; });
@@ -2987,9 +3045,9 @@
 			const vendor = extraUI.vendor.value;
 			const alias = extraUI.alias.value.trim().toUpperCase();
 			const value = extraUI.key.value.trim();
-			if (value && ((vendor === "XIAOMI" && !/^sk-\S+$/.test(value))
-				|| (accountFamily(vendor) === "XIAOMI_TOKEN_PLAN" && !/^tp-\S+$/.test(value)))) {
-				extraUI.status.textContent = t("extra.mimoKey");
+			const rule = ACCOUNT_KEYS[accountFamily(vendor)];
+			if (value && rule && !rule[1].test(value)) {
+				extraUI.status.textContent = t(rule[0]);
 				return;
 			}
 			const primary = adapterAccounts();

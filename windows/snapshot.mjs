@@ -68,7 +68,12 @@ const defaultSlots = {
 	XIAOMI_TOKEN_PLAN_SGP_API_KEY: "xiaomi-token-plan",
 	XIAOMI_TOKEN_PLAN_AMS_API_KEY: "xiaomi-token-plan",
 	MOONSHOT_CN_API_KEY: "moonshot",
-	MOONSHOT_INTL_API_KEY: "moonshot"
+	MOONSHOT_INTL_API_KEY: "moonshot",
+	QWEN_TOKEN_PLAN_TEAM_CN_BILLING: "qwen-token-plan-team",
+	QWEN_TOKEN_PLAN_TEAM_INTL_BILLING: "qwen-token-plan-team",
+	QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING: "qwen-token-plan-individual",
+	QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING: "qwen-token-plan-individual",
+	GITHUB_COPILOT_BILLING_TOKEN: "github-copilot"
 };
 
 export async function windowsExtraUsage(extra = {}, options) {
@@ -99,7 +104,7 @@ export async function windowsExtraUsage(extra = {}, options) {
 	return [...primary, ...named];
 }
 
-const labels = { rolling: "5 小时", "five-hour": "5 小时", weekly: "每周", monthly: "每月", "billing-period": "计费周期", other: "其他" };
+const labels = { rolling: "5 小时", "five-hour": "5 小时", daily: "每日", weekly: "每周", monthly: "每月", "billing-period": "计费周期", other: "其他" };
 
 const walletFields = {
 	toppedUp: ["充值", "Paid balance"], granted: ["赠送", "Promotional balance"], frozen: ["冻结", "Frozen"],
@@ -111,8 +116,17 @@ export function displayLines({ providers }, zh = false) {
 	return providers.map(p => {
 		const lines = [p.name || p.id];
 		if (p.code === "no-snapshot") lines.push(zh ? "暂无近期本地快照" : "No recent local snapshot");
+		else if (p.code === "no-usage") lines.push(zh ? "本月暂无个人用量，不含组织账单。" : "No personal usage reported this month. Organization billing is excluded.");
 		else if (p.status === "error") lines.push(zh ? "请检查密钥或网络连接" : "Check credentials or connection");
-		else {
+		else if (p.meta?.usageOnly === true) {
+			// A billing total does not imply a plan limit or a percentage.
+			const { used, unit, period } = p.meta;
+			const label = unit === "credits" ? (zh ? "积分" : "credits") : unit === "requests" ? (zh ? "次请求" : "requests") : "";
+			if (Number.isFinite(used) && used >= 0 && label) {
+				const month = typeof period === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(period) ? period + "  " : "";
+				lines.push(month + (zh ? "已用 " : "Used ") + used + " " + label);
+			} else lines.push(zh ? "暂无数据" : "No reading available");
+		} else {
 			if (Number.isFinite(p.balance?.amount)) {
 				const { amount, currency, details } = p.balance;
 				lines.push(currency + "  " + amount.toFixed(2));
@@ -128,8 +142,8 @@ export function displayLines({ providers }, zh = false) {
 				const used = Math.round(w.percent * 10) / 10;
 				const title = w.key === "billing-period" ? "Billing period" : w.key;
 				lines.push(zh ? (labels[w.key] || w.key) + "   已用 " + used + "%" : title + "   " + used + "% used");
-				if (w.unit === "credits" && Number.isFinite(w.used) && Number.isFinite(w.cap)) {
-					const unit = zh ? " 积分" : " credits";
+				if (["credits", "requests"].includes(w.unit) && Number.isFinite(w.used) && Number.isFinite(w.cap)) {
+					const unit = w.unit === "requests" ? (zh ? " 次请求" : " requests") : (zh ? " 积分" : " credits");
 					lines.push("  " + w.used + " / " + w.cap + unit);
 					if (Number.isFinite(w.remaining)) lines.push((zh ? "  剩余 " : "  Remaining ") + w.remaining + unit);
 				}

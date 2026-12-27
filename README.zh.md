@@ -37,6 +37,9 @@ dsh plugin --profile web add dsh-multi-provider-usage
 | 小米 MiMo | 账户余额、现金、赠金、冻结金额及授信明细 |
 | MiMo Token Plan 个人版 | 中国、新加坡、阿姆斯特丹的计费周期积分及重置时间 |
 | Moonshot 开放平台 | 国内站人民币、国际站美元余额及充值和赠送明细 |
+| 千问 Token Plan 个人版 | 国内站和国际站，显示实际返回的 5 小时、日、周或月用量及重置时间 |
+| 千问 Token Plan 团队版 | 北京和新加坡，按指定席位显示计费周期积分及余量 |
+| GitHub Copilot | 个人账单本月 AI Credits 用量，旧套餐显示高级请求次数 |
 | OpenRouter | 账单接口返回的已购额度减去已用金额 |
 | Vercel AI Gateway | 美元余额及有效的 Token Pass 五小时窗口 |
 | Codex、Claude Code | 可选的本地额度快照，带采集时间 |
@@ -55,9 +58,25 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 在 DSH 设置的「服务商和账号」中，可按服务商或别名搜索。直接在账号卡片上修改别名、地区或凭据名称。切换到「显示与提醒」会保留草稿，账号修改仍需保存。
 
-DSH、macOS 和 Windows 启动时会检查支持的服务商环境变量。DSH 还会检查宿主登录、凭据和当前模型配置的凭据引用。新服务商会自动添加并启用。首次发现 MiMo Token Plan 或 Moonshot 时，各地区的独立凭据可以同时导入。已有同一服务商的账号（包括停用账号或其他地区账号）时，保留原来的别名、地区、凭据和开关。手动移除的关联不会在重启时自动恢复。
+DSH、macOS 和 Windows 启动时会检查支持的服务商环境变量。DSH 还会检查宿主登录、凭据和当前模型配置的凭据引用。新服务商会自动添加并启用。首次发现千问 Token Plan、MiMo Token Plan 或 Moonshot 时，各地区的独立凭据可以同时导入。已有同一服务商的账号（包括停用账号或其他地区账号）时，保留原来的别名、地区、凭据和开关。手动移除的关联不会在重启时自动恢复。
 
 启动检测只判断凭据是否存在。刷新额度时才向对应服务商发起查询。要添加更多账号，展开列表底部的「更多服务商和账号」。
+
+### 千问和 Copilot 的查询授权（1.8 起）
+
+三端启动时自动检测下表中的专用凭据。DSH 设置只填写凭据名称，凭据值先保存在 DSH 凭据管理中。独立端可在账号编辑区输入凭据值。切换地区会保留凭据，请同时确认对应账号属于目标地区。
+
+| 服务 | 凭据名称 | 凭据值 |
+|---|---|---|
+| 千问个人版 | `QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING` 或 `QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING` | 推荐使用 `bl:work`，其中 work 是已登录的百炼 CLI 配置名。也可用 `console:控制台访问令牌` |
+| 千问团队版 | `QWEN_TOKEN_PLAN_TEAM_CN_BILLING` 或 `QWEN_TOKEN_PLAN_TEAM_INTL_BILLING` | `seat:席位ID:AccessKeyId:AccessKeySecret`，仅授予专用 RAM 用户 `modelstudio:GetSubscriptionSeatDetails` 读取权限 |
+| GitHub Copilot | `GITHUB_COPILOT_BILLING_TOKEN` | 个人账号的细粒度令牌（`github_pat_`），只开启 Account permissions → Plan → Read-only |
+
+个人版可用 `npm install -g bailian-cli` 安装[百炼 CLI](https://github.com/modelstudioai/cli)，再用 `bl auth login --console --config work` 登录。国际站登录时加 `--console-site international`，并为不同账号使用不同配置名。用 `bl usage token-plan --config work --output json` 检查用量。插件只在明确指定 `bl:配置名` 时调用该查询。Windows 通过 npm 全局安装目录运行 CLI。直接提供的控制台令牌过期后需要更新。
+
+团队版需要账号支持 [GetSubscriptionSeatDetails](https://api.aliyun.com/api/ModelStudio/2026-02-10/GetSubscriptionSeatDetails)。该权限可以查询多个席位，插件仅请求指定席位。请勿使用主账号密钥。模型 API Key 无法代替查询授权。
+
+[GitHub 个人账单](https://docs.github.com/en/rest/billing/usage)只涵盖个人承担的用量。按 UTC 自然月汇总折扣前的用量，未提供上限时不显示百分比。组织付费席位和没有记录的月份不会被当成零用量。不会自动读取 `GH_TOKEN` 或 `GITHUB_TOKEN`。
 
 **小米和 Moonshot（1.7 起）**
 

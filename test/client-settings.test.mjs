@@ -1082,8 +1082,9 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 		await add("KIMI_INTL");
 		const vendors = findType(section(), "select");
 		assert.deepEqual(findType(vendors[0], "option").map(item => item.props.value).filter(Boolean).sort(), [
-			"COMMAND_CODE", "DEEPSEEK", "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL",
-			"MINIMAX_CN", "MINIMAX_INTL", "MOONSHOT_CN", "MOONSHOT_INTL", "OPENCODE_GO", "OPENROUTER", "VERCEL",
+			"COMMAND_CODE", "DEEPSEEK", "GITHUB_COPILOT", "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL",
+			"MINIMAX_CN", "MINIMAX_INTL", "MOONSHOT_CN", "MOONSHOT_INTL", "OPENCODE_GO", "OPENROUTER",
+			"QWEN_TOKEN_PLAN_INDIVIDUAL_CN", "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", "QWEN_TOKEN_PLAN_TEAM_CN", "QWEN_TOKEN_PLAN_TEAM_INTL", "VERCEL",
 			"XIAOMI", "XIAOMI_TOKEN_PLAN_AMS", "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_SGP"
 		]);
 		assert.equal(controls("text")[4].props.value, "ACCOUNT_2", "a detected account already occupies the default slot");
@@ -1207,7 +1208,7 @@ test("every online provider uses the same add and remove controls with no fixed 
 			await engine.paint();
 		};
 		const vendors = findType(select(), "option").map(option => option.props.value).filter(Boolean);
-		assert.equal(vendors.length, 17);
+		assert.equal(vendors.length, 22);
 		for (const vendor of vendors) {
 			assert.equal(cards().length, 0, vendor);
 			select().props.onChange({ target: { value: vendor } });

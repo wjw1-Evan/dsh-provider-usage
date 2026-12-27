@@ -1,3 +1,14 @@
+	// A billing total without a reported limit has no percentage or reset
+	// estimate. Preserve zero and fractional usage in the collapsed header.
+	function usageOnlySummary(provider) {
+		const meta = provider.meta;
+		if (provider.status !== "ok" || !meta?.usageOnly || !Number.isFinite(meta.used) || meta.used < 0
+			|| !["credits", "requests"].includes(meta.unit) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(meta.period)) return null;
+		const used = panelFormatter("usageOnly", () => new Intl.NumberFormat(locale, { maximumFractionDigits: 12 })).format(meta.used);
+		const unit = lang === "en" && meta.used === 1 ? meta.unit.slice(0, -1) : meta.unit;
+		return { amount: t("usageOnly." + unit, { used }), period: t("usageOnly.period", { period: meta.period }) };
+	}
+
 	function createProviderCard(provider, deltas) {
 		const info = PROVIDER_INDEX[provider.id] || { name: provider.name || provider.id, short: provider.short || String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const alias = state.config?.accountAliases?.[provider.id];
@@ -35,9 +46,10 @@
 
 		const windows = Array.isArray(provider.windows) ? provider.windows : [];
 		const percent = primaryPercent(provider);
-		// A balance-only provider (DeepSeek) shows its money chip instead of a
-		// meaningless "—".
-		if (percent !== null || windows.length > 0 || !provider.balance) {
+		const usage = !windows.length && !provider.balance ? usageOnlySummary(provider) : null;
+		if (usage) {
+			head.appendChild(el("span", "provider-usage", usage.amount));
+		} else if (percent !== null || windows.length > 0 || !provider.balance) {
 			head.appendChild(el("span", "provider-pct", percent === null ? "—" : formatPercent(percent)));
 		}
 		top.appendChild(head);
@@ -58,6 +70,8 @@
 		const body = el("div", "provider-body");
 		if (windows.length) {
 			body.appendChild(renderWindows(windows, provider));
+		} else if (usage) {
+			body.appendChild(el("p", "provider-meta provider-period", usage.period));
 		} else if (provider.status !== "error") {
 			const note = providerBalanceNote(provider);
 			body.appendChild(note || el("p", "provider-meta", t("provider.noData")));

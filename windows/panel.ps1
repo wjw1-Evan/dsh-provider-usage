@@ -11,7 +11,12 @@ function Localize([string]$Chinese, [string]$English) {
     return $English
 }
 $vendorNames = @('DeepSeek','OpenRouter','Vercel AI Gateway','Command Code','OpenCode GO','GLM CN','GLM Intl','Kimi CN','Kimi Intl','MiniMax CN','MiniMax Intl',
-    'Xiaomi MiMo','MiMo Token Plan CN','MiMo Token Plan SGP','MiMo Token Plan AMS','Moonshot CN','Moonshot Intl')
+    'Xiaomi MiMo','MiMo Token Plan CN','MiMo Token Plan SGP','MiMo Token Plan AMS','Moonshot CN','Moonshot Intl',
+    (Localize '千问 Token Plan 团队版 CN' 'Qwen Token Plan Team CN'),
+    (Localize '千问 Token Plan 团队版 Intl' 'Qwen Token Plan Team Intl'),
+    (Localize '千问 Token Plan 个人版 CN' 'Qwen Token Plan Individual CN'),
+    (Localize '千问 Token Plan 个人版 Intl' 'Qwen Token Plan Individual Intl'),
+    'GitHub Copilot')
 
 $form = New-Object Windows.Forms.Form
 $form.Text = Localize 'DSH 额度' 'DSH Quota'
@@ -230,7 +235,8 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $vendorList = New-Object Windows.Forms.ComboBox
     $vendorList.DropDownStyle = 'DropDownList'
     $vendorList.Location = New-Object Drawing.Point(16, 59)
-    $vendorList.Width = 248
+    $vendorList.Width = 264
+    $vendorList.DropDownWidth = 350
     $vendorList.AccessibleName = Localize '服务商与地区' 'Provider and region'
     foreach ($region in $regions) { [void]$vendorList.Items.Add((Get-VendorName $region)) }
     $active = New-Object Windows.Forms.CheckBox
@@ -253,6 +259,8 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $secretLabel.Text = Localize 'API 密钥（已有账号留空则保留）' 'API key (leave blank to keep an existing key)'
     if ($family -eq 'XIAOMI') { $secretLabel.Text = Localize '标准密钥 sk-（已有账号留空则保留）' 'Standard key sk- (blank keeps your current key)' }
     if ($family -eq 'XIAOMI_TOKEN_PLAN') { $secretLabel.Text = Localize '套餐密钥 tp-（已有账号留空则保留）' 'Plan key tp- (blank keeps your current key)' }
+    if ($family -like 'QWEN_TOKEN_PLAN_*') { $secretLabel.Text = Localize '账单凭据（已有账号留空则保留）' 'Billing credential (blank keeps current value)' }
+    if ($family -eq 'GITHUB_COPILOT') { $secretLabel.Text = Localize 'GitHub 账单令牌（已有账号留空则保留）' 'GitHub billing token (blank keeps current token)' }
     $secret = New-Object Windows.Forms.TextBox
     $secret.Location = New-Object Drawing.Point(16, 198)
     $secret.UseSystemPasswordChar = $true
@@ -299,6 +307,13 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
             } else {
                 $note.Text = Localize '修改地区或别名后，密钥将随账号迁移。同一地区的账号别名不能重复。' 'Your saved key moves with this account. Use a unique alias per provider and region.'
             }
+        }
+        if ($family -eq 'QWEN_TOKEN_PLAN_TEAM') {
+            $note.Text = Localize "格式 seat:席位ID:AccessKeyId:AccessKeySecret`n仅授予 GetSubscriptionSeatDetails 权限。" "seat:SeatId:AccessKeyId:AccessKeySecret`nGrant only GetSubscriptionSeatDetails."
+        } elseif ($family -eq 'QWEN_TOKEN_PLAN_INDIVIDUAL') {
+            $note.Text = Localize '建议使用百炼 CLI 配置名，如 bl:work。也可填 console:控制台访问令牌。模型密钥无法查询额度。' 'Use a Bailian CLI profile such as bl:work, or console: followed by a console access token. Model API keys cannot read quotas.'
+        } elseif ($family -eq 'GITHUB_COPILOT') {
+            $note.Text = Localize '使用 GitHub 细粒度个人访问令牌，将用户权限 Plan 设为只读。仅统计个人账单。' 'Use a fine-grained GitHub personal access token with read-only Plan permission. Personal billing only.'
         }
     })
     $selector.SelectedIndex = 0
@@ -460,7 +475,7 @@ function Select-Provider([DshAccountSettings]$Settings) {
     $picker.Controls.AddRange(@($links, $hint))
     try {
         if ($SmokeTest) {
-            if ($groups.providers.Count -ne 13) { throw 'Provider grouping failed' }
+            if ($groups.providers.Count -ne 16) { throw 'Provider grouping failed' }
             $disabled = @($groups.providers | Where-Object { $_.vendor -eq 'DEEPSEEK' -and $_.state -eq 'off' })
             if ($disabled.Count -ne 1) { throw 'Disabled account was lost' }
             return
@@ -501,11 +516,18 @@ try {
         $importScope = 'Test-' + [guid]::NewGuid().ToString() + '/'
         # Keep the smoke fixture below the 16-account limit, leaving a free
         # slot to exercise the editor's Add account option.
-        $vendors = @([DshNamedAccount]::Vendors | Where-Object { $_ -notin @('XIAOMI_TOKEN_PLAN_SGP','XIAOMI_TOKEN_PLAN_AMS','MOONSHOT_INTL') })
+        $vendors = @([DshNamedAccount]::Vendors | Where-Object { $_ -notmatch '_(INTL|SGP|AMS)$' -or $_ -eq 'KIMI_INTL' })
         try {
             $testSettings = [DshAccountSettings]::new($scope)
             foreach ($vendor in $vendors) {
-                $fakeKey = if ($vendor -eq 'XIAOMI') { 'sk-value' } elseif ($vendor -like 'XIAOMI_TOKEN_PLAN_*') { 'tp-value' } else { 'synthetic-value' }
+                $fakeKey = switch (Get-Family $vendor) {
+                    'XIAOMI' { 'sk-value' }
+                    'XIAOMI_TOKEN_PLAN' { 'tp-value' }
+                    'QWEN_TOKEN_PLAN_TEAM' { 'seat:seat-123:Demo:test' }
+                    'QWEN_TOKEN_PLAN_INDIVIDUAL' { 'console:demo' }
+                    'GITHUB_COPILOT' { 'github_pat_synthetic' }
+                    default { 'synthetic-value' }
+                }
                 $testSettings.SaveAccount(-1, $vendor, 'WORK', $true, $fakeKey)
             }
             $testSettings.Codex = $true
@@ -526,7 +548,14 @@ try {
             Edit-Accounts 'KIMI_CN' $testSettings
             Edit-Accounts 'XIAOMI_TOKEN_PLAN_CN' $testSettings
             Edit-Accounts 'MOONSHOT_CN' $testSettings
+            Edit-Accounts 'QWEN_TOKEN_PLAN_TEAM_CN' $testSettings
+            Edit-Accounts 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN' $testSettings
+            Edit-Accounts 'GITHUB_COPILOT' $testSettings
             $testSettings = [DshAccountSettings]::new($scope)
+            foreach ($plan in @('QWEN_TOKEN_PLAN_TEAM','QWEN_TOKEN_PLAN_INDIVIDUAL')) {
+                $regionIndex = [Array]::IndexOf($vendors, $plan + '_CN')
+                if ($testSettings.Accounts[$regionIndex].Vendor -ne ($plan + '_INTL')) { throw 'Qwen region selector mismatch' }
+            }
             $planIndex = [Array]::IndexOf($vendors, 'XIAOMI_TOKEN_PLAN_CN')
             $moonIndex = [Array]::IndexOf($vendors, 'MOONSHOT_CN')
             if ($testSettings.Accounts[$planIndex].Vendor -ne 'XIAOMI_TOKEN_PLAN_SGP' -or $testSettings.Accounts[$moonIndex].Vendor -ne 'MOONSHOT_INTL') { throw 'Region selector mismatch' }
@@ -597,7 +626,7 @@ try {
             [DshCredentialStore]::Delete($importScope + 'KIMI_API_KEY/Profile')
             [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_DEEPSEEK_KEY_UPDATED')
             [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_KIMI_INTL_KEY_UPDATED')
-            foreach ($target in @('XIAOMI_TOKEN_PLAN_SGP','XIAOMI_TOKEN_PLAN_AMS','MOONSHOT_INTL')) {
+            foreach ($target in @('XIAOMI_TOKEN_PLAN_SGP','XIAOMI_TOKEN_PLAN_AMS','MOONSHOT_INTL','QWEN_TOKEN_PLAN_TEAM_INTL','QWEN_TOKEN_PLAN_INDIVIDUAL_INTL','GITHUB_COPILOT')) {
                 [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_' + $target + '_KEY_UPDATED')
             }
             [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY/Profile')

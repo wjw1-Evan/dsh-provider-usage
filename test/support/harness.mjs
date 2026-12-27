@@ -16,7 +16,7 @@ register("./loader.mjs", import.meta.url);
 // Explicit extra accounts and local Codex snapshots must never be picked up
 // from the developer's shell by the simulated DSH host.
 for (const name of Object.keys(process.env)) {
-	if (/^(DSH_QUOTA_|XIAOMI_|MOONSHOT_)/.test(name)) delete process.env[name];
+	if (/^(DSH_QUOTA_|XIAOMI_|MOONSHOT_|QWEN_TOKEN_PLAN_|GITHUB_COPILOT_BILLING_)/.test(name)) delete process.env[name];
 }
 
 // The host prefers DSH_PROFILE_DIR over the context profile for durable state.

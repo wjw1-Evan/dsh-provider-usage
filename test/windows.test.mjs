@@ -108,7 +108,8 @@ test("Windows settings separate detected and saved providers from setup without 
 		assert.deepEqual(empty.providers, []);
 		assert.deepEqual(new Set(empty.more.filter(row => row.kind === "provider").map(row => row.vendor)), new Set([
 			"DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO", "GLM_CN", "KIMI_CN", "MINIMAX_CN",
-			"XIAOMI", "XIAOMI_TOKEN_PLAN_CN", "MOONSHOT_CN"
+			"XIAOMI", "XIAOMI_TOKEN_PLAN_CN", "MOONSHOT_CN",
+			"QWEN_TOKEN_PLAN_TEAM_CN", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN", "GITHUB_COPILOT"
 		]));
 		assert.equal(empty.more.filter(row => row.kind === "snapshot").length, 2);
 		for (const [folder, file] of [[".codex", "auth.json"], [".claude", ".credentials.json"], [".commandcode", "auth.json"], ["opencode", "auth.json"]]) {
@@ -117,7 +118,7 @@ test("Windows settings separate detected and saved providers from setup without 
 		}
 		Object.assign(env, {
 			KIMI_API_KEY: "private-env", AI_GATEWAY_API_KEY: "private-vercel",
-			OPENROUTER_API_KEY: "private-router", DSH_QUOTA_GLM_CN_KEY_TEAM: "private-team",
+			OPENROUTER_API_KEY: "private-router", DSH_QUOTA_GLM_CN_KEY_RESEARCH: "private-team",
 			MINIMAX_API_KEY: "  ", RANDOM_API_KEY: "private-other"
 		});
 		// Credential Manager passes existing saved and environment slots as
@@ -132,7 +133,7 @@ test("Windows settings separate detected and saved providers from setup without 
 		assert.deepEqual(vendors.filter(row => row.state === "detected").map(row => row.vendor),
 			["OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO", "GLM_CN"]);
 		assert.deepEqual(visible.providers.filter(row => row.kind === "snapshot").map(row => row.state), ["detected", "detected"]);
-		assert.doesNotMatch(JSON.stringify(visible), /private|TEAM|auth.json|API_KEY|quota-windows-presence/);
+		assert.doesNotMatch(JSON.stringify(visible), /private|RESEARCH|auth.json|API_KEY|quota-windows-presence/);
 		assert.deepEqual(panelKeys(env), { KIMI_API_KEY: "private-env" }, "detection never enrolls an additional account");
 		assert.deepEqual(input, original);
 	} finally { rmSync(home, { recursive: true, force: true }); }
@@ -163,7 +164,7 @@ test("Windows uses one account entry per vendor across regions, legacy defaults 
 	const accounts = ACCOUNT_VENDORS.map(vendor => ({ vendor, enabled: true }));
 	accounts.push({ vendor: "KIMI_INTL", enabled: false }, { vendor: "DEEPSEEK", enabled: true });
 	const { providers, more } = await providerGroups({ smoke: true, accounts });
-	assert.equal(providers.length, 11);
+	assert.equal(providers.length, 14);
 	assert.ok(providers.every(row => row.kind === "provider"));
 	assert.ok(more.every(row => row.kind === "snapshot"));
 	assert.deepEqual(providers.find(row => row.vendor.startsWith("KIMI")), {
@@ -333,4 +334,113 @@ test("Windows binds all MiMo and Moonshot slots to their own hosts after region 
 	assert.equal(calls.get("token-plan-ams.xiaomimimo.com"), "Bearer tp-office");
 	profile.vendor = "XIAOMI";
 	await assert.rejects(windowsExtraUsage(extra, options), /Invalid default provider/);
+});
+
+test("Windows displays Copilot usage without inventing a quota or forwarding billing text", () => {
+	for (const [used, unit, expected] of [[37.5, "credits", "37.5 积分"], [0, "requests", "0 次请求"]]) {
+		const meta = { usageOnly: true, used, unit, period: "2026-12", user: "sensitive" };
+		const providers = [{ name: "GitHub Copilot", status: "ok", balance: null, windows: [], meta }];
+		assert.equal(displayLines({ providers }, true), "GitHub Copilot\n2026-12  已用 " + expected);
+		assert.equal(displayLines({ providers }), "GitHub Copilot\n2026-12  Used " + used + " " + unit);
+		meta.period = "sensitive";
+		assert.doesNotMatch(displayLines({ providers }), /sensitive|%/);
+		meta.used = NaN;
+		assert.match(displayLines({ providers }), /No reading available/);
+	}
+});
+
+test("Windows Copilot billing uses the explicit token, and disabled imports never use other GitHub credentials", async () => {
+	const ref = "GITHUB_COPILOT_BILLING_TOKEN";
+	const profiles = { [ref]: { vendor: "GITHUB_COPILOT", alias: "DEV", automatic: false } };
+	const legacy = { [ref]: "github_pat_synthetic", GITHUB_TOKEN: "unrelated" };
+	const calls = [];
+	const options = { fetchImpl: async (url, init) => {
+		const target = new URL(url);
+		calls.push([target.origin, target.pathname, new Headers(init.headers).get("authorization")]);
+		if (target.pathname === "/user") return Response.json({ login: "octocat" });
+		return Response.json({ user: "octocat", usageItems: [
+			{ product: "Copilot AI Credits", sku: "AI Credit", unitType: "ai-credits", grossQuantity: 37.5 }
+		] });
+	} };
+	const providers = await windowsExtraUsage({ profiles, legacy }, options);
+	assert.deepEqual(calls, [
+		["https://api.github.com", "/user", "Bearer github_pat_synthetic"],
+		["https://api.github.com", "/users/octocat/settings/billing/ai_credit/usage", "Bearer github_pat_synthetic"]
+	]);
+	const text = displayLines({ providers });
+	assert.match(text, /DEV/);
+	assert.match(text, /\d{4}-\d{2}  Used 37.5 credits/);
+	assert.doesNotMatch(text, /%|octocat|synthetic|unrelated/);
+	assert.deepEqual(await windowsExtraUsage({ profiles: {}, legacy }, options), []);
+	assert.equal(calls.length, 2);
+});
+
+test("Windows settings group the two Qwen regions by plan and ignore implicit GitHub login", async () => {
+	const env = {
+		QWEN_TOKEN_PLAN_TEAM_CN_BILLING: "seat:seat-123:Demo:cn", QWEN_TOKEN_PLAN_TEAM_INTL_BILLING: "seat:seat-123:Demo:intl",
+		QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING: "console:personal", GITHUB_TOKEN: "private", GH_TOKEN: "private"
+	};
+	const detected = await providerGroups({}, env);
+	assert.ok(detected.providers.some(row => row.vendor === "QWEN_TOKEN_PLAN_TEAM_CN"));
+	assert.ok(detected.providers.some(row => row.vendor === "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL"));
+	assert.ok(detected.more.some(row => row.vendor === "GITHUB_COPILOT"));
+	env.GITHUB_COPILOT_BILLING_TOKEN = "github_pat_synthetic";
+	const grouped = await providerGroups({
+		accounts: [{ vendor: "QWEN_TOKEN_PLAN_TEAM_CN", enabled: true }, { vendor: "QWEN_TOKEN_PLAN_TEAM_INTL", enabled: false }],
+		removed: ["QWEN_TOKEN_PLAN_INDIVIDUAL"]
+	}, env);
+	assert.ok(grouped.providers.some(row => row.vendor === "GITHUB_COPILOT"));
+	assert.ok(grouped.providers.some(row => row.vendor === "QWEN_TOKEN_PLAN_TEAM_CN" && row.count === 2 && row.active === 1));
+	assert.ok(grouped.more.some(row => row.vendor.startsWith("QWEN_TOKEN_PLAN_INDIVIDUAL_")));
+	assert.doesNotMatch(JSON.stringify(grouped), /private|synthetic|sk-|API_KEY/);
+});
+
+test("Windows Qwen individual credentials only reach the selected console and never display tokens", async () => {
+	const profiles = {};
+	const legacy = {};
+	for (const region of ["CN", "INTL"]) {
+		const vendor = "QWEN_TOKEN_PLAN_INDIVIDUAL_" + region;
+		profiles[vendor + "_BILLING"] = { vendor, alias: "", automatic: false };
+		legacy[vendor + "_BILLING"] = "console:synthetic-" + region;
+	}
+	const calls = new Map();
+	const providers = await windowsExtraUsage({ profiles, legacy }, { fetchImpl: async (target, init) => {
+		const url = new URL(target);
+		calls.set(url.hostname, [init.method, url.pathname, new Headers(init.headers).get("authorization")]);
+		return Response.json({ data: { per5HourPercentage: 12, per1DayPercentage: 17, per1WeekPercentage: 35 } });
+	} });
+	for (const [region, host] of [["CN", "bailian-cs.console.aliyun.com"], ["INTL", "bailian-singapore-cs.alibabacloud.com"]]) {
+		assert.deepEqual(calls.get(host), ["POST", "/cli/api.json", "Bearer synthetic-" + region]);
+	}
+	const reading = displayLines({ providers }, true);
+	assert.equal(reading.match(/已用 12%/g)?.length, 2);
+	assert.equal(reading.match(/每日   已用 17%/g)?.length, 2);
+	assert.equal(reading.match(/已用 35%/g)?.length, 2);
+	assert.doesNotMatch(reading, /synthetic|console:/);
+	profiles.QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING.vendor = "QWEN_TOKEN_PLAN_TEAM_CN";
+	await assert.rejects(windowsExtraUsage({ profiles, legacy }), /Invalid default provider/);
+});
+
+test("Windows Qwen team seats use the official regional billing endpoint", async () => {
+	const profiles = {};
+	const legacy = {};
+	for (const region of ["CN", "INTL"]) {
+		const vendor = "QWEN_TOKEN_PLAN_TEAM_" + region;
+		profiles[vendor + "_BILLING"] = { vendor, alias: "", automatic: false };
+		legacy[vendor + "_BILLING"] = "seat:seat-123:Demo:synthetic";
+	}
+	const calls = new Map();
+	const providers = await windowsExtraUsage({ profiles, legacy }, { fetchImpl: async (target, init) => {
+		const url = new URL(target);
+		calls.set(url.hostname, [init?.method ?? "GET", url.pathname]);
+		return Response.json({
+			Success: true, Data: { Items: [{ SeatId: "seat-123", EquityList: [{ EquityType: "CREDITS", CycleTotalValue: 100, CycleSurplusValue: 33 }] }] }
+		});
+	} });
+	for (const host of ["modelstudio.cn-beijing.aliyuncs.com", "modelstudio.ap-southeast-1.aliyuncs.com"]) {
+		assert.deepEqual(calls.get(host), ["GET", "/tokenplan/subscription/seat-detail"]);
+	}
+	const reading = displayLines({ providers }, true);
+	assert.equal(reading.match(/已用 67%/g)?.length, 2);
+	assert.doesNotMatch(reading, /synthetic|seat-123|Demo/);
 });

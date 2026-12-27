@@ -11,6 +11,11 @@
 		XIAOMI_TOKEN_PLAN_SGP: "Xiaomi MiMo Token Plan · SGP",
 		XIAOMI_TOKEN_PLAN_AMS: "Xiaomi MiMo Token Plan · AMS",
 		MOONSHOT_CN: "Moonshot · CN", MOONSHOT_INTL: "Moonshot · Intl",
+		get QWEN_TOKEN_PLAN_TEAM_CN() { return t("extra.qwenTeam") + " · CN"; },
+		get QWEN_TOKEN_PLAN_TEAM_INTL() { return t("extra.qwenTeam") + " · Intl"; },
+		get QWEN_TOKEN_PLAN_INDIVIDUAL_CN() { return t("extra.qwenIndividual") + " · CN"; },
+		get QWEN_TOKEN_PLAN_INDIVIDUAL_INTL() { return t("extra.qwenIndividual") + " · Intl"; },
+		GITHUB_COPILOT: "GitHub Copilot",
 		OPENCODE_CONSOLE: "OpenCode Console"
 	};
 	const ADAPTERS = {
@@ -66,6 +71,23 @@
 		return vendor.replace(/_(CN|INTL|SGP|AMS)$/, "");
 	}
 
+	// Hints and immediate form feedback mirror the server-side account
+	// checks. Only the server resolves environment or Keychain values.
+	const ACCOUNT_KEYS = {
+		XIAOMI: ["extra.mimoKey", /^sk-\S+$/],
+		XIAOMI_TOKEN_PLAN: ["extra.mimoKey", /^tp-\S+$/],
+		QWEN_TOKEN_PLAN_TEAM: ["extra.qwenTeamKey", /^seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+$/],
+		QWEN_TOKEN_PLAN_INDIVIDUAL: ["extra.qwenIndividualKey", /^(?:bl:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|console:(?!sk-)\S+)$/],
+		GITHUB_COPILOT: ["extra.copilotKey", /^github_pat_\S+$/]
+	};
+
+	function updateAccountHint() {
+		const hint = document.getElementById("extra-key-hint");
+		const rule = ACCOUNT_KEYS[accountFamily(extraUI.vendor.value)];
+		hint.textContent = rule ? t(rule[0]) : "";
+		hint.hidden = !rule;
+	}
+
 	function editAccount(row) {
 		editingAccount = row;
 		extraUI.vendor.replaceChildren();
@@ -84,6 +106,7 @@
 		}
 		extraUI.vendor.disabled = options.length === 1;
 		extraUI.vendor.value = row ? row.vendor : options[0][0];
+		updateAccountHint();
 		extraUI.alias.value = row ? row.alias : "";
 		extraUI.alias.placeholder = t("extra.alias");
 		extraUI.key.value = "";
@@ -213,6 +236,7 @@
 	function bindExtraAccounts() {
 		extraUI.vendor.addEventListener("change", () => {
 			if (!editingAccount) extraUI.key.value = "";
+			updateAccountHint();
 		});
 		for (const input of [extraUI.alias, extraUI.key]) {
 			input.addEventListener("input", () => { extraUI.cancel.hidden = false; });
@@ -227,9 +251,9 @@
 			const vendor = extraUI.vendor.value;
 			const alias = extraUI.alias.value.trim().toUpperCase();
 			const value = extraUI.key.value.trim();
-			if (value && ((vendor === "XIAOMI" && !/^sk-\S+$/.test(value))
-				|| (accountFamily(vendor) === "XIAOMI_TOKEN_PLAN" && !/^tp-\S+$/.test(value)))) {
-				extraUI.status.textContent = t("extra.mimoKey");
+			const rule = ACCOUNT_KEYS[accountFamily(vendor)];
+			if (value && rule && !rule[1].test(value)) {
+				extraUI.status.textContent = t(rule[0]);
 				return;
 			}
 			const primary = adapterAccounts();

@@ -1332,3 +1332,147 @@ test("MiMo and Moonshot region edits retain keys, isolate products, and route to
 	assert.equal(extras.find(row => row.id === "xiaomi").balance.amount, 2.55);
 	assert.doesNotMatch(usage.body + readFileSync(desktopConfigPath({home, env}), "utf8"), /secret/);
 });
+
+test("Copilot uses only dedicated billing tokens and passes actual usage through without a cap", async t => {
+	const env = { GITHUB_TOKEN: "unrelated-secret", GH_TOKEN: "cli-secret", GITHUB_COPILOT_BILLING_TOKEN: "github_pat_billingsecret" };
+	const calls = [];
+	const {home, port, items} = await startServer(t, {env, fetchImpl: async (target, init) => {
+		const url = new URL(target);
+		const token = new Headers(init.headers).get("authorization");
+		const login = token === "Bearer github_pat_billingsecret" ? "octocat" : "test-user";
+		calls.push({url, token});
+		if (url.pathname === "/user") return Response.json({login});
+		return Response.json({user: login, usageItems: [{product: "Copilot AI Credits", sku: "AI Credit",
+			unitType: "ai-credits", grossQuantity: login === "octocat" ? 37.5 : 42}]});
+	}});
+	assert.equal(calls.length, 0);
+	const settings = await request(port, "/api/settings");
+	assert.deepEqual(settings.json.config.extraAccounts.accounts, [
+		{vendor: "GITHUB_COPILOT", alias: "", ref: "GITHUB_COPILOT_BILLING_TOKEN", enabled: true}
+	]);
+	assert.equal(items.size, 0);
+	const post = body => request(port, "/api/accounts", {method: "POST", headers: {"x-dsh-desktop": "1"}, body});
+	const add = await post({action: "add", vendor: "GITHUB_COPILOT", alias: "DEV", value: "github_pat_devsecret", enabled: true});
+	assert.equal(add.status, 200);
+	const saved = add.json.extraAccounts.accounts[1];
+	assert.match(saved.ref, /^DSH_QUOTA_GITHUB_COPILOT_KEY_[0-9A-F]{32}$/);
+	assert.equal((await post({...saved, vendor: "QWEN_TOKEN_PLAN_TEAM_CN", action: "edit", value: ""})).status, 400);
+	const usage = await request(port, "/api/usage");
+	assert.equal(calls.length, 4);
+	assert.ok(calls.every(call => call.url.origin === "https://api.github.com"));
+	for (const [login, token, alias, quantity] of [["octocat", "billing", "", 37.5], ["test-user", "dev", ":DEV", 42]]) {
+		const urls = calls.filter(call => call.token === "Bearer github_pat_" + token + "secret").map(call => call.url);
+		assert.deepEqual(urls.map(url => url.pathname), ["/user", "/users/" + login + "/settings/billing/ai_credit/usage"]);
+		const row = usage.json.providers.find(row => row.id === "github_copilot" + alias);
+		assert.equal(row.status, "ok");
+		assert.deepEqual(row.windows, []);
+		assert.equal(row.balance, null);
+		assert.equal(row.meta.usageOnly, true);
+		assert.equal(row.meta.unit, "credits");
+		assert.equal(row.meta.used, quantity);
+		const query = urls[1].searchParams;
+		assert.equal(row.meta.period, query.get("year") + "-" + query.get("month").padStart(2, "0"));
+	}
+	assert.doesNotMatch(settings.body + add.body + usage.body + readFileSync(desktopConfigPath({home, env}), "utf8"), /secret|octocat|test-user/);
+});
+
+test("Qwen links dedicated billing credentials by plan and region, preserving removals and disabled accounts", async t => {
+	const env = {
+		QWEN_TOKEN_PLAN_TEAM_CN_BILLING: "seat:seat-123:demo:cnsecret",
+		QWEN_TOKEN_PLAN_TEAM_INTL_BILLING: "seat:seat-456:demo:intlsecret",
+		QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING: "console:cnsecret",
+		QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING: "console:intlsecret"
+	};
+	const {home, port, instance, items} = await startServer(t, {env});
+	const settings = await request(port, "/api/settings");
+	const rows = settings.json.config.extraAccounts.accounts;
+	assert.equal(rows.length, 4);
+	assert.deepEqual(rows.map(row => row.ref).sort(), Object.keys(env).sort());
+	assert.ok(rows.every(row => row.ref === row.vendor + "_BILLING" && row.enabled));
+	assert.doesNotMatch(settings.body, /secret|seat-123|seat-456/);
+	const post = body => request(port, "/api/accounts", {method: "POST", headers: {"x-dsh-desktop": "1"}, body});
+	for (const row of rows) {
+		const action = row.vendor === "QWEN_TOKEN_PLAN_TEAM_CN" ? "edit" : "delete";
+		assert.equal((await post({...row, action, enabled: false, value: ""})).status, 200);
+	}
+	assert.equal(items.size, 0);
+	const file = desktopConfigPath({home, env});
+	const before = readFileSync(file, "utf8");
+	assert.doesNotMatch(before, /secret|seat-123|seat-456/);
+	await instance.stop();
+	const next = await startServer(t, {home, env});
+	const saved = (await request(next.port, "/api/settings")).json.config.extraAccounts.accounts;
+	assert.deepEqual(saved, [{vendor: "QWEN_TOKEN_PLAN_TEAM_CN", alias: "", ref: "QWEN_TOKEN_PLAN_TEAM_CN_BILLING", enabled: false}]);
+	assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("Qwen Keychain edits preserve billing credentials across regions and refuse model keys", async t => {
+	const calls = [];
+	const env = {
+		QWEN_TOKEN_PLAN_TEAM_CN_BILLING: "sk-modelsecret", QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING: "sk-modelsecret",
+		GITHUB_COPILOT_BILLING_TOKEN: "ghp-unrelatedsecret", GH_TOKEN: "github_pat_unrelatedsecret"
+	};
+	const {home, port, items} = await startServer(t, {env, fetchImpl: async (target, init) => {
+		const url = new URL(target);
+		calls.push([init.method || "GET", url.hostname, url.pathname, url.searchParams.get("SeatId")]);
+		if (url.hostname.startsWith("modelstudio.")) return Response.json({Success: true, Data: {Items: [
+			{SeatId: "seat-123", EquityList: [{EquityType: "CREDITS", CycleTotalValue: 100, CycleSurplusValue: 33}]}
+		]}});
+		return Response.json({data: {per5HourPercentage: 12, per1WeekPercentage: 35}});
+	}});
+	const post = body => request(port, "/api/accounts", {method: "POST", headers: {"x-dsh-desktop": "1"}, body});
+	const add = (vendor, alias, value) => post({vendor, alias, value, enabled: true, action: "add"});
+	const edit = (row, vendor, alias, value = "") => post({...row, action: "edit", vendor, alias, value});
+	assert.deepEqual((await request(port, "/api/settings")).json.config.extraAccounts.accounts, []);
+	for (const vendor of ["QWEN_TOKEN_PLAN_TEAM_CN", "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", "GITHUB_COPILOT"]) {
+		assert.equal((await add(vendor, "LAB", "sk-wrongsecret")).status, 400);
+	}
+	assert.equal(items.size, 0);
+	const first = await add("QWEN_TOKEN_PLAN_TEAM_CN", "WORK", "seat:seat-123:demo:teamsecret");
+	assert.equal(first.status, 200);
+	const second = await add("QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", "LAB", "console:personalsecret");
+	assert.equal(second.status, 200);
+	const [team, personal] = second.json.extraAccounts.accounts;
+	assert.equal((await edit(team, personal.vendor, "OTHER")).status, 400);
+	assert.equal((await edit(personal, team.vendor, "OTHER")).status, 400);
+	const original = structuredClone([...items.values()]);
+	const move = await edit(team, "QWEN_TOKEN_PLAN_TEAM_INTL", "DEV");
+	assert.equal(move.status, 200);
+	assert.equal(move.json.extraAccounts.accounts[0].ref, team.ref);
+	const change = await edit(personal, "QWEN_TOKEN_PLAN_INDIVIDUAL_CN", "HOME");
+	assert.equal(change.status, 200);
+	assert.equal(change.json.extraAccounts.accounts[1].ref, personal.ref);
+	assert.deepEqual([...items.values()], original);
+	const usage = await request(port, "/api/usage");
+	assert.deepEqual(calls.sort(), [
+		["GET", "modelstudio.ap-southeast-1.aliyuncs.com", "/tokenplan/subscription/seat-detail", "seat-123"],
+		["POST", "bailian-cs.console.aliyun.com", "/cli/api.json", null]
+	]);
+	const teamRow = usage.json.providers.find(row => row.id.endsWith(":DEV"));
+	assert.deepEqual(teamRow.windows.map(row => [row.key, row.percent]), [["billing-period", 67]]);
+	const individualRow = usage.json.providers.find(row => row.id.endsWith(":HOME"));
+	assert.deepEqual(individualRow.windows.map(row => [row.key, row.percent]), [["five-hour", 12], ["weekly", 35]]);
+	assert.doesNotMatch(usage.body + second.body + readFileSync(desktopConfigPath({home, env}), "utf8"), /secret|seat-123/);
+});
+
+test("Qwen personal profiles are linked by reference, and model keys and invalid profile names are rejected", async t => {
+	const env = {QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING: "bl:local_test", QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING: "console:sk-test"};
+	const {port, home, items} = await startServer(t, {env});
+	const settings = await request(port, "/api/settings");
+	assert.deepEqual(settings.json.config.extraAccounts.accounts, [
+		{vendor: "QWEN_TOKEN_PLAN_INDIVIDUAL_CN", alias: "", ref: "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING", enabled: true}
+	]);
+	const add = value => request(port, "/api/accounts", {
+		method: "POST", headers: {"x-dsh-desktop": "1"},
+		body: {vendor: "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", alias: "DEV", value, action: "add", enabled: false}
+	});
+	for (const value of ["bl:../work", "bl:-v", "bl:" + "a".repeat(65), "console:sk-test"]) {
+		assert.equal((await add(value)).status, 400);
+	}
+	assert.equal(items.size, 0);
+	const saved = await add("bl:private_test");
+	assert.equal(saved.status, 200);
+	const ref = saved.json.extraAccounts.accounts[1].ref;
+	assert.deepEqual([...items.values()], [{[ref]: "bl:private_test"}]);
+	assert.doesNotMatch(saved.body + settings.body + readFileSync(desktopConfigPath({home, env}), "utf8"), /private_test|local_test|sk-test/);
+});

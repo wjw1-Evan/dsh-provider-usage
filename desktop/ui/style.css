@@ -474,6 +474,9 @@ html.browser .panel {
 .provider[class*="provider-xiaomi"] .provider-badge { background: #bd4d00; }
 .provider[class*="provider-moonshot"] .provider-badge { background: #4850aa; }
 
+.provider[class*="provider-qwen_token_plan"] .provider-badge { background: #6243be; }
+.provider[class*="provider-github_copilot"] .provider-badge { background: #354259; }
+
 .provider-title {
 	min-width: 0;
 	flex: 1 1 auto;
@@ -564,6 +567,7 @@ html.browser .panel {
 	white-space: pre;
 }
 
+.provider-usage,
 .provider-pct {
 	flex: 0 0 auto;
 	min-width: 36px;
@@ -573,6 +577,12 @@ html.browser .panel {
 	line-height: 1.2;
 	font-variant-numeric: tabular-nums;
 	text-align: right;
+}
+
+.provider-usage {
+	max-width: 60%;
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
 }
 
 .provider-side {

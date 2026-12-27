@@ -142,3 +142,56 @@ if ($settings.Accounts.Length) { throw 'MiMo and Token Plan keys must not be int
 $failed = $false
 try { $settings.SaveAccount(-1, 'XIAOMI', 'OFFICE', $true, 'tp-wrong') } catch { $failed = $true }
 if (!$failed) { throw 'Incorrect MiMo key type accepted' }
+
+# Qwen plans are separate products. Only explicit billing credentials enroll Copilot.
+$scope = 'Test-' + [guid]::NewGuid().ToString() + '/'
+[Environment]::SetEnvironmentVariable($scope + 'GITHUB_TOKEN', 'unrelated')
+[Environment]::SetEnvironmentVariable($scope + 'GH_TOKEN', 'unrelated')
+[Environment]::SetEnvironmentVariable($scope + 'DASHSCOPE_API_KEY', 'unrelated')
+if (([DshAccountSettings]::new($scope, $true)).Accounts.Length) { throw 'Unrelated login imported' }
+$variables = @{
+    QWEN_TOKEN_PLAN_TEAM_CN_BILLING='seat:seat-123:Demo:cn'; QWEN_TOKEN_PLAN_TEAM_INTL_BILLING='seat:seat-123:Demo:intl'
+    QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING='console:cn'; QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING='console:intl'
+    GITHUB_COPILOT_BILLING_TOKEN='github_pat_synthetic'
+}
+foreach ($name in $variables.Keys) { [Environment]::SetEnvironmentVariable($scope + $name, $variables[$name]) }
+$settings = [DshAccountSettings]::new($scope, $true)
+$expected = @('seat:seat-123:Demo:cn','seat:seat-123:Demo:intl','console:cn','console:intl','github_pat_synthetic')
+if ($settings.Accounts.Length -ne $expected.Count) { throw 'Missing Qwen plan or Copilot' }
+for ($i = 0; $i -lt $expected.Count; $i++) {
+    if ($settings.ReadKey($i) -cne $expected[$i]) { throw 'Incorrect plan credential' }
+}
+$rejected = $false
+try { $settings.SaveAccount(0, 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN', 'NEW', $true, '') } catch { $rejected = $true }
+if (!$rejected) { throw 'Qwen team key transferred to individual plan' }
+$settings.SaveAccount(0, 'QWEN_TOKEN_PLAN_TEAM_INTL', 'WORK', $true, '')
+$settings.SaveAccount(2, 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN', 'HOME', $false, '')
+$settings.DeleteAccount(4)
+[Environment]::SetEnvironmentVariable($scope + 'QWEN_TOKEN_PLAN_TEAM_INTL_BILLING', 'seat:seat-123:Demo:replacement')
+$settings = [DshAccountSettings]::new($scope, $true)
+if ($settings.Accounts.Length -ne 4 -or $settings.Accounts[0].Alias -ne 'WORK' -or $settings.Accounts[2].Enabled) { throw 'Startup ignored plan preferences' }
+if ($settings.ReadKey(1) -cne 'seat:seat-123:Demo:replacement' -or $settings.ReadKey(0) -cne 'seat:seat-123:Demo:cn') { throw 'Edited plan source changed' }
+
+$scope = 'Test-' + [guid]::NewGuid().ToString() + '/'
+foreach ($name in @('QWEN_TOKEN_PLAN_TEAM_CN_API_KEY','QWEN_TOKEN_PLAN_API_KEY','QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY','QWEN_TOKEN_PLAN_TEAM_CN_BILLING','QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING','GITHUB_COPILOT_BILLING_TOKEN')) {
+    [Environment]::SetEnvironmentVariable($scope + $name, 'sk-model')
+}
+$settings = [DshAccountSettings]::new($scope, $true)
+if ($settings.Accounts.Length) { throw 'Model credentials were used for billing' }
+foreach ($vendor in @('QWEN_TOKEN_PLAN_TEAM_CN','QWEN_TOKEN_PLAN_INDIVIDUAL_INTL','GITHUB_COPILOT')) {
+    $rejected = $false
+    try { $settings.SaveAccount(-1, $vendor, 'NEW', $true, 'sk-model') } catch { $rejected = $true }
+    if (!$rejected) { throw 'Model key accepted in billing settings' }
+}
+[Environment]::SetEnvironmentVariable($scope + 'DSH_QUOTA_QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_KEY_PERSONAL', 'console:test')
+$settings = [DshAccountSettings]::new($scope, $true)
+if ($settings.Accounts.Length -ne 1 -or $settings.Accounts[0].Alias -ne 'PERSONAL' -or $settings.ReadKey(0) -cne 'console:test') { throw 'Explicit billing alias ignored' }
+[Environment]::SetEnvironmentVariable($scope + 'DSH_QUOTA_QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_KEY_PERSONAL', 'console:sk-model')
+if ($settings.ReadKey(0)) { throw 'Invalid rotated console key sent to worker' }
+$settings.SaveAccount(0, 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN', 'HOME', $true, 'bl:work')
+if (([DshAccountSettings]::new($scope)).ReadKey(0) -cne 'bl:work') { throw 'CLI profile edit failed' }
+foreach ($bad in @('bl:','bl:../work','bl:-profile','bl:work other','console:sk-test')) {
+    $rejected = $false
+    try { $settings.SaveAccount(0, 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN', 'HOME', $true, $bad) } catch { $rejected = $true }
+    if (!$rejected -or $settings.ReadKey(0) -cne 'bl:work') { throw 'Invalid profile changed a saved account' }
+}

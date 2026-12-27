@@ -200,3 +200,27 @@ test("ambiguous Moonshot credentials and custom endpoints are excluded from disc
 	const { body } = await callRoute(instance.routes, "/provider-usage/settings");
 	assert.deepEqual(body.detection.extras.suggestions, []);
 });
+
+test("start imports five dedicated billing slots once without reading unrelated GitHub or Qwen model keys", async t => {
+	isolate(t);
+	const wire = installWire({});
+	const refs = {
+		QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING: "bl:work", QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING: "console:synthetic",
+		QWEN_TOKEN_PLAN_TEAM_CN_BILLING: "seat:cn:id:synthetic", QWEN_TOKEN_PLAN_TEAM_INTL_BILLING: "seat:intl:id:synthetic",
+		GITHUB_COPILOT_BILLING_TOKEN: "github_pat_synthetic"
+	};
+	const { open, config, settings } = fixture({
+		credentialMap: { ...refs, GH_TOKEN: "unrelated", GITHUB_TOKEN: "unrelated", QWEN_TOKEN_PLAN_API_KEY: "sk-private" },
+		providers: { "github-copilot": { apiKeyEnv: "GH_TOKEN" }, "qwen-token-plan": { apiKeyEnv: "QWEN_TOKEN_PLAN_API_KEY" } }
+	});
+	const first = open();
+	t.after(first.disposeAll);
+	await delay(450);
+	assert.deepEqual(config.extraAccounts.accounts.map(row => row.ref).sort(), Object.keys(refs).sort());
+	assert.doesNotMatch(JSON.stringify(settings.updates), /synthetic|sk-private|unrelated|bl:work/);
+	first.disposeAll();
+	t.after(open().disposeAll);
+	await delay(450);
+	assert.equal(settings.updates.length, 1);
+	assert.equal(wire.requests.length, 0);
+});

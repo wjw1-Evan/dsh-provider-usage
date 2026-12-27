@@ -2,6 +2,8 @@
 
 ## 中文
 
+- 千问个人版仅在指定 bl 配置名后调用本地百炼 CLI 的用量查询。直接配置控制台令牌时，令牌只发送至所选站点的百炼控制台。团队版用专用密钥在本地签名，向 ModelStudio 请求指定席位的额度。GitHub Copilot 用专用令牌获取登录名并查询个人月度账单。插件丢弃登录名和席位成员信息。
+
 - 启动时检查支持的环境变量，DSH 还会读取当前模型配置中的凭据名称和支持的登录状态。新发现的在线服务商会自动启用，刷新时会向对应服务商查询额度。自动关联只保存凭据引用，不复制密钥。可在设置中停用或移除账号。
 
 - DSH 端通过宿主的凭据引用和支持的本地登录读取额度。使用哪个接口、地区、文件和环境变量见[凭据说明](docs/guide.zh.md#凭据)。请求会把适用的凭据交给对应服务商。请只使用可信的自定义地址。DSH 命名账号使用设置中指定的同服务商凭据引用，兼容 1.0 扩展变量，别名会出现在界面和导出中，避免使用个人信息。
@@ -25,6 +27,8 @@ Install the command with `npm install -g dsh-multi-provider-usage`. Merge this f
 命令只保存时间戳、百分比和重置时间。停用后可移除状态栏命令并删除快照。The command stores only the timestamp, percentages and resets in `~/.dsh-provider-usage/claude-quota.json` (base directory overridable with `DSH_PROVIDER_USAGE_HOME`). Remove the command and delete the snapshot to stop recording.
 
 ## English
+
+- Qwen Individual runs a local Bailian CLI usage query only for an explicitly selected profile. Direct console tokens go to the selected Bailian site. Team requests are signed locally for a single ModelStudio seat. Copilot uses a dedicated token to resolve the GitHub login and read personal monthly billing. Login names and seat member details are discarded.
 
 - Startup checks supported environment variables. DSH also checks model credential names and supported sign-ins. Newly discovered online providers are enabled automatically and receive usage requests on refresh. Automatic links store references only. Disable or remove accounts in Settings.
 - [Credential sources and endpoints](docs/guide.md#credentials) include DSH credential references and supported local sign-ins. Corresponding providers receive authentication when queried. Trust custom endpoints before use. Named accounts use vendor-specific credential references or legacy environment variables. Keep aliases non-sensitive as they appear in the UI and exports.

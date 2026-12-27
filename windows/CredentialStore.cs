@@ -77,7 +77,9 @@ public sealed class DshNamedAccount {
         "DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO",
         "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL", "MINIMAX_CN", "MINIMAX_INTL",
         "XIAOMI", "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_SGP", "XIAOMI_TOKEN_PLAN_AMS",
-        "MOONSHOT_CN", "MOONSHOT_INTL"
+        "MOONSHOT_CN", "MOONSHOT_INTL",
+        "QWEN_TOKEN_PLAN_TEAM_CN", "QWEN_TOKEN_PLAN_TEAM_INTL",
+        "QWEN_TOKEN_PLAN_INDIVIDUAL_CN", "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", "GITHUB_COPILOT"
     };
     public string Vendor { get; private set; }
     public string Alias { get; private set; }
@@ -135,7 +137,12 @@ public sealed class DshAccountSettings {
         { "XIAOMI", "XIAOMI_API_KEY" }, { "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_CN_API_KEY" },
         { "XIAOMI_TOKEN_PLAN_SGP", "XIAOMI_TOKEN_PLAN_SGP_API_KEY" },
         { "XIAOMI_TOKEN_PLAN_AMS", "XIAOMI_TOKEN_PLAN_AMS_API_KEY" },
-        { "MOONSHOT_CN", "MOONSHOT_CN_API_KEY" }, { "MOONSHOT_INTL", "MOONSHOT_INTL_API_KEY" }
+        { "MOONSHOT_CN", "MOONSHOT_CN_API_KEY" }, { "MOONSHOT_INTL", "MOONSHOT_INTL_API_KEY" },
+        { "QWEN_TOKEN_PLAN_TEAM_CN", "QWEN_TOKEN_PLAN_TEAM_CN_BILLING" },
+        { "QWEN_TOKEN_PLAN_TEAM_INTL", "QWEN_TOKEN_PLAN_TEAM_INTL_BILLING" },
+        { "QWEN_TOKEN_PLAN_INDIVIDUAL_CN", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING" },
+        { "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL", "QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING" },
+        { "GITHUB_COPILOT", "GITHUB_COPILOT_BILLING_TOKEN" }
     };
     // These are quota API credentials only. Console tokens, login files and
     // snapshot switches do not grant permission to query an online provider.
@@ -166,13 +173,17 @@ public sealed class DshAccountSettings {
         var candidate = SourceAccount(key, true);
         if (candidate == null || candidate.Family != slot.Family) return false;
         // These products have a separate credential slot for each region.
-        if (slot.Family == "XIAOMI_TOKEN_PLAN" || slot.Family == "MOONSHOT")
+        if (slot.Family == "XIAOMI_TOKEN_PLAN" || slot.Family == "MOONSHOT" ||
+            slot.Family == "QWEN_TOKEN_PLAN_TEAM" || slot.Family == "QWEN_TOKEN_PLAN_INDIVIDUAL")
             return candidate.Vendor == slot.Vendor;
         return true;
     }
 
     private static bool Accepts(string family, string value) {
         if (String.IsNullOrWhiteSpace(value)) return false;
+        if (family == "GITHUB_COPILOT") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Agithub_pat_\S+\z");
+        if (family == "QWEN_TOKEN_PLAN_TEAM") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Aseat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+\z");
+        if (family == "QWEN_TOKEN_PLAN_INDIVIDUAL") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\A(?:bl:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}|console:(?!sk-)\S+)\z");
         if (family == "XIAOMI") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Ask-\S+\z");
         if (family == "XIAOMI_TOKEN_PLAN") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Atp-\S+\z");
         return true;
@@ -364,7 +375,10 @@ public sealed class DshAccountSettings {
     public string ReadKey(int index) {
         DshNamedAccount row = rows[index];
         if (!row.Enabled) return null;
-        return row.FromEnvironment ? Environment.GetEnvironmentVariable(prefix + row.EnvironmentReference) : DshCredentialStore.Read(prefix + row.Reference);
+        string value = row.FromEnvironment ? Environment.GetEnvironmentVariable(prefix + row.EnvironmentReference) : DshCredentialStore.Read(prefix + row.Reference);
+        // Environment values can change after enrollment. Recheck the key
+        // type before passing it to the worker, including after a rotation.
+        return Accepts(row.Family, value) ? value : null;
     }
 
     public void DeleteAccount(int index) {
