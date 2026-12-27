@@ -552,7 +552,8 @@ test("daily snapshots and alerts require consent and ignore stale answers and lo
 		assert.equal(window.Notification.permission, "default");
 		click("view.compact");
 		await engine.paint();
-		assert.equal(findClassName(engine.tree[0], "dpu-provider-body"), null);
+		assert.equal(engine.tree[0].props["data-mode"], "compact");
+		assert.ok(findClassName(engine.tree[0], "dpu-provider-body"));
 		toggle("priority");
 		await engine.paint();
 		assert.equal(JSON.parse(saved.get("dsh-multi-provider-usage:view:v1")).priority, true);
@@ -725,9 +726,73 @@ test("display preferences still reach the sidebar when browser storage is full",
 		assert.ok(findClassName(engine.tree[0], "dpu-provider-body"));
 		findClassName(engine.tree[1], "dpu-mode").props.children[0].props.onClick();
 		await engine.paint();
-		assert.equal(findClassName(engine.tree[0], "dpu-provider-body"), null);
+		assert.equal(engine.tree[0].props["data-mode"], "compact");
+		assert.ok(findClassName(engine.tree[0], "dpu-provider-body"));
 		assert.match(JSON.stringify(engine.tree[1]), /view\.storageError/);
 		assert.equal(net.requests.length, 3);
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+		if (previous === undefined) delete window.localStorage;
+		else window.localStorage = previous;
+	}
+});
+
+test("every display mode shares per-account collapse choices across refresh and remount", async () => {
+	const previous = window.localStorage;
+	const saved = new Map();
+	const collapseKey = "dsh-multi-provider-usage:collapsed";
+	window.localStorage = {
+		getItem: key => saved.get(key) ?? null,
+		setItem: (key, value) => saved.set(key, value)
+	};
+	const data = usageBody();
+	data.providers.push({ ...data.providers[0], id: "command_code:WORK" });
+	const usage = { status: 200, body: data };
+	const net = installFetch([...initialReads(usage), { status: 200, body: {
+		providers: [{ ...data.providers[0], status: "error", code: "read-failed", error: "offline" }, data.providers[1]]
+	} }, ...initialReads(usage)]);
+	let engine = createHookEngine();
+	const cards = () => findClassName(engine.tree[0], "dpu-providers").props.children;
+	const head = card => findClassName(card, "dpu-provider-head");
+	const check = expected => {
+		assert.deepEqual(cards().map(card => head(card).props["aria-expanded"]), expected);
+		assert.deepEqual(cards().map(card => !!findClassName(card, "dpu-provider-body")), expected);
+	};
+	const mode = async name => {
+		const before = saved.get(collapseKey);
+		findType(engine.tree[1], "button").find(button => button.props.children === "view." + name).props.onClick();
+		await engine.paint();
+		assert.equal(engine.tree[0].props["data-mode"], name);
+		assert.equal(saved.get(collapseKey), before);
+	};
+	try {
+		await mountSurfaces(engine);
+		check([true, true]);
+		head(cards()[0]).props.onClick();
+		await engine.paint();
+		for (const name of ["compact", "pro", "standard", "compact"]) {
+			await mode(name);
+			check([false, true]);
+		}
+		head(cards()[0]).props.onClick();
+		await engine.paint();
+		head(cards()[1]).props.onClick();
+		await engine.paint();
+		check([true, false]);
+		assert.deepEqual(JSON.parse(saved.get(collapseKey)), ["command_code:WORK"]);
+		findClassName(engine.tree[0], "dpu-refresh").props.onClick();
+		await engine.paint();
+		check([true, false]);
+		await mode("pro");
+		check([true, false]);
+		engine.unmount();
+		engine = createHookEngine();
+		await mountSurfaces(engine);
+		check([true, false]);
+		await mode("standard");
+		check([true, false]);
 	} finally {
 		engine.unmount();
 		net.restore();

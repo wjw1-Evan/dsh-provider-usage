@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "DSH Quota for DeepSeek, OpenCode GO, Command Code, GLM, Kimi, MiniMax, OpenRouter, Vercel AI Gateway, Codex and Claude Code. Multi-account usage, local history, alerts and desktop panels.",
   "type": "module",
   "main": "lib/index.js",

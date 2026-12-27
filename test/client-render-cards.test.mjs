@@ -8,6 +8,7 @@ import {
 	code,
 	react,
 	loadExports,
+	findType,
 	findClassName,
 	renderWidgetData,
 } from "./support/client-runtime.mjs";
@@ -239,11 +240,11 @@ test("compact headers expand independently, and usage priority preserves the hos
 		try { return render(); } finally { window.localStorage = stored; }
 	};
 	const compact = load(false);
-	assert.equal(findClassName(compact, "dpu-provider-body"), null);
+	assert.equal(findType(compact, "div").filter(node => node.props.className === "dpu-provider-body").length, 2);
 	findClassName(compact, "dpu-provider-head").props.onClick();
-	const opened = findClassName(render(), "dpu-providers").props.children;
-	assert.ok(findClassName(opened[0], "dpu-provider-body"));
-	assert.equal(findClassName(opened[1], "dpu-provider-body"), null);
+	const toggled = findClassName(render(), "dpu-providers").props.children;
+	assert.equal(findClassName(toggled[0], "dpu-provider-body"), null);
+	assert.ok(findClassName(toggled[1], "dpu-provider-body"));
 	assert.equal(findClassName(load(true), "dpu-providers").props.children[0].key, "kimi");
 	assert.deepEqual(data.providerOrder, ["glm", "kimi"]);
 });
