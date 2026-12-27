@@ -46,6 +46,8 @@ Browser notifications are optional. While the widget is active, it can warn abou
 
 ## Account settings
 
+In DSH Settings, search **Providers and accounts** by provider or alias. Expand **Edit account** to change the alias, region or credential name. Switching to **Display & alerts** keeps your draft. Save account changes before leaving Settings.
+
 Starting in 1.5, DSH, macOS and Windows check supported environment variables for eight online providers at launch. DSH also checks supported logins, credentials and credential references in the active model configuration. Each newly discovered provider gets one enabled account. Existing providers keep their aliases, regions, credentials and switches, even when disabled or configured for another region. Removing a link prevents automatic relinking on restart.
 
 Discovery checks for credentials locally. Usage refreshes query the provider. Expand **More providers and accounts** below the list to link additional accounts.
@@ -54,7 +56,7 @@ OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API
 
 | App | Where to configure |
 |---|---|
-| DSH | Open Settings → More providers and accounts. Select a provider and region, choose Add account, enter an alias and credential name, then save |
+| DSH | Choose **+ Add account** beside the search box in Settings. Select a provider and region, choose Add account, enter an alias and credential name, then save |
 | macOS | Settings → More providers and accounts. Choose a provider and region, enter an alias and key, then add the account. Each edit saves separately in Keychain |
 | Windows | Settings → select a provider → Add account. Save a key, replace it, disable or delete the account. Edit the alias or region directly and leave the key blank to keep it |
 

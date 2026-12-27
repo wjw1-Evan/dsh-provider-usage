@@ -1315,3 +1315,66 @@ test("selecting a standard region for a custom GLM account clears the override a
 		resetTimers();
 	}
 });
+
+test("account search, edit and section navigation retain drafts and protect reloads", async () => {
+	const engine = createHookEngine();
+	const { SettingsPage } = loadExportsWith(engine);
+	resetTimers();
+	const extraAccounts = { codex: false, claude: false, accounts: [
+		{ vendor: "OPENROUTER", alias: "WORK", ref: "OPENROUTER_WORK", enabled: true },
+		{ vendor: "VERCEL", alias: "HOME", ref: "AI_GATEWAY_API_KEY", enabled: false }
+	] };
+	const net = installFetch([
+		{ status: 200, body: { value: {}, extraAccounts, revision: 1 } },
+		{ status: 200, body: { providers: [] } }
+	]);
+	const previous = window.confirm;
+	let confirmations = 0;
+	window.confirm = () => { confirmations++; return false; };
+	const group = name => findClassName(engine.tree, name);
+	const cards = () => findType(group("dpu-listed-accounts"), "div").filter(node => node.props.className === "dpu-account-card");
+	const search = async value => {
+		findType(engine.tree, "input").find(field => field.props.type === "search").props.onChange({ target: { value } });
+		await engine.paint();
+	};
+	const click = async label => {
+		await findType(engine.tree, "button").find(button => button.props.children === label).props.onClick();
+		await engine.paint();
+	};
+	try {
+		await engine.mount(SettingsPage, { t: key => key });
+		assert.equal(cards().length, 2);
+		assert.equal(group("dpu-edit-account").props.open, undefined);
+		await search("  wOrK ");
+		assert.equal(cards().length, 1);
+		const alias = () => findType(cards()[0], "input").find(field => field.props.placeholder === "WORK");
+		alias().props.onChange({ target: { value: "studio" } });
+		await engine.paint();
+		assert.equal(alias().props.value, "STUDIO");
+		const nav = () => findType(group("dpu-settings-nav"), "button");
+		nav()[1].props.onClick();
+		await engine.paint();
+		assert.equal(nav()[1].props["aria-pressed"], true);
+		assert.equal(group("dpu-save-bar").props.style.display, "none");
+		nav()[0].props.onClick();
+		await engine.paint();
+		assert.equal(group("dpu-save-bar").props.style.position, "sticky");
+		await click("cfg.reload");
+		assert.equal(confirmations, 1);
+		assert.equal(alias().props.value, "STUDIO");
+		await search("no match");
+		assert.equal(cards().length, 0);
+		await click("cfg.clearSearch");
+		assert.equal(cards().length, 2);
+		await search("vercel");
+		assert.equal(cards().length, 1);
+		assert.match(JSON.stringify(cards()), /HOME/);
+		assert.equal(net.requests.length, 2);
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+		if (previous === undefined) delete window.confirm;
+		else window.confirm = previous;
+	}
+});
