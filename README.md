@@ -40,7 +40,7 @@ dsh plugin --profile web add dsh-multi-provider-usage
 | Vercel AI Gateway | USD balance and active five-hour Token Pass window |
 | Codex · Claude Code | Optional local snapshots with timestamps |
 
-In the sidebar, select **Compact**, **Standard** or **Pro**. Sort by usage or keep your configured order. Turn on history for 7/30-day charts, custom UTC ranges within 30 days and filtered CSV or JSON exports. Each UTC day retains the last fresh balance and highest used percentage across windows at that reading. Reported token counts include input, output and cache details when available. Do not sum cumulative period totals across days. Changes in balance include top-ups and do not measure spend.
+In **Settings → Display & alerts**, select **Compact**, **Standard** or **Pro**. Sort by usage or keep your configured order. Turn on history for 7/30-day charts, custom UTC ranges within 30 days and filtered CSV or JSON exports. Each UTC day retains the last fresh balance and highest used percentage across windows at that reading. Reported token counts include input, output and cache details when available. Do not sum cumulative period totals across days. Changes in balance include top-ups and do not measure spend.
 
 Browser notifications are optional. While the widget is active, it can warn about low balances, 90% usage, recovery and expiring GLM cards. Optional quiet hours run from 22:00 to 08:00 local time. GLM auto-use defaults to **off**. Review any previously saved switch before upgrading. Spending a reset card is irreversible.
 

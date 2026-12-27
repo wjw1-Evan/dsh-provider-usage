@@ -470,6 +470,21 @@ test("a slow overlapping poll cannot overwrite a newer snapshot", async () => {
 });
 
 
+// Exercise both mounted surfaces sharing one plugin instance. The settings
+// controls must update the widget without waiting for another usage request.
+async function mountSurfaces(engine) {
+	const { Widget, SettingsPage } = loadExportsWith(engine);
+	await engine.mount(props => [Widget(props), SettingsPage(props)], {
+		wide: true, t: (key, vars) => key === "view.days" ? key + vars.n : key
+	});
+	assert.equal(findClassName(engine.tree[0], "dpu-options"), null);
+	assert.ok(findClassName(engine.tree[1], "dpu-options"));
+}
+
+function initialReads(usage) {
+	return [usage, { status: 200, body: { value: {}, revision: 1 } }, usage];
+}
+
 // Web Crypto resolves on the worker pool, independently of the React test
 // engine's microtask queue. Wait for an observable result before asserting.
 async function paintHistory(engine, ready) {
@@ -484,7 +499,6 @@ async function paintHistory(engine, ready) {
 
 test("daily snapshots and alerts require consent and ignore stale answers and local snapshots", async () => {
 	const engine = createHookEngine();
-	const { Widget } = loadExportsWith(engine);
 	resetTimers();
 	const saved = new Map();
 	const notifications = [];
@@ -515,7 +529,7 @@ test("daily snapshots and alerts require consent and ignore stale answers and lo
 		data.servedStale = true;
 		return data;
 	};
-	const net = installFetch([93, 94, 21].map(percent => ({ status: 200, body: body(percent) })));
+	const net = installFetch([...initialReads({ status: 200, body: body(93) }), ...[94, 21].map(percent => ({ status: 200, body: body(percent) }))]);
 	window.localStorage = fakeStorage;
 	window.Notification = class {
 		static permission = "default";
@@ -530,12 +544,19 @@ test("daily snapshots and alerts require consent and ignore stale answers and lo
 	const click = label => findType(engine.tree, "button")
 		.find(node => node.props.children === label).props.onClick();
 	try {
-		await engine.mount(Widget, { wide: true, t: (key, vars) => key === "view.days" ? key + vars.n : key });
+		await mountSurfaces(engine);
 		assert.equal(saved.has(key), false);
 		const cards = findClassName(engine.tree, "dpu-providers").props.children;
 		assert.deepEqual(cards.map(card => card.key), ["command-code", "kimi", "claude-local", "codex-local", "openrouter:WORK", "=cmd()"]);
 		assert.equal(notifications.length, 0);
 		assert.equal(window.Notification.permission, "default");
+		click("view.compact");
+		await engine.paint();
+		assert.equal(findClassName(engine.tree[0], "dpu-provider-body"), null);
+		toggle("priority");
+		await engine.paint();
+		assert.equal(JSON.parse(saved.get("dsh-multi-provider-usage:view:v1")).priority, true);
+		assert.equal(net.requests.length, 3, "local preferences never submit host settings");
 		toggle("history");
 		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
 		assert.ok(findClassName(engine.tree, "dpu-trend"));
@@ -622,15 +643,15 @@ test("account isolation, UTC date filters, GLM token series, restart deduplicati
 			} }
 		}]
 	} });
-	const net = installFetch([snapshot("first-secret", 200), snapshot("first-secret", 230),
-		snapshot("second-secret", 900), snapshot("first-secret", 240)]);
+	const net = installFetch([...initialReads(snapshot("first-secret", 200)), ...initialReads(snapshot("first-secret", 230)),
+		snapshot("second-secret", 900), snapshot("second-secret", 900), snapshot("first-secret", 240), snapshot("first-secret", 240)]);
 	let engine;
 	const mount = async () => {
 		engine?.unmount();
 		resetTimers();
 		engine = createHookEngine();
-		await engine.mount(loadExportsWith(engine).Widget, { wide: true, t: key => key });
-		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
+		await mountSurfaces(engine);
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend") && !find("JSON").props.disabled);
 	};
 	const find = name => findType(engine.tree, "button").find(node => node.props.children === name);
 	const dates = () => findType(engine.tree, "input").filter(input => input.props.type === "date");
@@ -665,12 +686,14 @@ test("account isolation, UTC date filters, GLM token series, restart deduplicati
 		await click("view.legacy");
 		assert.deepEqual((await latest()).map(row => row.used), [71]);
 		findClassName(engine.tree, "dpu-refresh").props.onClick();
-		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
+		find("cfg.usage.refresh").props.onClick();
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend") && !find("JSON").props.disabled);
 		await click("JSON");
 		assert.deepEqual((await latest()).map(row => row.tokens), [900], "no rows from a different scope");
 		assert.equal(notifications.length, 2, "same vendor, different account needs its own alert");
 		findClassName(engine.tree, "dpu-refresh").props.onClick();
-		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend"));
+		find("cfg.usage.refresh").props.onClick();
+		await paintHistory(engine, () => findClassName(engine.tree, "dpu-trend") && !find("JSON").props.disabled);
 		await click("view.custom");
 		await click("JSON");
 		assert.deepEqual((await latest()).map(row => row.tokens), [240]);

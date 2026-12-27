@@ -728,19 +728,18 @@ test("edits typed while a save is in flight survive the reload", async () => {
 		await engine.paint();
 		assert.equal(typeof releasePost, "function", "the write is in flight");
 		// The user keeps typing while the save runs.
-		const kimiToggle = findType(engine.tree, "input").find((entry) => entry.props.type === "checkbox" && entry.key === undefined);
-		const toggles = findType(engine.tree, "input").filter((entry) => entry.props.type === "checkbox");
-		const kimi = toggles.find((entry) => entry.props.checked === true && entry.props.children === undefined);
-		assert.ok(kimi !== undefined || kimiToggle !== undefined);
-		toggles[toggles.length - 1].props.onChange({ target: { checked: false } });
+		const providerToggles = () => findType(findClassName(engine.tree, "dpu-provider-list"), "input")
+			.filter(entry => entry.props.type === "checkbox");
+		providerToggles().at(-1).props.onChange({ target: { checked: false } });
+		findClassName(engine.tree, "dpu-mode").props.children[0].props.onClick();
 		await engine.paint();
 		releasePost();
 		await pending;
 		await engine.paint();
 		assert.equal(engine.peek(1).glmResetAutoUseBefore, "1h", "the saved field follows the saved value");
 		assert.equal(engine.peek(1).providerOrder.includes("glm"), true);
-		const lastToggle = findType(engine.tree, "input").filter((entry) => entry.props.type === "checkbox");
-		assert.equal(lastToggle[lastToggle.length - 1].props.checked, false, "the edit made during the save is not reverted");
+		assert.equal(providerToggles().at(-1).props.checked, false, "the edit made during the save is not reverted");
+		assert.equal(findClassName(engine.tree, "dpu-mode").props.children[0].props["aria-pressed"], true);
 		assert.match(text(engine.tree), /cfg\.unsaved/, "and still reads as unsaved");
 	} finally {
 		globalThis.fetch = original;

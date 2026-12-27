@@ -230,14 +230,20 @@ test("compact headers expand independently, and usage priority preserves the hos
 	react.seed(0, data);
 	const first = render();
 	assert.equal(findClassName(first, "dpu-providers").props.children[0].key, "glm");
-	findClassName(first, "dpu-mode").props.children[0].props.onClick();
-	const compact = render();
+	assert.equal(findClassName(first, "dpu-mode"), null);
+	const stored = window.localStorage;
+	const load = priority => {
+		window.localStorage = { getItem: key => key.endsWith(":view:v1") ? JSON.stringify({ mode: "compact", priority }) : null };
+		react.reset();
+		react.seed(0, data);
+		try { return render(); } finally { window.localStorage = stored; }
+	};
+	const compact = load(false);
 	assert.equal(findClassName(compact, "dpu-provider-body"), null);
 	findClassName(compact, "dpu-provider-head").props.onClick();
 	const opened = findClassName(render(), "dpu-providers").props.children;
 	assert.ok(findClassName(opened[0], "dpu-provider-body"));
 	assert.equal(findClassName(opened[1], "dpu-provider-body"), null);
-	findClassName(compact, "dpu-options").props.children[2].props.children[0].props.onChange();
-	assert.equal(findClassName(render(), "dpu-providers").props.children[0].key, "kimi");
+	assert.equal(findClassName(load(true), "dpu-providers").props.children[0].key, "kimi");
 	assert.deepEqual(data.providerOrder, ["glm", "kimi"]);
 });
