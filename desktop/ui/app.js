@@ -84,9 +84,9 @@
 			"extra.snapshot": "本地快照可能来自上次登录的账号。Codex 读取本地会话额度记录，Claude Code 需先配置 dsh-quota-claude 状态栏命令。",
 			"extra.balance": "余额",
 			"extra.qwenTeam": "Qwen Token Plan 团队版",
-			"extra.copilotKey": "使用 GitHub 细粒度个人访问令牌（github_pat_ 开头），将用户权限 Plan 设为只读。仅统计个人账单。",
-			"extra.qwenTeamKey": "按 seat:席位ID:AccessKeyId:AccessKeySecret 填写。使用专用凭据，仅授权 GetSubscriptionSeatDetails。",
-			"extra.qwenIndividualKey": "推荐填写百炼 CLI 配置名，如 bl:work。也可使用 console:控制台访问令牌。模型 API Key 无法查询用量。",
+			"extra.copilotKey": "填 copilot-cli 查询已登录账号的套餐额度。也可用 GitHub 细粒度令牌（Plan 只读）查个人用量，末尾可加 |credits=1000 或 |requests=300 设置本地月预算。",
+			"extra.qwenTeamKey": "百炼 CLI 填 bl::席位ID 或 bl:work:席位ID。也可填 seat:席位ID:AccessKeyId:AccessKeySecret，只授权 GetSubscriptionSeatDetails。",
+			"extra.qwenIndividualKey": "填 bl 使用当前百炼 CLI 配置，或指定 bl:work。也支持 console:控制台令牌。",
 			"extra.qwenIndividual": "Qwen Token Plan 个人版",
 			"usageOnly.credits": "已用 {used} 积分",
 			"usageOnly.requests": "已用 {used} 次请求",
@@ -118,6 +118,9 @@
 			"window.five-hour": "5 小时窗口",
 			"window.daily": "日窗口",
 			"window.weekly": "周窗口",
+			"window.copilot-premium": "高级请求",
+			"window.copilot-budget": "自定月预算",
+			"window.requests.title": "请求次数",
 			"window.monthly": "月窗口",
 			"window.billing-period": "计费周期",
 			"balance.wallet.unavailable": "当前账户余额不可用",
@@ -353,9 +356,9 @@
 			"extra.snapshot": "Local snapshots can reflect an earlier login. Codex reads local session quota records. Claude Code requires the dsh-quota-claude statusLine command.",
 			"extra.balance": "Balance",
 			"extra.qwenTeam": "Qwen Token Plan Team",
-			"extra.copilotKey": "Use a GitHub fine-grained personal access token (github_pat_) with read-only Plan access. Personal billing only.",
-			"extra.qwenTeamKey": "Enter seat:seatId:AccessKeyId:AccessKeySecret. Use dedicated credentials with only GetSubscriptionSeatDetails permission.",
-			"extra.qwenIndividualKey": "Use a Bailian CLI profile such as bl:work (recommended) or console:token with a console access token. Model API keys cannot query usage.",
+			"extra.copilotKey": "Use copilot-cli for the signed-in plan quota or a fine-grained GitHub token (Plan read) for personal usage. Append |credits=1000 or |requests=300 for a local monthly budget.",
+			"extra.qwenTeamKey": "Use bl::seatId or bl:work:seatId with Bailian CLI. Alternatively use seat:seatId:AccessKeyId:AccessKeySecret with only GetSubscriptionSeatDetails permission.",
+			"extra.qwenIndividualKey": "Use bl for your current Bailian CLI profile, bl:work for a named profile or console:token.",
 			"extra.qwenIndividual": "Qwen Token Plan Individual",
 			"usageOnly.credit": "{used} credit used",
 			"usageOnly.request": "{used} request used",
@@ -389,6 +392,9 @@
 			"window.five-hour": "5-hour window",
 			"window.daily": "Daily",
 			"window.weekly": "Weekly",
+			"window.copilot-premium": "Premium requests",
+			"window.copilot-budget": "Custom monthly budget",
+			"window.requests.title": "Requests",
 			"window.monthly": "Monthly",
 			"window.billing-period": "Billing period",
 			"balance.wallet.unavailable": "Account balance unavailable",
@@ -1355,12 +1361,12 @@
 	/** Tooltip for a used/cap metric: absolute remainder and MCP tool split. */
 	function usageMetricTitle(window, usageText) {
 		if (usageText === "") return "";
-		const baseKey = window.unit === "credits"
+		const baseKey = window.key === "copilot-budget" ? "window.copilot-budget" : window.unit === "credits"
 			? "window.credits.title"
-			: window.key === "mcp" ? "window.calls.title" : "window.usage.title";
+			: window.unit === "requests" ? "window.requests.title" : window.key === "mcp" ? "window.calls.title" : "window.usage.title";
 		const base = t(baseKey) + ": " + usageText;
 		const extras = [];
-		if (window.unit === "credits") {
+		if (["credits", "requests"].includes(window.unit)) {
 			const remaining = formatCreditValue(window.remaining);
 			if (remaining !== "") extras.push(t("window.credits.left", { remaining }));
 		}
@@ -1518,7 +1524,7 @@
 			});
 		}
 		const parts = balance && balance.details && typeof balance.details === "object" ? balance.details : null;
-		const details = /^(xiaomi|moonshot)(?:_|:|$)/.test(provider?.id) ? walletBreakdown(balance)
+		const details = /^(xiaomi|moonshot|minimax|glm)(?:_|:|$)/.test(provider?.id) ? walletBreakdown(balance)
 			: parts !== null && numberOf(parts.purchased) !== null
 			? t("balance.details.extra", {
 				purchased: formatMoney(parts.purchased, balance.currency),
@@ -2049,7 +2055,7 @@
 		const balance = provider && provider.balance && typeof provider.balance === "object" ? provider.balance : null;
 		if (balance === null) return null;
 		const details = balance.details && typeof balance.details === "object" ? balance.details : null;
-		if (/^(xiaomi|moonshot)(?:_|:|$)/.test(provider.id)) {
+		if (/^(xiaomi|moonshot|minimax|glm)(?:_|:|$)/.test(provider.id)) {
 			const summary = details?.available === false ? t("balance.wallet.unavailable") : walletBreakdown(balance);
 			return el("p", "provider-meta", summary || t("extra.balance") + " · " + formatMoney(balance.amount, balance.currency));
 		}
@@ -2338,6 +2344,8 @@
 		const body = el("div", "provider-body");
 		if (windows.length) {
 			body.appendChild(renderWindows(windows, provider));
+			const quota = windows.find(w => w.key?.startsWith("copilot-") && Number.isFinite(w.remaining));
+			if (quota) body.appendChild(el("p", "provider-meta", t("window.credits.left", { remaining: formatCreditValue(quota.remaining) })));
 		} else if (usage) {
 			body.appendChild(el("p", "provider-meta provider-period", usage.period));
 		} else if (provider.status !== "error") {
@@ -2870,9 +2878,9 @@
 	const ACCOUNT_KEYS = {
 		XIAOMI: ["extra.mimoKey", /^sk-\S+$/],
 		XIAOMI_TOKEN_PLAN: ["extra.mimoKey", /^tp-\S+$/],
-		QWEN_TOKEN_PLAN_TEAM: ["extra.qwenTeamKey", /^seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+$/],
-		QWEN_TOKEN_PLAN_INDIVIDUAL: ["extra.qwenIndividualKey", /^(?:bl:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|console:(?!sk-)\S+)$/],
-		GITHUB_COPILOT: ["extra.copilotKey", /^github_pat_\S+$/]
+		QWEN_TOKEN_PLAN_TEAM: ["extra.qwenTeamKey", /^(?:seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+|bl:(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?:[A-Za-z0-9][A-Za-z0-9_-]*)$/],
+		QWEN_TOKEN_PLAN_INDIVIDUAL: ["extra.qwenIndividualKey", /^(?:bl|bl:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|console:(?!sk-)\S+)$/],
+		GITHUB_COPILOT: ["extra.copilotKey", /^(?:copilot-cli|github_pat_[A-Za-z0-9_-]+(?:\|(?:credits|requests)=[1-9]\d*)?)$/]
 	};
 
 	function updateAccountHint() {

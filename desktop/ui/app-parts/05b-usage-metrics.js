@@ -221,12 +221,12 @@
 	/** Tooltip for a used/cap metric: absolute remainder and MCP tool split. */
 	function usageMetricTitle(window, usageText) {
 		if (usageText === "") return "";
-		const baseKey = window.unit === "credits"
+		const baseKey = window.key === "copilot-budget" ? "window.copilot-budget" : window.unit === "credits"
 			? "window.credits.title"
-			: window.key === "mcp" ? "window.calls.title" : "window.usage.title";
+			: window.unit === "requests" ? "window.requests.title" : window.key === "mcp" ? "window.calls.title" : "window.usage.title";
 		const base = t(baseKey) + ": " + usageText;
 		const extras = [];
-		if (window.unit === "credits") {
+		if (["credits", "requests"].includes(window.unit)) {
 			const remaining = formatCreditValue(window.remaining);
 			if (remaining !== "") extras.push(t("window.credits.left", { remaining }));
 		}
@@ -384,7 +384,7 @@
 			});
 		}
 		const parts = balance && balance.details && typeof balance.details === "object" ? balance.details : null;
-		const details = /^(xiaomi|moonshot)(?:_|:|$)/.test(provider?.id) ? walletBreakdown(balance)
+		const details = /^(xiaomi|moonshot|minimax|glm)(?:_|:|$)/.test(provider?.id) ? walletBreakdown(balance)
 			: parts !== null && numberOf(parts.purchased) !== null
 			? t("balance.details.extra", {
 				purchased: formatMoney(parts.purchased, balance.currency),

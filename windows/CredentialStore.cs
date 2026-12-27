@@ -181,9 +181,19 @@ public sealed class DshAccountSettings {
 
     private static bool Accepts(string family, string value) {
         if (String.IsNullOrWhiteSpace(value)) return false;
-        if (family == "GITHUB_COPILOT") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Agithub_pat_\S+\z");
-        if (family == "QWEN_TOKEN_PLAN_TEAM") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Aseat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+\z");
-        if (family == "QWEN_TOKEN_PLAN_INDIVIDUAL") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\A(?:bl:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}|console:(?!sk-)\S+)\z");
+        if (family == "GITHUB_COPILOT") {
+            if (value.Trim() == "copilot-cli") return true;
+            var match = System.Text.RegularExpressions.Regex.Match(value.Trim(),
+                @"\Agithub_pat_[A-Za-z0-9_-]+(?:\|(?:credits|requests)=([1-9][0-9]*))?\z");
+            long budget;
+            return match.Success && (!match.Groups[1].Success ||
+                (Int64.TryParse(match.Groups[1].Value, out budget) && budget <= 9007199254740991L));
+        }
+        const string profile = @"[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
+        if (family == "QWEN_TOKEN_PLAN_TEAM") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(),
+            @"\A(?:bl:(?:" + profile + @")?:[A-Za-z0-9_-]+|seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+)\z");
+        if (family == "QWEN_TOKEN_PLAN_INDIVIDUAL") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(),
+            @"\A(?:bl(?::" + profile + @")?|console:(?!sk-)\S+)\z");
         if (family == "XIAOMI") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Ask-\S+\z");
         if (family == "XIAOMI_TOKEN_PLAN") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Atp-\S+\z");
         return true;

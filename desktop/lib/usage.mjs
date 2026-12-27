@@ -300,10 +300,27 @@ export function createUsageCollector(options = {}) {
 	// The named-account batch has its own identity and in-flight request.
 	// Never fall back to another source if a Keychain entry disappears.
 	let extraCache;
+	let snapshots;
+	function readSnapshots(config) {
+		const { codex, claude } = config.extraAccounts;
+		if (!codex && !claude) {
+			snapshots = undefined;
+			return Promise.resolve([]);
+		}
+		// Local changes never invalidate the online account batch. Only
+		// concurrent callers share a read, so a reset cannot stay cached.
+		if (snapshots?.codex === codex && snapshots?.claude === claude) return snapshots.promise;
+		const entry = { codex, claude, promise: undefined };
+		entry.promise = readExtraUsage({ codex, claude, accounts: [] }, async () => null, { env: options.env })
+			.finally(() => { if (snapshots === entry) snapshots = undefined; });
+		snapshots = entry;
+		return entry.promise;
+	}
+
 	function readExtras(config, force) {
-		const extra = config.extraAccounts;
+		const extra = { accounts: config.extraAccounts.accounts, codex: false, claude: false };
 		const refs = extra.accounts.filter(row => row.enabled).map(row => row.ref);
-		if (!refs.length && !extra.codex && !extra.claude) {
+		if (!refs.length) {
 			extraCache = undefined;
 			return Promise.resolve([]);
 		}
@@ -311,7 +328,7 @@ export function createUsageCollector(options = {}) {
 			ref, isVaultRef(ref) ? config.credentials[ref] : options.environmentKey?.(ref)
 		]));
 		const key = JSON.stringify(extra) + credentialsSignature(keys, refs);
-		const ttl = extra.codex || extra.claude ? Math.min(config.cacheMs, 30000) : config.cacheMs;
+		const ttl = config.cacheMs;
 		if (extraCache?.key === key && (extraCache.pending || (!force && now() - extraCache.at < ttl))) {
 			return extraCache.promise;
 		}
@@ -454,12 +471,12 @@ export function createUsageCollector(options = {}) {
 			};
 		}
 		const resolver = resolverFor(config);
-		const [providers, extraRows] = await Promise.all([
+		const [providers, extraRows, localRows] = await Promise.all([
 			Promise.all(enabled.map((id) => readProvider(id, config, force, resolver))),
-			readExtras(config, force)
+			readExtras(config, force), readSnapshots(config)
 		]);
-		providers.push(...extraRows);
-		enabled.push(...extraRows.map(row => row.id));
+		providers.push(...extraRows, ...localRows);
+		enabled.push(...extraRows.map(row => row.id), ...localRows.map(row => row.id));
 		const failures = providers.filter((provider) => provider.status === "error");
 		// The age of what is on screen is the oldest value being displayed: a
 		// cached answer must not advance the "Updated" stamp just because a poll

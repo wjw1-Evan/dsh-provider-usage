@@ -801,3 +801,25 @@ test("every display mode shares per-account collapse choices across refresh and 
 		else window.localStorage = previous;
 	}
 });
+
+test("local snapshots keep a 15s poll through revalidation until removed", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const data = usageBody();
+	data.providers[0].id = "claude-local";
+	const net = installFetch([
+		{ status: 200, etag: '"v1"', body: data },
+		{ status: 304, etag: '"v1"' },
+		{ status: 200, etag: '"v2"', body: usageBody() }
+	]);
+	try {
+		await engine.mount(exports.Widget, { wide: true, t: key => key });
+		await fireTimer(engine, timersWithDelay(15_000)[0]);
+		await fireTimer(engine, timersWithDelay(15_000)[0]);
+		assert.equal(timersWithDelay(30_000).length, 1);
+	} finally {
+		net.restore();
+		resetTimers();
+	}
+});

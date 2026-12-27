@@ -70,6 +70,8 @@
 		const body = el("div", "provider-body");
 		if (windows.length) {
 			body.appendChild(renderWindows(windows, provider));
+			const quota = windows.find(w => w.key?.startsWith("copilot-") && Number.isFinite(w.remaining));
+			if (quota) body.appendChild(el("p", "provider-meta", t("window.credits.left", { remaining: formatCreditValue(quota.remaining) })));
 		} else if (usage) {
 			body.appendChild(el("p", "provider-meta provider-period", usage.period));
 		} else if (provider.status !== "error") {

@@ -195,3 +195,30 @@ foreach ($bad in @('bl:','bl:../work','bl:-profile','bl:work other','console:sk-
     try { $settings.SaveAccount(0, 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN', 'HOME', $true, $bad) } catch { $rejected = $true }
     if (!$rejected -or $settings.ReadKey(0) -cne 'bl:work') { throw 'Invalid profile changed a saved account' }
 }
+
+# CLI selectors are exact opt-ins and budgets are positive JS-safe integers.
+$scope = 'Test-' + [guid]::NewGuid().ToString() + '/'
+$settings = [DshAccountSettings]::new($scope)
+$profiles = @{
+    GITHUB_COPILOT=@('copilot-cli','github_pat_dev-1|credits=1000','github_pat_demo|requests=9007199254740991')
+    QWEN_TOKEN_PLAN_TEAM_INTL=@('bl::seat-123','bl:work:seat-123')
+    QWEN_TOKEN_PLAN_INDIVIDUAL_CN=@('bl','bl:work')
+}
+$badProfiles = @{
+    GITHUB_COPILOT=@('copilot-cli|credits=1','github_pat_bad|credits=0','github_pat_bad|requests=9007199254740992','github_pat_bad|credits=01','github_pat_bad|credits=1.5','github_pat_bad|tokens=42')
+    QWEN_TOKEN_PLAN_TEAM_INTL=@('bl','bl::','bl:../profile:seat-123','bl:work:seat 123')
+    QWEN_TOKEN_PLAN_INDIVIDUAL_CN=@('bl:','bl:work:seat-123','bl --help')
+}
+foreach ($vendor in $profiles.Keys) {
+    $index = $settings.Accounts.Length
+    foreach ($value in $profiles[$vendor]) {
+        $edit = if ($settings.Accounts.Length -eq $index) { -1 } else { $index }
+        $settings.SaveAccount($edit, $vendor, 'TEST', $true, $value)
+        if (([DshAccountSettings]::new($scope)).ReadKey($index) -cne $value) { throw 'Profile option lost' }
+    }
+    foreach ($value in $badProfiles[$vendor]) {
+        $failed = $false
+        try { $settings.SaveAccount($index, $vendor, 'TEST', $true, $value) } catch { $failed = $true }
+        if (!$failed) { throw 'Malformed credential or budget accepted' }
+    }
+}

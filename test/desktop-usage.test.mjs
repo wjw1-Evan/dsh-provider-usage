@@ -539,3 +539,26 @@ test("an expired desktop error stays an error during background refresh", async 
 	assert.equal(go.servedStale, undefined);
 	assert.equal(harness.calls["opencode-go"], 2);
 });
+
+test("Claude snapshot changes and removal are visible within the online cache TTL", async t => {
+	const { mkdtemp, rm } = await import("node:fs/promises");
+	const { join } = await import("node:path");
+	const { tmpdir } = await import("node:os");
+	const { claudePath, saveClaudeSnapshot } = await import("../lib/providers/claude-snapshot.js");
+	const dir = await mkdtemp(join(tmpdir(), "quota-local-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const env = { DSH_PROVIDER_USAGE_HOME: dir };
+	const file = claudePath(env);
+	const current = config({ extraAccounts: { claude: true, codex: false, accounts: [] } });
+	let calls = 0;
+	const readers = Object.fromEntries(IDS.map(id => [id, async () => { calls++; return provider(id); }]));
+	const collector = createUsageCollector({ getConfig: () => current, env, readers, resolveCredential: async () => null });
+	const local = async () => providerById((await collector.collect(false)).providers, "claude-local");
+	for (const percent of [14, 33]) {
+		await saveClaudeSnapshot(file, { five_hour: { used_percentage: percent, resets_at: Math.floor(Date.now() / 1000) + 3600 } });
+		assert.equal((await local()).windows[0].percent, percent);
+	}
+	await rm(file);
+	assert.equal((await local()).status, "error");
+	assert.equal(calls, IDS.length);
+});

@@ -112,7 +112,7 @@
 		const balance = provider && provider.balance && typeof provider.balance === "object" ? provider.balance : null;
 		if (balance === null) return null;
 		const details = balance.details && typeof balance.details === "object" ? balance.details : null;
-		if (/^(xiaomi|moonshot)(?:_|:|$)/.test(provider.id)) {
+		if (/^(xiaomi|moonshot|minimax|glm)(?:_|:|$)/.test(provider.id)) {
 			const summary = details?.available === false ? t("balance.wallet.unavailable") : walletBreakdown(balance);
 			return el("p", "provider-meta", summary || t("extra.balance") + " · " + formatMoney(balance.amount, balance.currency));
 		}

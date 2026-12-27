@@ -10,6 +10,7 @@ import "./providers-parse.test.mjs";
 import "./providers-deepseek.test.mjs";
 import "./providers-mimo-moonshot.test.mjs";
 import "./providers-copilot.test.mjs";
+import "./providers-copilot-cli.test.mjs";
 import "./providers-qwen-team.test.mjs";
 import "./providers-qwen.test.mjs";
 import "./providers-command-code.test.mjs";

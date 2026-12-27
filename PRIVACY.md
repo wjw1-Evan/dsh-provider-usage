@@ -2,7 +2,7 @@
 
 ## 中文
 
-- 千问个人版仅在指定 bl 配置名后调用本地百炼 CLI 的用量查询。直接配置控制台令牌时，令牌只发送至所选站点的百炼控制台。团队版用专用密钥在本地签名，向 ModelStudio 请求指定席位的额度。GitHub Copilot 用专用令牌获取登录名并查询个人月度账单。插件丢弃登录名和席位成员信息。
+- 选择 bl 或指定配置名后，插件调用百炼 CLI 查询个人用量或指定团队席位，使用当前或指定的登录账号。直接配置控制台令牌时，令牌只发送至所选站点的百炼控制台。团队版也可用专用密钥在本地签名，向 ModelStudio 请求指定席位的额度。选择 copilot-cli 后，插件通过本机 Copilot CLI 查询当前登录账号的额度，CLI 可能连接 GitHub，不发起对话。选择个人账单时用专用令牌获取登录名并查询个人月度账单。插件丢弃登录名和席位成员信息。
 
 - 启动时检查支持的环境变量，DSH 还会读取当前模型配置中的凭据名称和支持的登录状态。新发现的在线服务商会自动启用，刷新时会向对应服务商查询额度。自动关联只保存凭据引用，不复制密钥。可在设置中停用或移除账号。
 
@@ -12,7 +12,7 @@
 - GLM 自动用卡默认关闭，已保存的开关值会保留。使用重置卡会改变服务商账户状态，无法撤销。请在 DSH 和独立面板分别核对设置。
 - macOS 新保存密钥进入系统钥匙串。旧版 desktop.json 中的密钥会在下次保存密钥并回读验证后迁移。迁移前旧文件仍含密钥，旧备份需自行保护或清理。卸载时加 `--purge` 会删除本地设置和对应钥匙串条目。Windows 面板将新密钥保存在当前用户的 Windows 凭据管理器。密钥通过本地进程管道传递。
 - 打开设置时，本地检测检查受支持的凭据、登录状态，以及 Codex 和 Claude Code 的登录文件、近期会话或快照文件是否存在。仅检测文件时不读取会话正文或登录令牌，不会开启快照，也不验证密钥是否有效。
-- 在设置中启用 Codex 或沿用 `DSH_QUOTA_CODEX_LOCAL=1` 时，插件读取 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）近期最多 8 个会话文件各末尾 256 KiB，在本地解析额度事件。Claude Code 使用下方状态栏命令。两者不上传会话正文，仅读取最近 24 小时内未重置的窗口，可能来自之前的登录。在所在应用的账号设置中关闭对应开关即可停用；沿用环境配置时也可移除对应环境变量并重启 DSH。
+- 在设置中启用 Codex 或沿用 `DSH_QUOTA_CODEX_LOCAL=1` 时，插件读取 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）近期最多 8 个会话文件各末尾 256 KiB（未找到额度事件时扩大到最多 1 MiB），在本地解析额度事件。Claude Code 使用下方状态栏命令。两者不上传会话正文，仅读取最近 24 小时内未重置的窗口，可能来自之前的登录。在所在应用的账号设置中关闭对应开关即可停用；沿用环境配置时也可移除对应环境变量并重启 DSH。
 
 ## Claude Code
 
@@ -28,7 +28,7 @@ Install the command with `npm install -g dsh-multi-provider-usage`. Merge this f
 
 ## English
 
-- Qwen Individual runs a local Bailian CLI usage query only for an explicitly selected profile. Direct console tokens go to the selected Bailian site. Team requests are signed locally for a single ModelStudio seat. Copilot uses a dedicated token to resolve the GitHub login and read personal monthly billing. Login names and seat member details are discarded.
+- Selecting bl or a named profile runs Bailian CLI for individual usage or the chosen team seat using the active or named login. Direct console tokens go to the selected Bailian site. Direct team requests are signed locally for a single ModelStudio seat. Selecting copilot-cli requests quota from the signed-in Copilot CLI, which may contact GitHub. No chat is started. Personal billing uses a dedicated token to resolve the GitHub login and read personal monthly billing. Login names and seat member details are discarded.
 
 - Startup checks supported environment variables. DSH also checks model credential names and supported sign-ins. Newly discovered online providers are enabled automatically and receive usage requests on refresh. Automatic links store references only. Disable or remove accounts in Settings.
 - [Credential sources and endpoints](docs/guide.md#credentials) include DSH credential references and supported local sign-ins. Corresponding providers receive authentication when queried. Trust custom endpoints before use. Named accounts use vendor-specific credential references or legacy environment variables. Keep aliases non-sensitive as they appear in the UI and exports.
@@ -37,7 +37,7 @@ Install the command with `npm install -g dsh-multi-provider-usage`. Merge this f
 - GLM auto-use is off by default. Existing stored values persist. Review both app and plugin settings. Redeeming a card changes the account irreversibly.
 - New Mac credential saves use Keychain. Existing plaintext credentials migrate on the next verified credential save. Protect any old copies and backups. Uninstall with `--purge` removes settings and the associated item. Windows stores saved keys in the current user’s Credential Manager and passes them through a local process pipe.
 - Settings checks supported credentials and local logins. Codex and Claude Code hints use file metadata only. Discovery does not open their login tokens or session contents, enable snapshots or verify API keys.
-- When enabled in settings or through `DSH_QUOTA_CODEX_LOCAL=1`, the local reader inspects the last 256 KiB of up to eight recent files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Neither snapshot integration transmits conversation text. Windows that have reset and snapshots older than 24 hours are excluded. Results may belong to a prior login. Turn off either reader in each app’s account settings. In legacy environment mode you can also unset the variables and restart DSH.
+- When enabled in settings or through `DSH_QUOTA_CODEX_LOCAL=1`, the local reader inspects the last 256 KiB (up to 1 MiB if no quota event is found) of up to eight recent files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Neither snapshot integration transmits conversation text. Windows that have reset and snapshots older than 24 hours are excluded. Results may belong to a prior login. Turn off either reader in each app’s account settings. In legacy environment mode you can also unset the variables and restart DSH.
 
 ## 1.0 账号隔离 / History isolation
 

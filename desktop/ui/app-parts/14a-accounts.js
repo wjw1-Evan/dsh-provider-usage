@@ -76,9 +76,9 @@
 	const ACCOUNT_KEYS = {
 		XIAOMI: ["extra.mimoKey", /^sk-\S+$/],
 		XIAOMI_TOKEN_PLAN: ["extra.mimoKey", /^tp-\S+$/],
-		QWEN_TOKEN_PLAN_TEAM: ["extra.qwenTeamKey", /^seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+$/],
-		QWEN_TOKEN_PLAN_INDIVIDUAL: ["extra.qwenIndividualKey", /^(?:bl:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|console:(?!sk-)\S+)$/],
-		GITHUB_COPILOT: ["extra.copilotKey", /^github_pat_\S+$/]
+		QWEN_TOKEN_PLAN_TEAM: ["extra.qwenTeamKey", /^(?:seat:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:[^\s:]+|bl:(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?:[A-Za-z0-9][A-Za-z0-9_-]*)$/],
+		QWEN_TOKEN_PLAN_INDIVIDUAL: ["extra.qwenIndividualKey", /^(?:bl|bl:[A-Za-z0-9][A-Za-z0-9_-]{0,63}|console:(?!sk-)\S+)$/],
+		GITHUB_COPILOT: ["extra.copilotKey", /^(?:copilot-cli|github_pat_[A-Za-z0-9_-]+(?:\|(?:credits|requests)=[1-9]\d*)?)$/]
 	};
 
 	function updateAccountHint() {

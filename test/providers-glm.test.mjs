@@ -710,3 +710,27 @@ test("useGlmResetCard never reaches the vendor without a record id, a request id
 	}
 	assert.equal(wire.requests.length, 0, "nothing is sent, so nothing can be spent");
 });
+
+test("GLM reports the available wallet alongside the plan, or alone without an active plan", async () => {
+	for (const plan of [true, false]) {
+		const result = await providers.readGlm({
+			config: { region: "bigmodel", apiKeyEnv: "ZAI_API_KEY" },
+			resolveCredential: resolver({ ZAI_API_KEY: "sk-glm" }),
+			fetchImpl: async url => jsonResponse(url.includes("query-customer-account-report")
+				? { success: true, code: 200, data: { availableBalance: plan ? "" : 0, balance: "88.50", frozenBalance: "3" } }
+				: url.includes("/quota/limit") ? (plan ? glmFixture() : { success: false, code: 1314 }) : {})
+		});
+		assert.equal(result.status, "ok");
+		assert.deepEqual(result.balance, { amount: plan ? 88.5 : 0, currency: "CNY", details: { frozen: 3 } });
+		assert.equal(result.windows.length > 0, plan);
+	}
+});
+
+test("GLM wallet checks exclude custom origins and bad credentials even with ambiguous messages", async () => {
+	const { readGlmBalance } = await import("../lib/providers/glm/account.js");
+	const { glmMayHaveWallet } = await import("../lib/providers/glm/read.js");
+	let calls = 0;
+	assert.equal(await readGlmBalance(() => calls++, "https://proxy.invalid", "fake", 500), null);
+	assert.equal(calls, 0);
+	for (const code of [1001, 1302, 500]) assert.equal(glmMayHaveWallet({ success: false, code, msg: "no plan" }), false);
+});

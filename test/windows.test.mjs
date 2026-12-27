@@ -444,3 +444,49 @@ test("Windows Qwen team seats use the official regional billing endpoint", async
 	assert.equal(reading.match(/已用 67%/g)?.length, 2);
 	assert.doesNotMatch(reading, /synthetic|seat-123|Demo/);
 });
+
+test("Windows distinguishes Copilot CLI entitlement from a local billing budget", async () => {
+	const ref = "GITHUB_COPILOT_BILLING_TOKEN";
+	const profiles = { [ref]: { vendor: "GITHUB_COPILOT", alias: "DEV", automatic: false } };
+	const legacy = { [ref]: "github_pat_synthetic|credits=1000" };
+	const headers = [];
+	const providers = await windowsExtraUsage({ profiles, legacy }, { fetchImpl: async (target, init) => {
+		headers.push(new Headers(init.headers).get("authorization"));
+		if (new URL(target).pathname === "/user") return Response.json({ login: "octocat" });
+		return Response.json({ usageItems: [{ product: "Copilot", unitType: "ai-credits", grossQuantity: 250 }] });
+	} });
+	assert.deepEqual(headers, ["Bearer github_pat_synthetic", "Bearer github_pat_synthetic"]);
+	const text = displayLines({ providers }, true);
+	assert.match(text, /自定义月预算   已用 25%\n  250 \/ 1000 积分\n  剩余 750 积分/);
+	assert.match(displayLines({ providers }), /Custom monthly budget/);
+	assert.doesNotMatch(text, /高级请求|synthetic|octocat/);
+	const cli = { providers: [{ name: "GitHub Copilot", windows: [
+		{ key: "copilot-premium", percent: 40, used: 120, cap: 300, remaining: 180, unit: "requests" }
+	] }] };
+	assert.match(displayLines(cli), /Premium requests   40% used\n  120 \/ 300 requests\n  Remaining 180 requests/);
+	assert.match(displayLines(cli, true), /高级请求/);
+	assert.doesNotMatch(displayLines(cli, true), /月预算/);
+});
+
+test("Windows preserves wallet details alongside quotas and shows snapshot timestamps in local time", async () => {
+	const vendor = "MINIMAX_CN";
+	const ref = "DSH_QUOTA_MINIMAX_CN_KEY_WORK";
+	const options = { accounts: [{ vendor, alias: "WORK", ref, enabled: true }], credentials: { [ref]: "sk-api-synthetic" } };
+	const calls = [];
+	const wallets = await windowsExtraUsage(options, { fetchImpl: async url => {
+		calls.push(url);
+		return Response.json({ base_resp: { status_code: 0 }, available_amount: "-1", voucher_balance: "2.50" });
+	} });
+	assert.deepEqual(calls, ["https://api.minimax.cn/account/query_balance"]);
+	assert.match(displayLines({ providers: wallets }, true), /CNY  -1\.00\n  赠送  CNY 2\.50/);
+	const snapshotAt = "2026-12-27T23:59:00Z";
+	const clock = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(Date.parse(snapshotAt));
+	const providers = [
+		{ name: "GLM", balance: { currency: "CNY", amount: 12, details: { toppedUp: 10, granted: 2 } }, windows: [{ key: "weekly", percent: 16 }] },
+		{ name: "Claude Code · Snapshot 12-27 23:59 UTC", source: "local-snapshot", meta: { snapshotAt }, windows: [{ key: "weekly", percent: 5 }] }
+	];
+	const result = displayLines({ providers });
+	assert.match(result, /CNY  12\.00\n  Paid balance  CNY 10\.00\n  Promotional balance  CNY 2\.00\nweekly   16% used/);
+	assert.ok(result.includes("Claude Code · Snapshot " + clock));
+	assert.equal(result.match(/Snapshot/g)?.length, 1);
+});

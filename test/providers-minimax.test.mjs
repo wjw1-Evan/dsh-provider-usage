@@ -567,3 +567,106 @@ test("an invalid base URL never receives the key", async () => {
 		return true;
 	});
 });
+
+import { isMinimaxWalletKey, readMinimaxWallet } from "../lib/providers/minimax.js";
+
+test("MiniMax API secrets select the official regional wallet and preserve zero and negative balances", async () => {
+	for (const [region, host, currency, amount] of [
+		["cn", "api.minimax.cn", "CNY", "-2.50"],
+		["intl", "api.minimax.io", "USD", "0.00"]
+	]) {
+		const calls = [];
+		const result = await providers.readMinimax({
+			config: { region },
+			resolveCredential: resolver({ MINIMAX_API_KEY: "sk-api-synthetic" }),
+			fetchImpl: async (url, init) => {
+				calls.push([url, init.method, init.headers.Authorization, init.redirect]);
+				return jsonResponse({
+					base_resp: { status_code: 0 }, available_amount: amount,
+					cash_balance: "-3.50", voucher_balance: "1", credit_balance: "0", owed_amount: "1.25",
+					balance_alert_threshold: "private"
+				});
+			}
+		});
+		assert.deepEqual(calls, [["https://" + host + "/account/query_balance", "GET", "Bearer sk-api-synthetic", "manual"]]);
+		assert.deepEqual(result.balance, {
+			amount: Number(amount), currency, details: { toppedUp: -3.5, granted: 1, creditAvailable: 0 }
+		});
+		assert.equal(result.status, "ok");
+		assert.equal(result.name, "MiniMax");
+		assert.equal(result.account.ref, "MINIMAX_API_KEY");
+		assert.equal(result.meta.balanceOnly, true);
+		assert.equal(result.meta.region, "https://" + host);
+		assert.equal(result.meta.regionKind, region);
+		assert.equal(result.meta.quotaEndpoint, "account-balance");
+		assert.equal(result.plan, null);
+		assert.deepEqual(result.windows, []);
+		assert.doesNotMatch(JSON.stringify(result), /private|synthetic/);
+	}
+});
+
+test("MiniMax balance follows route hints and never probes after malformed data, a redirect or rate limit", async () => {
+	for (const [payload, status, expectedCode, transient] of [
+		[{}, 200, "invalid-response", false],
+		[{ available_amount: 2 }, 200, "invalid-response", false],
+		[{ base_resp: { status_code: 0 }, available_amount: "0x10" }, 200, "invalid-response", false],
+		[{ base_resp: { status_code: 0 }, available_amount: null }, 200, "invalid-response", false],
+		[{ base_resp: { status_code: 1002, status_msg: "private" }, available_amount: 2 }, 200, "api-error", true],
+		[{ base_resp: { status_code: 2048 }, available_amount: 2 }, 200, "api-error", false],
+		[{ message: "private" }, 302, "http-error", false],
+		[{ message: "private" }, 429, "http-error", true]
+	]) {
+		const calls = [];
+		await assert.rejects(providers.readMinimax({
+			config: { region: "auto" },
+			regionHint: () => ({ kind: "cn", source: "route" }),
+			resolveCredential: resolver({ MINIMAX_API_KEY: "sk-api-synthetic" }),
+			fetchImpl: async url => { calls.push(url); return Response.json(payload, { status }); }
+		}), error => {
+			assert.equal(error.code, expectedCode);
+			assert.equal(error.transient, transient);
+			assert.doesNotMatch(error.message + JSON.stringify(error), /private|synthetic/);
+			return true;
+		});
+		assert.deepEqual(calls, ["https://api.minimax.cn/account/query_balance"]);
+	}
+});
+
+test("MiniMax wallet mode preserves explicit gateway plan paths and restricts balance calls to exact official hosts", async () => {
+	for (const baseUrl of ["https://proxy.example/minimax", "https://api.minimax.io.example", "https://gateway.minimax.io", "https://api.minimax.cn:8080"]) {
+		const calls = [];
+		const reading = await providers.readMinimax({
+			config: { region: "custom", baseUrl },
+			resolveCredential: resolver({ MINIMAX_API_KEY: "sk-api-synthetic" }),
+			fetchImpl: async url => { calls.push(url); return jsonResponse(codingPlanFixture()); }
+		});
+		assert.deepEqual(calls, [baseUrl + "/backend/account/token_plan/remains_percent"]);
+		assert.equal(reading.balance, null);
+		assert.equal(reading.windows.length, 2);
+	}
+	assert.equal(isMinimaxWalletKey("sk-cp-synthetic"), false);
+	assert.equal(isMinimaxWalletKey("sk-api-synthetic"), true);
+	for (const [key, region] of [["sk-cp-synthetic", "cn"], ["sk-api-synthetic", "other"]]) {
+		let sent = false;
+		await assert.rejects(readMinimaxWallet(key, region, async () => { sent = true; }), { code: "invalid-credential" });
+		assert.equal(sent, false);
+	}
+});
+
+test("MiniMax auto selection retries only the other official wallet on explicit refusal", async () => {
+	const calls = [];
+	const reading = await providers.readMinimax({
+		config: { region: "auto" },
+		resolveCredential: resolver({ MINIMAX_CN_API_KEY: "sk-api-synthetic" }),
+		fetchImpl: async url => {
+			calls.push(url);
+			return jsonResponse(calls.length === 1
+				? { base_resp: { status_code: 1004 } }
+				: { base_resp: { status_code: 0 }, available_amount: 1.25 });
+		}
+	});
+	assert.deepEqual(calls, ["https://api.minimax.cn/account/query_balance", "https://api.minimax.io/account/query_balance"]);
+	assert.equal(reading.meta.regionHint, "cn");
+	assert.equal(reading.meta.regionKind, "intl");
+	assert.deepEqual(reading.balance, { amount: 1.25, currency: "USD" });
+});

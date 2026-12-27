@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quotaAccounts, detectLocalAccounts } from "../lib/providers/accounts.js";
-import { readCodexSnapshot } from "../lib/providers/codex-snapshot.js";
+import { readClaudeSnapshot, saveClaudeSnapshot } from "../lib/providers/claude-snapshot.js";
+import { hasRecentSession, readCodexSnapshot } from "../lib/providers/codex-snapshot.js";
 import { jsonResponse } from "./support/harness.mjs";
 
 const { collectUsage } = await import("../lib/host/usage.js");
@@ -135,7 +136,7 @@ test("Codex opt-in exposes only a timestamped snapshot and a forced read clears 
 	assert.equal((await read()).providers[0].status, "error");
 });
 
-test("Claude statusLine stores only numeric quotas privately and clears missing limits", async t => {
+test("Claude statusLine keeps missing updates unchanged and honors explicit clears privately", async t => {
 	const { spawnSync } = await import("node:child_process");
 	const { fileURLToPath } = await import("node:url");
 	const { readFile, stat } = await import("node:fs/promises");
@@ -170,6 +171,8 @@ test("Claude statusLine stores only numeric quotas privately and clears missing 
 	assert.notEqual(broken.status, 0);
 	assert.doesNotMatch(broken.stderr, /private/);
 	assert.equal(run("{}", "--quiet").stdout, "");
+	assert.equal(await readFile(file, "utf8"), data, "transient omissions must not refresh or erase the snapshot");
+	assert.equal(run('{"rate_limits":null}', "--quiet").stdout, "");
 	await assert.rejects(account.read(), { code: "no-snapshot" });
 });
 
@@ -198,7 +201,7 @@ test("named plan accounts never share credentials, request the console or touch 
 		assert.ok(result.windows.length >= 2, vendor);
 		assert.doesNotMatch(JSON.stringify(result), /secret-|Evan|user-1/);
 		const calls = wire.requests.splice(0);
-		assert.equal(calls.length, vendor === "COMMAND_CODE" ? 4 : 1);
+		assert.equal(calls.length, vendor === "COMMAND_CODE" ? 4 : vendor.startsWith("GLM_") ? 2 : 1);
 		for (const request of calls) {
 			assert.equal(request.method, "GET");
 			assert.equal(new URL(request.url).origin, "https://" + domain);
@@ -264,4 +267,117 @@ test("local account hints use file presence without opening tokens or opting in 
 	await mkdir(dir, { recursive: true });
 	await writeFile(join(dir, "rollout-local.jsonl"), "synthetic");
 	assert.equal((await detectLocalAccounts(env)).codex, true);
+});
+
+test("Codex finds active long-running sessions by mtime and extends short tails only within the byte bound", async t => {
+	const home = await mkdtemp(join(tmpdir(), "quota-codex-long-"));
+	t.after(() => rm(home, {recursive: true, force: true}));
+	const now = Date.now();
+	const day = join(home, "sessions", ...new Date(now - 9 * 86400_000).toISOString().slice(0, 10).split("-"));
+	await mkdir(day, {recursive: true});
+	const file = join(day, "rollout-0001.jsonl");
+	for (let i = 0; i < 36; i++) {
+		const other = join(day, "rollout-unused-" + i + ".jsonl");
+		await writeFile(other, "private");
+		const old = new Date(now - 2 * 86400_000);
+		await utimes(other, old, old);
+	}
+	const record = JSON.stringify({timestamp: new Date(now - 3000).toISOString(), type: "event_msg",
+		payload: {type: "token_count", rate_limits: {primary: {window_minutes: 300, used_percent: 36, resets_at: Math.floor(now / 1000) + 60}}}});
+	await writeFile(file, record + "\n" + "private".repeat(90000) + "\n{");
+	assert.equal(await hasRecentSession(home, now), true);
+	const snapshot = await readCodexSnapshot(home, now);
+	assert.deepEqual(snapshot.windows.map(w => w.percent), [36]);
+	assert.doesNotMatch(JSON.stringify(snapshot), /private|rollout|quota-codex-long/);
+	await writeFile(file, record + "\n" + "x".repeat(1024 * 1024));
+	await assert.rejects(readCodexSnapshot(home, now), {code: "no-snapshot"});
+	await writeFile(file, record);
+	const old = new Date(now - 2 * 86400_000);
+	await utimes(file, old, old);
+	assert.equal(await hasRecentSession(home, now), false);
+	await assert.rejects(readCodexSnapshot(home, now), {code: "no-snapshot"});
+});
+
+test("Codex never revives older quotas after a reset or joins windows across accounts", async t => {
+	const home = await mkdtemp(join(tmpdir(), "quota-codex-account-"));
+	t.after(() => rm(home, {recursive: true, force: true}));
+	const now = Date.now();
+	const day = join(home, "sessions", ...new Date(now).toISOString().slice(0, 10).split("-"));
+	await mkdir(day, {recursive: true});
+	const event = (ago, used, seconds, minutes = 300) => JSON.stringify({
+		type: "event_msg", timestamp: new Date(now - ago).toISOString(),
+		payload: {type: "token_count", rate_limits: {primary: {
+			used_percent: used, resets_at: Math.floor(now / 1000) + seconds, window_minutes: minutes
+		}}}
+	});
+	await writeFile(join(day, "rollout-old.jsonl"), event(8000, 87, 1000, 10080));
+	const current = join(day, "rollout-current.jsonl");
+	await writeFile(current, [event(2000, 42, 500), event(2000, 43, 500), event(3000, 41, 500)].join("\n"));
+	assert.deepEqual((await readCodexSnapshot(home, now)).windows.map(w => w.percent), [43]);
+	await writeFile(current, event(2000, 81, -1));
+	await assert.rejects(readCodexSnapshot(home, now), {code: "no-snapshot"});
+	await writeFile(current, event(2000, 101, 100));
+	await assert.rejects(readCodexSnapshot(home, now), {code: "no-snapshot"});
+});
+
+test("local snapshots refuse symlinks to other session directories and files", {skip: process.platform === "win32"}, async t => {
+	const home = await mkdtemp(join(tmpdir(), "quota-symlink-"));
+	t.after(() => rm(home, {recursive: true, force: true}));
+	const now = Date.now();
+	const outside = join(home, "outside");
+	await mkdir(outside);
+	const target = join(outside, "rollout-private.jsonl");
+	await writeFile(target, JSON.stringify({at: now, five_hour: {used_percentage: 10, resets_at: now / 1000 + 300}}));
+	const day = join(home, "sessions", ...new Date(now).toISOString().slice(0, 10).split("-"));
+	await mkdir(join(day, ".."), {recursive: true});
+	await symlink(outside, day);
+	assert.equal(await hasRecentSession(home, now), false);
+	await rm(day);
+	await mkdir(day);
+	const link = join(day, "rollout-link.jsonl");
+	await symlink(target, link);
+	assert.equal(await hasRecentSession(home, now), false);
+	await assert.rejects(readClaudeSnapshot(link, now), {code: "no-snapshot"});
+});
+
+test("concurrent Claude writers retain the latest invocation and never merge or restore older accounts", async t => {
+	const home = await mkdtemp(join(tmpdir(), "quota-claude-race-"));
+	t.after(() => rm(home, {recursive: true, force: true}));
+	const file = join(home, "claude-quota.json");
+	const now = Date.now();
+	const reset = Math.floor(now / 1000) + 90;
+	const limits = n => ({five_hour: {used_percentage: n, resets_at: reset}, session_id: "private"});
+	await Promise.all([20, 32, 99, 55, 27, 8, 41].map(n => saveClaudeSnapshot(file, limits(n), now - 1000 + n)));
+	const latest = await readClaudeSnapshot(file, now);
+	assert.deepEqual(latest.windows.map(w => w.percent), [99]);
+	assert.equal(latest.meta.snapshotAt, new Date(now - 901).toISOString());
+	assert.deepEqual(await readdir(home), ["claude-quota.json"]);
+	assert.doesNotMatch(await readFile(file, "utf8"), /private|session_id/);
+	await saveClaudeSnapshot(file, {seven_day: {used_percentage: 0, resets_at: reset}}, now - 500);
+	assert.deepEqual((await readClaudeSnapshot(file, now)).windows.map(w => w.key), ["weekly"]);
+	await saveClaudeSnapshot(file, {}, now - 100);
+	assert.equal(await saveClaudeSnapshot(file, limits(88), now - 200), null);
+	await assert.rejects(readClaudeSnapshot(file, now), {code: "no-snapshot"});
+	const lock = file + ".lock";
+	await mkdir(lock);
+	const old = new Date(now - 120_000);
+	await utimes(lock, old, old);
+	await saveClaudeSnapshot(file, limits(23), now);
+	assert.deepEqual((await readClaudeSnapshot(file, now)).windows.map(w => w.percent), [23]);
+	await assert.rejects(readClaudeSnapshot(file, reset * 1000), {code: "no-snapshot"});
+});
+
+test("Claude rejects stale snapshots, impossible reset times and oversized files", async t => {
+	const home = await mkdtemp(join(tmpdir(), "quota-claude-age-"));
+	t.after(() => rm(home, {recursive: true, force: true}));
+	const file = join(home, "claude-quota.json");
+	const now = Date.now();
+	for (const raw of [
+		{at: now - 86_400_000, seven_day: {used_percentage: 20, resets_at: now / 1000 + 600}},
+		{at: now - 6 * 3600_000, five_hour: {used_percentage: 18, resets_at: now / 1000 + 600}},
+		{at: now, five_hour: {used_percentage: 35, resets_at: now / 1000 + 600}, text: "private".repeat(1024)}
+	]) {
+		await writeFile(file, JSON.stringify(raw));
+		await assert.rejects(readClaudeSnapshot(file, now), {code: "no-snapshot"});
+	}
 });

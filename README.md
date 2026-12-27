@@ -34,14 +34,14 @@ dsh plugin --profile web add dsh-multi-provider-usage
 |---|---|
 | DeepSeek | Balance, top-ups and grants |
 | OpenCode GO · Command Code | Quotas and available console balances |
-| GLM Code Plan | Quota windows and reset cards |
-| Kimi Code · MiniMax | Plan usage and reset times |
+| GLM | Quota windows, reset cards and available balance when reported by the official site |
+| Kimi Code · MiniMax | Plan usage and reset times. MiniMax pay-as-you-go keys starting with `sk-api-` show wallet balance |
 | Xiaomi MiMo | Account balance, cash, gifts, frozen funds and credit |
 | MiMo personal Token Plan | Billing period credits and reset time in China, Singapore and Amsterdam |
 | Moonshot API | CNY in China or USD internationally, including cash and voucher details |
 | Qwen Token Plan Individual | China and international usage windows and resets, when reported |
 | Qwen Token Plan Team | Beijing and Singapore seat credits and reset times |
-| GitHub Copilot | Personal monthly AI credits or legacy premium requests |
+| GitHub Copilot | CLI premium request quota or personal monthly usage with an optional budget |
 | OpenRouter | Remaining credits via the billing API |
 | Vercel AI Gateway | USD balance and active five-hour Token Pass window |
 | Codex · Claude Code | Optional local snapshots with timestamps |
@@ -70,15 +70,17 @@ All three clients detect dedicated billing variables at startup. Save the value 
 
 | Service | Credential name | Value |
 |---|---|---|
-| Qwen Individual | `QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING` or `QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING` | Prefer `bl:work` for a signed-in Bailian CLI profile. Alternatively use `console:accessToken` |
-| Qwen Team | `QWEN_TOKEN_PLAN_TEAM_CN_BILLING` or `QWEN_TOKEN_PLAN_TEAM_INTL_BILLING` | `seat:seatId:AccessKeyId:AccessKeySecret` for a dedicated RAM user with only `modelstudio:GetSubscriptionSeatDetails` |
-| GitHub Copilot | `GITHUB_COPILOT_BILLING_TOKEN` | A fine-grained personal access token (`github_pat_`) with Account permissions → Plan → Read-only |
+| Qwen Individual | `QWEN_TOKEN_PLAN_INDIVIDUAL_CN_BILLING` or `QWEN_TOKEN_PLAN_INDIVIDUAL_INTL_BILLING` | Use `bl` for the active login or `bl:work` for a signed-in Bailian CLI profile. Alternatively use `console:accessToken` |
+| Qwen Team | `QWEN_TOKEN_PLAN_TEAM_CN_BILLING` or `QWEN_TOKEN_PLAN_TEAM_INTL_BILLING` | `bl::seatId` or `bl:work:seatId`. Alternatively use `seat:seatId:AccessKeyId:AccessKeySecret` for a dedicated RAM user with only `modelstudio:GetSubscriptionSeatDetails` |
+| GitHub Copilot | `GITHUB_COPILOT_BILLING_TOKEN` | `copilot-cli` or a fine-grained personal access token (`github_pat_`) with Account permissions → Plan → Read-only |
 
-For personal plans, install [Bailian CLI](https://github.com/modelstudioai/cli) with `npm install -g bailian-cli` and run `bl auth login --console --config work`. Add `--console-site international` for international logins. Use a separate profile per account. Check with `bl usage token-plan --config work --output json`. The plugin only runs this query when you select `bl:profile`. Windows uses the global npm installation. Replace direct console tokens when they expire.
+For personal plans, install [Bailian CLI](https://github.com/modelstudioai/cli) with `npm install -g bailian-cli` and run `bl auth login --console --config work`. Add `--console-site international` for international logins. Use a separate profile per account. Check with `bl usage token-plan --config work --output json`. Use named profiles for multiple accounts. The `bl` shortcut follows the current login. Windows uses the global npm installation. Replace direct console tokens when they expire.
 
-Team plans require [GetSubscriptionSeatDetails](https://api.aliyun.com/api/ModelStudio/2026-02-10/GetSubscriptionSeatDetails) access. This permission can cover multiple seats. The plugin queries only the selected seat. Avoid root credentials. Model API keys cannot authorize billing.
+For teams, use `bl auth login --oauth` with an OpenAPI-enabled profile in the seat’s region. Team plans require [GetSubscriptionSeatDetails](https://api.aliyun.com/api/ModelStudio/2026-02-10/GetSubscriptionSeatDetails) access. This permission can cover multiple seats. The plugin queries only the selected seat. Avoid root credentials. Model API keys cannot authorize billing.
 
-[GitHub billing](https://docs.github.com/en/rest/billing/usage) reports gross consumption for the current UTC month without a plan cap. Organization-billed seats and missing personal reports do not count as zero. General `GH_TOKEN` and `GITHUB_TOKEN` credentials are ignored.
+With a signed-in GitHub Copilot CLI, enter `copilot-cli` to see premium requests used, total and remaining. This experimental interface requires a finite quota from the CLI. Unlimited or absent quotas have no estimated cap.
+
+[GitHub billing](https://docs.github.com/en/rest/billing/usage) reports gross consumption for the current UTC month without a plan cap. Append `|credits=1000` or `|requests=300` to the dedicated token for a custom monthly budget. Its progress appears only when units match. This limit is user-defined. Organization-billed seats and missing personal reports do not count as zero. General `GH_TOKEN` and `GITHUB_TOKEN` credentials are ignored.
 
 **MiMo and Moonshot (since 1.7)**
 

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readCopilot } from "../lib/providers/copilot.js";
+import { acceptsCopilotKey, readCopilot } from "../lib/providers/copilot.js";
 
-const token = "private-test-token";
+const token = "github_pat_private-test-token";
 const profile = { login: "test-user", email: "private-profile" };
 const credits = { product: "Copilot AI Credits", unitType: "ai-credits", grossQuantity: 47.5, netQuantity: 0 };
 const legacy = { product: "Copilot", sku: "Copilot Premium Request", unitType: "requests", grossQuantity: 10 };
@@ -90,4 +90,67 @@ test("Copilot never follows redirects, reuses unrelated tokens or reflects priva
 		});
 		assert.equal(calls.length, 2);
 	}
+});
+
+test("Copilot local credit budget has an explicit label, exact monthly UTC window and private suffix", async () => {
+	const { calls, fetchImpl } = wire(profile, { usageItems: [credits] });
+	const result = await readCopilot(token + "|credits=1000", fetchImpl);
+	for (const { url, options } of calls) {
+		assert.equal(options.headers.Authorization, "Bearer " + token);
+		assert.doesNotMatch(JSON.stringify({ url, options }), /credits=1000/);
+	}
+	assert.equal(result.plan, null);
+	assert.equal(result.windows.length, 1);
+	const [window] = result.windows;
+	const [year, month] = result.meta.period.split("-").map(Number);
+	assert.deepEqual(result.meta, {
+		usageOnly: false, customBudget: true, used: 47.5, cap: 1000, remaining: 952.5,
+		unit: "credits", period: result.meta.period
+	});
+	assert.equal(window.key, "copilot-budget");
+	assert.equal(window.labelKey, "window.copilot-budget");
+	assert.equal(window.unit, "credits");
+	assert.equal(window.percent, 4.75);
+	assert.equal(window.remaining, 952.5);
+	assert.equal(window.resetsAt, new Date(Date.UTC(year, month, 1)).toISOString());
+	assert.equal(window.windowMs, Date.UTC(year, month, 1) - Date.UTC(year, month - 1, 1));
+});
+
+test("Copilot reports full over-budget usage without a negative remainder and never converts requests to credits", async () => {
+	const { calls, fetchImpl } = wire(profile, { usageItems: [] }, { usageItems: [legacy] });
+	const result = await readCopilot(token + "|requests=8", fetchImpl);
+	assert.equal(result.meta.used, 10);
+	assert.equal(result.meta.remaining, 0);
+	assert.equal(result.windows[0].unit, "requests");
+	assert.equal(result.windows[0].percent, 100);
+	assert.equal(result.windows[0].status, "exceeded");
+	assert.equal(result.windows[0].used, 10);
+	assert.equal(result.windows[0].cap, 8);
+	for (const call of calls) assert.equal(call.options.headers.Authorization, "Bearer " + token);
+	for (const [suffix, reports] of [
+		["|requests=300", [{ usageItems: [credits] }]],
+		["|credits=1000", [{ usageItems: [] }, { usageItems: [legacy] }]]
+	]) {
+		const actual = await readCopilot(token + suffix, wire(profile, ...reports).fetchImpl);
+		assert.equal(actual.meta.usageOnly, true);
+		assert.equal(actual.windows.length, 0);
+		assert.equal(actual.meta.cap, undefined);
+		assert.equal(actual.meta.remaining, undefined);
+	}
+});
+
+test("Copilot malformed custom budgets and unrelated credentials are rejected before any request", async () => {
+	const { calls, fetchImpl } = wire();
+	assert.ok(acceptsCopilotKey(token));
+	assert.ok(acceptsCopilotKey(token + "|credits=1"));
+	assert.ok(acceptsCopilotKey(token + "|requests=300"));
+	for (const value of [
+		"ghp_wrong_token", token + "|", token + "|credits=0", token + "|credits=-1", token + "|credits=1.5",
+		token + "|credits=1e2", token + "|credits=12|requests=13", token + "|requests=9007199254740992",
+		token + "|dollars=5", token + "|credits= 300", token + "|credits=10\nprivate"
+	]) {
+		assert.equal(acceptsCopilotKey(value), false);
+		await assert.rejects(readCopilot(value, fetchImpl), { code: "invalid-credential" });
+	}
+	assert.deepEqual(calls, []);
 });

@@ -260,7 +260,7 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     if ($family -eq 'XIAOMI') { $secretLabel.Text = Localize '标准密钥 sk-（已有账号留空则保留）' 'Standard key sk- (blank keeps your current key)' }
     if ($family -eq 'XIAOMI_TOKEN_PLAN') { $secretLabel.Text = Localize '套餐密钥 tp-（已有账号留空则保留）' 'Plan key tp- (blank keeps your current key)' }
     if ($family -like 'QWEN_TOKEN_PLAN_*') { $secretLabel.Text = Localize '账单凭据（已有账号留空则保留）' 'Billing credential (blank keeps current value)' }
-    if ($family -eq 'GITHUB_COPILOT') { $secretLabel.Text = Localize 'GitHub 账单令牌（已有账号留空则保留）' 'GitHub billing token (blank keeps current token)' }
+    if ($family -eq 'GITHUB_COPILOT') { $secretLabel.Text = Localize 'Copilot 凭据（已有账号留空则保留）' 'Copilot credential (blank keeps current value)' }
     $secret = New-Object Windows.Forms.TextBox
     $secret.Location = New-Object Drawing.Point(16, 198)
     $secret.UseSystemPasswordChar = $true
@@ -274,6 +274,12 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $save.Width = 150
     $remove = New-PanelButton (Localize '删除' 'Delete')
     $remove.Location = New-Object Drawing.Point(16, 314)
+    if ($family -eq 'GITHUB_COPILOT' -or $family -like 'QWEN_TOKEN_PLAN_*') {
+        $dialog.ClientSize = New-Object Drawing.Size(448, 445)
+        $note.Height = 148
+        $save.Top = 394
+        $remove.Top = 394
+    }
     $vendorList.Add_SelectedIndexChanged({
         if ($indices[$selector.SelectedIndex] -eq -1) { $secret.Clear() }
     })
@@ -309,11 +315,11 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
             }
         }
         if ($family -eq 'QWEN_TOKEN_PLAN_TEAM') {
-            $note.Text = Localize "格式 seat:席位ID:AccessKeyId:AccessKeySecret`n仅授予 GetSubscriptionSeatDetails 权限。" "seat:SeatId:AccessKeyId:AccessKeySecret`nGrant only GetSubscriptionSeatDetails."
+            $note.Text = Localize "使用当前百炼 CLI 配置填 bl::seat-123，指定配置填 bl:work:seat-123。请替换席位 ID，并选择对应地区。`n也可填 seat:席位ID:AccessKeyId:AccessKeySecret，仅授予 GetSubscriptionSeatDetails 权限。" "Use bl::seat-123 for your active Bailian CLI profile or bl:work:seat-123 for a named profile. Replace the seat ID and select its region.`nAlternatively use seat:SeatId:AccessKeyId:AccessKeySecret with GetSubscriptionSeatDetails permission only."
         } elseif ($family -eq 'QWEN_TOKEN_PLAN_INDIVIDUAL') {
-            $note.Text = Localize '建议使用百炼 CLI 配置名，如 bl:work。也可填 console:控制台访问令牌。模型密钥无法查询额度。' 'Use a Bailian CLI profile such as bl:work, or console: followed by a console access token. Model API keys cannot read quotas.'
+            $note.Text = Localize "使用当前百炼 CLI 配置填 bl，指定配置填 bl:work。请选择对应地区。`n也可填 console:控制台访问令牌。模型密钥无法查询额度。" "Enter bl for your active Bailian CLI profile or bl:work for a named profile. Choose the matching region.`nAlternatively use console: followed by a console access token. Model API keys cannot read quotas."
         } elseif ($family -eq 'GITHUB_COPILOT') {
-            $note.Text = Localize '使用 GitHub 细粒度个人访问令牌，将用户权限 Plan 设为只读。仅统计个人账单。' 'Use a fine-grained GitHub personal access token with read-only Plan permission. Personal billing only.'
+            $note.Text = Localize "填 copilot-cli 可读取当前 Copilot CLI 登录的高级请求额度。`n查询个人账单可填 GitHub 细粒度令牌（Plan 只读）。可在令牌后加 |credits=1000 或 |requests=300 设置个人月预算。" "Enter copilot-cli to use your current Copilot CLI login for premium requests.`nFor personal billing, use a fine-grained GitHub token with read-only Plan access. Optionally append |credits=1000 or |requests=300 to set a custom monthly budget."
         }
     })
     $selector.SelectedIndex = 0
