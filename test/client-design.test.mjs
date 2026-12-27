@@ -787,6 +787,9 @@ test("the minute tick refreshes behind the numbers; only a forced read reads as 
 		refreshButton().props.onClick();
 		await engine.paint();
 		assert.equal(gates.length, 1);
+		tick.fn();
+		await engine.paint();
+		assert.equal(gates.length, 1, "an automatic poll cannot supersede the manual refresh");
 		assert.equal(refreshButton().props.children, "cfg.usage.refreshing", "a user-asked read shows progress");
 		assert.equal(refreshButton().props.disabled, true);
 		gates.shift()();

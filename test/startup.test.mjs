@@ -126,3 +126,24 @@ test("an edit during discovery wins the revision race", async t => {
 	assert.deepEqual(settings.updates[0].patch, { deepseekEnabled: false });
 	assert.doesNotMatch(JSON.stringify(instance.warns), /private/);
 });
+
+test("a stalled provider cannot block other startup accounts or add itself after timeout", async t => {
+	isolate(t);
+	const { ctx } = makeCtx();
+	let release;
+	const held = new Promise(done => { release = done; });
+	const { startupPatch } = await import("../lib/host/startup.js");
+	const { makeConfigReader } = await import("../lib/host/probe.js");
+	const seen = [];
+	const result = startupPatch(ctx, {}, makeConfigReader(ctx, {})(), async id => {
+		seen.push(id);
+		if (id === "deepseek") await held;
+		return { configured: ["deepseek", "kimi"].includes(id) };
+	}, {});
+	assert.ok(seen.includes("kimi"), "Kimi starts while DeepSeek is pending");
+	const patch = await result;
+	assert.deepEqual(patch.primaryAccounts.map(row => row.id), ["kimi"]);
+	release({ value: "private" });
+	await delay(0);
+	assert.deepEqual(patch.primaryAccounts.map(row => row.id), ["kimi"]);
+});

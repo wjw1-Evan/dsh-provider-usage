@@ -714,3 +714,25 @@ test("account isolation, UTC date filters, GLM token series, restart deduplicati
 		URL.createObjectURL = oldUrl;
 	}
 });
+
+test("display preferences still reach the sidebar when browser storage is full", async () => {
+	const engine = createHookEngine();
+	const net = installFetch(initialReads({ status: 200, body: usageBody() }));
+	const previous = window.localStorage;
+	window.localStorage = { getItem: () => null, setItem() { throw new Error("quota exceeded"); } };
+	try {
+		await mountSurfaces(engine);
+		assert.ok(findClassName(engine.tree[0], "dpu-provider-body"));
+		findClassName(engine.tree[1], "dpu-mode").props.children[0].props.onClick();
+		await engine.paint();
+		assert.equal(findClassName(engine.tree[0], "dpu-provider-body"), null);
+		assert.match(JSON.stringify(engine.tree[1]), /view\.storageError/);
+		assert.equal(net.requests.length, 3);
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+		if (previous === undefined) delete window.localStorage;
+		else window.localStorage = previous;
+	}
+});

@@ -843,3 +843,23 @@ test("DeepSeek prefers the signed-in DSH account over an API key", async () => {
 		"the public API is not asked when the account answers"
 	);
 });
+
+test("a slow named credential does not delay the start of primary provider reads", async () => {
+	const { ctx, routes, wire } = await bootWith({ config: {
+		commandCodeEnabled: false, glmEnabled: false,
+		extraAccounts: { codex: false, claude: false, accounts: [
+			{ vendor: "OPENROUTER", alias: "TEAM", enabled: true, ref: "OPENROUTER_TEAM" }
+		] }
+	} });
+	const resolve = ctx.credentials.resolve;
+	let release;
+	const pending = new Promise(done => { release = done; });
+	ctx.credentials.resolve = ref => ref === "OPENROUTER_TEAM" ? pending : resolve(ref);
+	const response = callRoute(routes, "/provider-usage/usage");
+	await new Promise(done => setImmediate(done));
+	const started = wire.requests.some(request => request.url.includes("opencode.ai"));
+	release(undefined);
+	const result = await response;
+	assert.ok(started);
+	assert.deepEqual(result.body.providers.map(row => row.id), ["opencode-go", "openrouter:TEAM"]);
+});
