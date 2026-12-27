@@ -52,7 +52,7 @@ Browser notifications are optional. While the widget is active, it can warn abou
 
 ## Account settings
 
-In DSH Settings, search **Providers and accounts** by provider or alias. Expand **Edit account** to change the alias, region or credential name. Switching to **Display & alerts** keeps your draft. Save account changes before leaving Settings.
+In DSH Settings, search **Providers and accounts** by provider or alias. Edit the alias, region or credential name directly on the account card. Switching to **Display & alerts** keeps your draft. Save account changes before leaving Settings.
 
 Starting in 1.5, DSH, macOS and Windows check supported environment variables for eight online providers at launch. DSH also checks supported logins, credentials and credential references in the active model configuration. Each newly discovered provider gets one enabled account. Existing providers keep their aliases, regions, credentials and switches, even when disabled or configured for another region. Removing a link prevents automatic relinking on restart.
 

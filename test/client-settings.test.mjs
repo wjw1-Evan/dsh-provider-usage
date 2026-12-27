@@ -1344,7 +1344,14 @@ test("account search, edit and section navigation retain drafts and protect relo
 	try {
 		await engine.mount(SettingsPage, { t: key => key });
 		assert.equal(cards().length, 2);
-		assert.equal(group("dpu-edit-account").props.open, undefined);
+		assert.equal(group("dpu-edit-account"), null);
+		for (const card of cards()) {
+			const header = card.props.children[0];
+			const actions = header.props.children.at(-1).props.children;
+			assert.equal(actions[0].props.children[1], "cfg.enabled");
+			assert.equal(actions[1].props.children, "extra.remove");
+			assert.ok(findType(card, "input").some(input => input.props.placeholder === "WORK"));
+		}
 		await search("  wOrK ");
 		assert.equal(cards().length, 1);
 		const alias = () => findType(cards()[0], "input").find(field => field.props.placeholder === "WORK");
