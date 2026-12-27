@@ -1,7 +1,7 @@
 // One read per Windows refresh. Only send display data to the local UI.
 import { createUsageCollector } from "../desktop/lib/usage.mjs";
 import { pathToFileURL } from "node:url";
-import { readFileSync } from "node:fs";
+
 
 const keys = {
 	deepseek: "DEEPSEEK_API_KEY",
@@ -51,7 +51,16 @@ export function displayLines({ providers }, zh = false) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	try {
-		const input = process.argv.includes("--pipe") ? JSON.parse(readFileSync(0, "utf8")) : {};
+		let input = {};
+		if (process.argv.includes("--pipe")) {
+			// A Windows redirected pipe may not be ready for synchronous reads.
+			let data = "";
+			for await (const chunk of process.stdin.setEncoding("utf8")) {
+				data += chunk;
+				if (data.length > 65536) throw new Error("Oversized input");
+			}
+			input = JSON.parse(data.trim());
+		}
 		const env = panelKeys(input.smoke ? {} : process.env, input.saved);
 		const config = panelConfig(env);
 		const collector = createUsageCollector({ getConfig: () => config, env });

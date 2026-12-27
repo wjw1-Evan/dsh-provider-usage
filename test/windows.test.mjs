@@ -44,7 +44,7 @@ test("Windows panel shows local reset times and translated quota windows", () =>
 test("Windows smoke mode ignores real environment and malformed pipe data stays private", () => {
 	const args = [fileURLToPath(new URL("../windows/snapshot.mjs", import.meta.url)), "--pipe"];
 	const options = { encoding: "utf8", env: { ...process.env, DEEPSEEK_API_KEY: "unrelated" } };
-	const first = spawnSync(process.execPath, args, { ...options, input: JSON.stringify({ smoke: true, zh: true }) });
+	const first = spawnSync(process.execPath, args, { ...options, input: "\uFEFF" + JSON.stringify({ smoke: true, zh: true }) });
 	assert.equal(first.status, 0);
 	assert.match(first.stdout, /密钥/);
 	const bad = spawnSync(process.execPath, args, { ...options, input: "sensitive" });

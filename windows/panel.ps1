@@ -95,7 +95,7 @@ function Start-Reading {
         $script:worker.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
     } finally {
         [Array]::Clear($bytes, 0, $bytes.Length)
-        $script:worker.StandardInput.Close()
+        $script:worker.StandardInput.BaseStream.Close()
     }
     $refresh.Enabled = $false
     $status.Text = Localize '正在刷新…' 'Refreshing...'
@@ -111,7 +111,7 @@ function Update-Panel {
         $body.Text = $script:reading.Result.Replace("`n", "`r`n")
         $status.Text = (Localize '已更新  ' 'Updated  ') + (Get-Date -Format 'HH:mm:ss')
     } catch {
-        if ($SmokeTest) { throw 'Panel read failed' }
+        if ($SmokeTest) { throw }
         $status.Text = Localize '刷新失败，60 秒后重试' 'Refresh failed. Retrying in 60s.'
     }
     Stop-Worker
