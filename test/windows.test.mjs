@@ -51,3 +51,47 @@ test("Windows smoke mode ignores real environment and malformed pipe data stays 
 	assert.equal(bad.status, 1);
 	assert.doesNotMatch(bad.stdout + bad.stderr, /sensitive/);
 });
+
+import { windowsExtraUsage } from "../windows/snapshot.mjs";
+import { ACCOUNT_VENDORS } from "../lib/providers/accounts.js";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("Windows named accounts bind each credential to one vendor, region and alias", async () => {
+	const ref = "DSH_QUOTA_OPENROUTER_KEY_WORK";
+	const primary = { vendor: "OPENROUTER", alias: "WORK", ref, enabled: true };
+	const other = { vendor: "VERCEL", alias: "", ref: "DSH_QUOTA_VERCEL_KEY", enabled: true };
+	const settings = { accounts: [primary, other], credentials: { [ref]: "red", [other.ref]: "blue" } };
+	const seen = new Map();
+	const rows = await windowsExtraUsage(settings, { fetchImpl: async (url, options) => {
+		seen.set(new URL(url).hostname, options.headers.Authorization);
+		return Response.json({ balance: 3, data: { total_credits: 10, total_usage: 1 } });
+	} });
+	assert.equal(seen.get("openrouter.ai"), "Bearer red");
+	assert.equal(seen.get("ai-gateway.vercel.sh"), "Bearer blue");
+	assert.deepEqual(rows.map(row => row.balance.amount), [9, 3]);
+	assert.match(displayLines({ providers: rows }), /WORK/);
+	assert.doesNotMatch(displayLines({ providers: rows }), /Bearer|red|blue/);
+	await assert.rejects(windowsExtraUsage({ ...settings, accounts: [{ ...primary, ref: other.ref }] }), /mismatch/);
+	await assert.rejects(windowsExtraUsage({ ...settings, accounts: [primary, primary] }), /Duplicate/);
+	assert.deepEqual(await windowsExtraUsage({ ...settings, accounts: [{ ...primary, enabled: false }] }), []);
+});
+
+test("Windows local snapshot switches are opt-in, independent and offline", async () => {
+	const home = mkdtempSync(join(tmpdir(), "quota-windows-"));
+	try {
+		const options = { env: { CODEX_HOME: home, DSH_PROVIDER_USAGE_HOME: home } };
+		assert.deepEqual(await windowsExtraUsage({}, options), []);
+		const rows = await windowsExtraUsage({ codex: true, claude: true }, options);
+		assert.deepEqual(rows.map(row => row.id), ["codex-local", "claude-local"]);
+		assert.match(displayLines({ providers: rows }, true), /本地快照/);
+		assert.deepEqual((await windowsExtraUsage({ claude: true }, options)).map(row => row.id), ["claude-local"]);
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("Windows Credential Manager supports all online account providers", () => {
+	const source = readFileSync(new URL("../windows/CredentialStore.cs", import.meta.url), "utf8");
+	const vendors = source.match(/string\[\] Vendors = \{([^}]+)\}/)[1].match(/[A-Z_]+/g);
+	assert.deepEqual(vendors.sort(), [...ACCOUNT_VENDORS].sort());
+});

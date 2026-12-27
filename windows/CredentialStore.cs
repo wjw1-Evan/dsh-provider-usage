@@ -69,3 +69,104 @@ public static class DshCredentialStore {
         if (error != NotFound) throw new Win32Exception(error);
     }
 }
+
+// A credential target is derived from the validated account identity. Never
+// accept a caller-supplied reference, URL or variable name for a saved key.
+public sealed class DshNamedAccount {
+    public static readonly string[] Vendors = {
+        "DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO",
+        "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL", "MINIMAX_CN", "MINIMAX_INTL"
+    };
+    public string Vendor { get; private set; }
+    public string Alias { get; private set; }
+    public bool Enabled { get; private set; }
+    public string Reference {
+        get { return "DSH_QUOTA_" + Vendor + "_KEY" + (Alias.Length == 0 ? "" : "_" + Alias); }
+    }
+
+    public DshNamedAccount(string vendor, string alias, bool enabled) {
+        if (Array.IndexOf(Vendors, vendor) < 0 ||
+            !System.Text.RegularExpressions.Regex.IsMatch(alias, @"\A(?:[A-Z0-9][A-Z0-9_]{0,31})?\z"))
+            throw new ArgumentException("Invalid provider or alias");
+        Vendor = vendor;
+        Alias = alias;
+        Enabled = enabled;
+    }
+}
+
+public sealed class DshAccountSettings {
+    private readonly string prefix;
+    private readonly System.Collections.Generic.List<DshNamedAccount> rows =
+        new System.Collections.Generic.List<DshNamedAccount>();
+    public DshNamedAccount[] Accounts { get { return rows.ToArray(); } }
+    public bool Codex { get; set; }
+    public bool Claude { get; set; }
+
+    public DshAccountSettings(string scope) {
+        // A random scope isolates smoke-test data from all real settings.
+        if (scope != "" && !System.Text.RegularExpressions.Regex.IsMatch(scope, @"\ATest-[0-9a-f-]{36}/\z"))
+            throw new ArgumentException("Invalid test scope");
+        prefix = scope;
+        string data = DshCredentialStore.Read(prefix + "AccountsV1");
+        if (data == null) return;
+        string[] fields = data.Split('|');
+        if (fields.Length > 17 || !System.Text.RegularExpressions.Regex.IsMatch(fields[0], @"\A[01]{2}\z"))
+            throw new FormatException("Invalid settings");
+        Codex = fields[0][0] == '1';
+        Claude = fields[0][1] == '1';
+        for (int i = 1; i < fields.Length; i++) {
+            string[] parts = fields[i].Split(':');
+            if (parts.Length != 3 || (parts[2] != "0" && parts[2] != "1")) throw new FormatException("Invalid account");
+            DshNamedAccount account = new DshNamedAccount(parts[0], parts[1], parts[2] == "1");
+            if (rows.Exists(x => x.Reference == account.Reference)) throw new FormatException("Duplicate account");
+            rows.Add(account);
+        }
+    }
+
+    private void SaveSettings() {
+        string data = (Codex ? "1" : "0") + (Claude ? "1" : "0");
+        foreach (DshNamedAccount a in rows) data += "|" + a.Vendor + ":" + a.Alias + ":" + (a.Enabled ? "1" : "0");
+        DshCredentialStore.Save(prefix + "AccountsV1", data);
+    }
+
+    public void SaveSnapshots() { SaveSettings(); }
+
+    public void SaveAccount(int index, string vendor, string alias, bool enabled, string key) {
+        DshNamedAccount account = new DshNamedAccount(vendor, alias, enabled);
+        if (index == -1) {
+            if (rows.Count >= 16 || rows.Exists(a => a.Reference == account.Reference))
+                throw new ArgumentException("Duplicate account or limit reached");
+        } else if (rows[index].Reference != account.Reference) {
+            throw new ArgumentException("Provider and alias cannot change");
+        }
+        string target = prefix + account.Reference;
+        string old = DshCredentialStore.Read(target);
+        if (String.IsNullOrWhiteSpace(key) && (index == -1 || String.IsNullOrEmpty(old)))
+            throw new ArgumentException("Missing key");
+        if (!String.IsNullOrWhiteSpace(key)) DshCredentialStore.Save(target, key.Trim());
+        if (index == -1) rows.Add(account);
+        else rows[index] = account;
+        try { SaveSettings(); }
+        catch {
+            if (old == null) DshCredentialStore.Delete(target);
+            else DshCredentialStore.Save(target, old);
+            throw;
+        }
+    }
+
+    public string ReadKey(int index) {
+        return rows[index].Enabled ? DshCredentialStore.Read(prefix + rows[index].Reference) : null;
+    }
+
+    public void DeleteAccount(int index) {
+        string target = prefix + rows[index].Reference;
+        string old = DshCredentialStore.Read(target);
+        DshCredentialStore.Delete(target);
+        rows.RemoveAt(index);
+        try { SaveSettings(); }
+        catch {
+            if (old != null) DshCredentialStore.Save(target, old);
+            throw;
+        }
+    }
+}

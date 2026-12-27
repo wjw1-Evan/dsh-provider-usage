@@ -15,8 +15,8 @@ $names = @('DeepSeek','OpenCode GO','Command Code','GLM (Z.AI)','Kimi Code','Min
 
 $form = New-Object Windows.Forms.Form
 $form.Text = Localize 'DSH 额度' 'DSH Quota'
-$form.ClientSize = New-Object Drawing.Size(380, 495)
-$form.MinimumSize = New-Object Drawing.Size(365, 260)
+$form.ClientSize = New-Object Drawing.Size(465, 515)
+$form.MinimumSize = New-Object Drawing.Size(455, 260)
 $form.StartPosition = 'CenterScreen'
 $form.TopMost = $true
 $form.BackColor = [Drawing.ColorTranslator]::FromHtml('#10243a')
@@ -40,7 +40,9 @@ function New-PanelButton([string]$Label) {
 }
 $refresh = New-PanelButton (Localize '刷新' 'Refresh')
 $manage = New-PanelButton (Localize '密钥' 'Keys')
-$toolbar.Controls.AddRange(@($header, $refresh, $manage))
+$accountsButton = New-PanelButton (Localize '账号' 'Accounts')
+$accountsButton.Width = 98
+$toolbar.Controls.AddRange(@($header, $refresh, $manage, $accountsButton))
 $body = New-Object Windows.Forms.TextBox
 $body.Multiline = $true
 $body.ReadOnly = $true
@@ -71,9 +73,22 @@ function Stop-Worker {
         }
     }
 }
+function Read-ExtraSettings([DshAccountSettings]$Settings) {
+    $rows = @()
+    $credentials = @{}
+    for ($i = 0; $i -lt $Settings.Accounts.Length; $i++) {
+        $account = $Settings.Accounts[$i]
+        if (!$account.Enabled) { continue }
+        $rows += @{ vendor=$account.Vendor; alias=$account.Alias; ref=$account.Reference; enabled=$true }
+        $credentials[$account.Reference] = $Settings.ReadKey($i)
+    }
+    return @{ accounts=$rows; credentials=$credentials; codex=$Settings.Codex; claude=$Settings.Claude }
+}
 function Start-Reading {
     $saved = @{}
+    $extra = @{}
     if (!$SmokeTest) {
+        $extra = Read-ExtraSettings ([DshAccountSettings]::new(''))
         foreach ($ref in $refs) {
             $value = [DshCredentialStore]::Read($ref)
             if ($value) { $saved[$ref] = $value }
@@ -89,7 +104,7 @@ function Start-Reading {
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $script:worker = [Diagnostics.Process]::Start($info)
     $script:reading = $script:worker.StandardOutput.ReadToEndAsync()
-    $payload = ConvertTo-Json -Compress -InputObject @{saved=$saved; zh=$zh; smoke=[bool]$SmokeTest}
+    $payload = ConvertTo-Json -Compress -Depth 6 -InputObject @{extra=$extra; saved=$saved; zh=$zh; smoke=[bool]$SmokeTest}
     $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
     try {
         $script:worker.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
@@ -183,6 +198,140 @@ function Edit-Keys {
         $dialog.Dispose()
     }
 }
+function Edit-Accounts([string]$Scope = '') {
+    $dialog = New-Object Windows.Forms.Form
+    $dialog.Text = Localize '其他账号与本地用量' 'Additional accounts and local usage'
+    $dialog.ClientSize = New-Object Drawing.Size(442, 438)
+    $dialog.StartPosition = 'CenterParent'
+    $dialog.FormBorderStyle = 'FixedDialog'
+    $dialog.MaximizeBox = $false
+    $dialog.MinimizeBox = $false
+    $dialog.Font = $form.Font
+    $settings = [DshAccountSettings]::new($Scope)
+    $codex = New-Object Windows.Forms.CheckBox
+    $codex.Location = New-Object Drawing.Point(16, 12)
+    $codex.Size = New-Object Drawing.Size(195, 32)
+    $codex.Text = Localize 'Codex 本地快照' 'Codex local snapshot'
+    $codex.Checked = $settings.Codex
+    $claude = New-Object Windows.Forms.CheckBox
+    $claude.Location = New-Object Drawing.Point(214, 12)
+    $claude.Size = New-Object Drawing.Size(215, 32)
+    $claude.Text = Localize 'Claude Code 本地快照' 'Claude Code snapshot'
+    $claude.Checked = $settings.Claude
+    $hint = New-Object Windows.Forms.Label
+    $hint.Location = New-Object Drawing.Point(16, 48)
+    $hint.Size = New-Object Drawing.Size(410, 46)
+    $hint.Text = Localize 'Codex 读取本地会话。Claude Code 需先配置 dsh-quota-claude 状态行。' 'Codex reads local sessions. Claude Code requires dsh-quota-claude in statusLine.'
+    $apply = New-PanelButton (Localize '保存快照设置' 'Save snapshot settings')
+    $apply.Location = New-Object Drawing.Point(16, 94)
+    $apply.Width = 410
+    $apply.Add_Click({ $dialog.DialogResult = 'Yes' })
+    $selector = New-Object Windows.Forms.ComboBox
+    $selector.DropDownStyle = 'DropDownList'
+    $selector.Location = New-Object Drawing.Point(16, 151)
+    $selector.Width = 410
+    [void]$selector.Items.Add((Localize '＋ 添加账号' '+ Add account'))
+    $vendorNames = @('DeepSeek','OpenRouter','Vercel AI Gateway','Command Code','OpenCode GO','GLM CN','GLM Intl','Kimi CN','Kimi Intl','MiniMax CN','MiniMax Intl')
+    foreach ($row in $settings.Accounts) {
+        $label = $vendorNames[[Array]::IndexOf([DshNamedAccount]::Vendors, $row.Vendor)]
+        if ($row.Alias) { $label += ' / ' + $row.Alias }
+        if (!$row.Enabled) { $label += Localize ' (停用)' ' (off)' }
+        [void]$selector.Items.Add($label)
+    }
+    $vendorList = New-Object Windows.Forms.ComboBox
+    $vendorList.DropDownStyle = 'DropDownList'
+    $vendorList.Location = New-Object Drawing.Point(16, 195)
+    $vendorList.Width = 248
+    $vendorList.Items.AddRange($vendorNames)
+    $active = New-Object Windows.Forms.CheckBox
+    $active.Text = Localize '启用' 'Enabled'
+    $active.Location = New-Object Drawing.Point(282, 195)
+    $active.Size = New-Object Drawing.Size(144, 30)
+    $aliasLabel = New-Object Windows.Forms.Label
+    $aliasLabel.Location = New-Object Drawing.Point(16, 237)
+    $aliasLabel.Size = New-Object Drawing.Size(410, 26)
+    $aliasLabel.Text = Localize '别名（可留空，最多 32 位，A-Z、0-9、_）' 'Alias (optional, max 32, A-Z, 0-9, _)'
+    $aliasBox = New-Object Windows.Forms.TextBox
+    $aliasBox.CharacterCasing = 'Upper'
+    $aliasBox.MaxLength = 32
+    $aliasBox.Location = New-Object Drawing.Point(16, 265)
+    $aliasBox.Width = 410
+    $secretLabel = New-Object Windows.Forms.Label
+    $secretLabel.Location = New-Object Drawing.Point(16, 306)
+    $secretLabel.Size = New-Object Drawing.Size(410, 26)
+    $secretLabel.Text = Localize 'API 密钥（已有账号留空则保留）' 'API key (leave blank to keep an existing key)'
+    $secret = New-Object Windows.Forms.TextBox
+    $secret.Location = New-Object Drawing.Point(16, 334)
+    $secret.UseSystemPasswordChar = $true
+    $secret.Width = 410
+    $save = New-PanelButton (Localize '保存账号' 'Save account')
+    $save.Location = New-Object Drawing.Point(276, 387)
+    $save.Width = 150
+    $remove = New-PanelButton (Localize '删除' 'Delete')
+    $remove.Location = New-Object Drawing.Point(16, 387)
+    $vendorList.Add_SelectedIndexChanged({ $secret.Clear() })
+    $selector.Add_SelectedIndexChanged({
+        $secret.Clear()
+        $creating = $selector.SelectedIndex -eq 0
+        $vendorList.Enabled = $creating
+        $aliasBox.Enabled = $creating
+        $remove.Enabled = !$creating
+        if ($creating) {
+            $vendorList.SelectedIndex = 1
+            $aliasBox.Clear()
+            $active.Checked = $true
+        } else {
+            $item = $settings.Accounts[$selector.SelectedIndex - 1]
+            $vendorList.SelectedIndex = [Array]::IndexOf([DshNamedAccount]::Vendors, $item.Vendor)
+            $aliasBox.Text = $item.Alias
+            $active.Checked = $item.Enabled
+        }
+    })
+    $selector.SelectedIndex = 0
+    $save.Add_Click({ $dialog.DialogResult = 'OK' })
+    $remove.Add_Click({
+        $question = Localize '删除账号及其密钥？' 'Delete account and saved key?'
+        if ([Windows.Forms.MessageBox]::Show($dialog, $question, $selector.Text, 'YesNo') -eq 'Yes') {
+            $dialog.DialogResult = 'No'
+        }
+    })
+    $dialog.Controls.AddRange(@($codex, $claude, $hint, $apply, $selector, $vendorList, $active, $aliasLabel, $aliasBox, $secretLabel, $secret, $save, $remove))
+    try {
+        if ($SmokeTest) {
+            $selector.SelectedIndex = 1
+            if ($vendorList.Enabled -or $aliasBox.Enabled -or $active.Checked -or $aliasBox.Text -ne 'WORK') {
+                throw 'Saved account editor mismatch'
+            }
+            $selector.SelectedIndex = 0
+            $secret.Text = 'synthetic'
+            $vendorList.SelectedIndex = 0
+            if ($secret.Text) { throw 'Changing providers retained the draft key' }
+            return
+        }
+        $result = $dialog.ShowDialog($form)
+        $index = $selector.SelectedIndex - 1
+        if ($result -eq 'Yes') {
+            $settings.Codex = $codex.Checked
+            $settings.Claude = $claude.Checked
+            $settings.SaveSnapshots()
+        } elseif ($result -eq 'OK') {
+            $settings.SaveAccount($index, [DshNamedAccount]::Vendors[$vendorList.SelectedIndex], $aliasBox.Text.Trim(), $active.Checked, $secret.Text.Trim())
+        } elseif ($result -eq 'No') {
+            $settings.DeleteAccount($index)
+        } else { return }
+        $body.Clear()
+        Refresh-Now
+    } finally {
+        $secret.Clear()
+        $dialog.Dispose()
+    }
+}
+$accountsButton.Add_Click({
+    try { Edit-Accounts }
+    catch {
+        [void][Windows.Forms.MessageBox]::Show($form, (Localize '请检查凭据管理器、密钥和别名。最多 16 个账号，同一区域的别名不能重复。' 'Check Credential Manager, API key and alias. Up to 16 accounts. Use a unique alias per provider and region.'))
+    }
+})
 $refresh.Add_Click({ Refresh-Now })
 $manage.Add_Click({ Edit-Keys })
 try {
@@ -195,6 +344,33 @@ try {
             }
         } finally { [DshCredentialStore]::Delete($id) }
         if ([DshCredentialStore]::Read($id)) { throw 'Credential cleanup failed' }
+        $scope = $id + '/'
+        $vendors = [DshNamedAccount]::Vendors
+        try {
+            $testSettings = [DshAccountSettings]::new($scope)
+            foreach ($vendor in $vendors) {
+                $testSettings.SaveAccount(-1, $vendor, 'WORK', $true, 'synthetic-value')
+            }
+            $testSettings.Codex = $true
+            $testSettings.Claude = $true
+            $testSettings.SaveSnapshots()
+            $testSettings = [DshAccountSettings]::new($scope)
+            $testSettings.SaveAccount(0, $vendors[0], 'WORK', $false, '')
+            $testSettings.SaveAccount(1, $vendors[1], 'WORK', $true, 'replacement')
+            $sample = Read-ExtraSettings $testSettings
+            if (!$sample.codex -or !$sample.claude -or $sample.accounts.Count -ne ($vendors.Count - 1)) { throw 'Saved accounts mismatch' }
+            if ($sample.credentials.ContainsKey($testSettings.Accounts[0].Reference)) { throw 'Disabled key included' }
+            if ($testSettings.ReadKey(1) -cne 'replacement') { throw 'Account key update failed' }
+            $rejected = $false
+            try { $testSettings.SaveAccount(0, $vendors[1], 'WORK', $true, '') } catch { $rejected = $true }
+            if (!$rejected) { throw 'Cross-provider key reuse allowed' }
+            Edit-Accounts $scope
+            $testSettings.DeleteAccount(0)
+            if (([DshAccountSettings]::new($scope)).Accounts.Length -ne ($vendors.Count - 1)) { throw 'Account deletion failed' }
+        } finally {
+            foreach ($vendor in $vendors) { [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_' + $vendor + '_KEY_WORK') }
+            [DshCredentialStore]::Delete($scope + 'AccountsV1')
+        }
         Refresh-Now
         if (!$script:worker.WaitForExit(30000)) { throw 'Snapshot timeout' }
         Update-Panel

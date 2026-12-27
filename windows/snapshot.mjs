@@ -1,5 +1,6 @@
 // One read per Windows refresh. Only send display data to the local UI.
 import { createUsageCollector } from "../desktop/lib/usage.mjs";
+import { normalizeExtraAccounts, readExtraUsage } from "../lib/providers/extra-usage.js";
 import { pathToFileURL } from "node:url";
 
 
@@ -27,13 +28,24 @@ export function panelKeys(env, saved = {}) {
 	return result;
 }
 
+export async function windowsExtraUsage(extra = {}, options) {
+	const { codex = false, claude = false, accounts = [], credentials = {} } = extra;
+	const settings = normalizeExtraAccounts({ codex, claude, accounts });
+	for (const { vendor, alias, ref } of settings.accounts) {
+		const expected = "DSH_QUOTA_" + vendor + "_KEY" + (alias ? "_" + alias : "");
+		if (ref !== expected) throw new Error("Account reference mismatch");
+	}
+	return readExtraUsage(settings, async ref => Object.hasOwn(credentials, ref) ? credentials[ref] : null, options);
+}
+
 const labels = { rolling: "5 小时", "five-hour": "5 小时", weekly: "每周", monthly: "每月", other: "其他" };
 
 export function displayLines({ providers }, zh = false) {
 	const time = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 	return providers.map(p => {
 		const lines = [p.name || p.id];
-		if (p.status === "error") lines.push(zh ? "请检查密钥或网络连接" : "Check credentials or connection");
+		if (p.code === "no-snapshot") lines.push(zh ? "暂无近期本地快照" : "No recent local snapshot");
+		else if (p.status === "error") lines.push(zh ? "请检查密钥或网络连接" : "Check credentials or connection");
 		else {
 			if (Number.isFinite(p.balance?.amount)) lines.push(p.balance.currency + "  " + p.balance.amount.toFixed(2));
 			for (const w of p.windows ?? []) {
@@ -46,7 +58,7 @@ export function displayLines({ providers }, zh = false) {
 			if (lines.length === 1) lines.push(zh ? "暂无数据" : "No reading available");
 		}
 		return lines.join("\n");
-	}).join("\n\n") || (zh ? "点击「密钥」添加服务商，或设置环境变量后重新启动。" : "Choose Keys to add a provider, or set a provider environment variable and reopen.") + "\n\n" + Object.values(keys).join("\n");
+	}).join("\n\n") || (zh ? "点击「密钥」设置主要服务商，或通过「账号」添加其他账号和本地快照。" : "Choose Keys for primary providers or Accounts for additional accounts and local snapshots.") + "\n\n" + Object.values(keys).join("\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -57,14 +69,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			let data = "";
 			for await (const chunk of process.stdin.setEncoding("utf8")) {
 				data += chunk;
-				if (data.length > 65536) throw new Error("Oversized input");
+				if (data.length > 524288) throw new Error("Oversized input");
 			}
 			input = JSON.parse(data.trim());
 		}
 		const env = panelKeys(input.smoke ? {} : process.env, input.saved);
 		const config = panelConfig(env);
 		const collector = createUsageCollector({ getConfig: () => config, env });
-		process.stdout.write(displayLines(await collector.collect(false), input.zh === true));
+		const [primary, extra] = await Promise.all([
+			collector.collect(false),
+			windowsExtraUsage(input.smoke ? {} : input.extra)
+		]);
+		process.stdout.write(displayLines({ providers: [...primary.providers, ...extra] }, input.zh === true));
 	} catch {
 		// Parser and provider errors can quote sensitive input.
 		process.exitCode = 1;
