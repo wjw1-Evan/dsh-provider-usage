@@ -46,9 +46,11 @@ Browser notifications are optional. While the widget is active, it can warn abou
 
 ## Account settings
 
-All eight online providers share one account manager in 1.3. Settings lists detected logins, API keys and saved accounts first. Expand **More providers and accounts** at the bottom of the same list to configure other services. Saving an account moves it to the main list. Disabled accounts remain editable. Removing a link can leave a local credential available for setup.
+Starting in 1.5, DSH, macOS and Windows check supported environment variables for eight online providers at launch. DSH also checks supported logins, credentials and credential references in the active model configuration. Each newly discovered provider gets one enabled account. Existing providers keep their aliases, regions, credentials and switches, even when disabled or configured for another region. Removing a link prevents automatic relinking on restart.
 
-OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` and `VERCEL_AI_GATEWAY_API_KEY`. Confirm a suggested key before use. Local files can suggest Codex or Claude Code without enabling snapshot reads.
+Discovery checks for credentials locally. Usage refreshes query the provider. Expand **More providers and accounts** below the list to link additional accounts.
+
+OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` and `VERCEL_AI_GATEWAY_API_KEY`. Local files can suggest Codex or Claude Code without enabling snapshot reads.
 
 | App | Where to configure |
 |---|---|
@@ -68,7 +70,7 @@ Requests go to the chosen region. Replace the key if the current one is not vali
 
 ## DSH environment compatibility
 
-Version 1.0 environment settings prefill the editor. After you edit and save this section, the saved list and switches take precedence, even if the list is empty.
+Startup also checks version 1.0 environment variables. Standard credentials take priority. Add other accounts manually in Settings. Saved snapshot switches are preserved.
 
 Set these in the environment of the DSH process and restart. Keep real keys out of shell history and Git.
 

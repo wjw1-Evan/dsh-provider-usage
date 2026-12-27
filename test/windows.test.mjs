@@ -216,10 +216,34 @@ test("Windows default accounts route edited regions to the chosen host and label
 	assert.throws(() => panelConfig(env, { KIMI_API_KEY: { ...automatic.KIMI_API_KEY, vendor: "GLM_CN" } }));
 });
 
-test("Windows credential migration rolls back failed writes, metadata and source deletion", t => {
+test("Windows credentials roll back failed migrations and import missing providers once at startup", t => {
 	const shell = process.platform === "win32" ? "powershell.exe" : "pwsh";
 	const script = fileURLToPath(new URL("./windows-credentials.ps1", import.meta.url));
 	const child = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", script], { encoding: "utf8", timeout: 30000 });
 	if (child.error?.code === "ENOENT" && process.platform !== "win32") return t.skip("Requires PowerShell");
 	assert.equal(child.status, 0, child.stderr || child.error?.message);
+});
+
+test("Windows imported gateway accounts use their own keys and removed providers stay in setup", async () => {
+	const extra = {
+		profiles: {
+			OPENROUTER_API_KEY: { vendor: "OPENROUTER", automatic: false, alias: "WORK" },
+			AI_GATEWAY_API_KEY: { vendor: "VERCEL", automatic: false, alias: "" }
+		},
+		legacy: { OPENROUTER_API_KEY: "synthetic-router", AI_GATEWAY_API_KEY: "synthetic-gateway" }
+	};
+	const requests = new Map();
+	const rows = await windowsExtraUsage(extra, { fetchImpl: async (url, init) => {
+		requests.set(new URL(url).hostname, init.headers.Authorization);
+		return Response.json({ balance: 3, data: { total_credits: 10, total_usage: 1 } });
+	} });
+	assert.equal(requests.get("openrouter.ai"), "Bearer synthetic-router");
+	assert.equal(requests.get("ai-gateway.vercel.sh"), "Bearer synthetic-gateway");
+	assert.deepEqual(rows.map(row => row.id), ["openrouter:WORK", "vercel"]);
+	assert.doesNotMatch(displayLines({ providers: rows }), /synthetic/);
+	const { providers, more } = await providerGroups({ removed: ["OPENROUTER"] }, extra.legacy);
+	assert.ok(more.some(row => row.vendor === "OPENROUTER"));
+	assert.ok(providers.some(row => row.vendor === "VERCEL"));
+	extra.profiles.OPENROUTER_API_KEY.vendor = "VERCEL";
+	await assert.rejects(windowsExtraUsage(extra), /Invalid default provider/);
 });

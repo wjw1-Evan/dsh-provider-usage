@@ -21,6 +21,11 @@ function isRecord(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+export function environmentCredential(env, ref) {
+	const value = typeof env?.[ref] === "string" ? env[ref].trim() : "";
+	return value.length <= 16384 && !/[\x00-\x1f\x7f]/.test(value) ? value : "";
+}
+
 /**
  * Build the resolver passed to the provider adapters.
  *
@@ -31,37 +36,28 @@ function isRecord(value) {
 export function createCredentialResolver({ env = process.env, overrides = {} } = {}) {
 	const safeOverrides = isRecord(overrides) ? overrides : {};
 
-	const lookup = (ref) => {
-		if (!isCredentialRefName(ref)) return null;
-		if (Object.prototype.hasOwnProperty.call(safeOverrides, ref)) {
+	// A newly exported, higher-ranked variable must never take precedence
+	// over a saved key under a different documented name for the same vendor.
+	const find = refs => {
+		const valid = Array.isArray(refs) ? refs.filter(isCredentialRefName) : [];
+		for (const ref of valid) {
+			if (!Object.hasOwn(safeOverrides, ref)) continue;
 			const value = safeOverrides[ref];
 			if (typeof value === "string" && value !== "") return { ref, value, source: "override" };
 		}
-		const fromEnv = env?.[ref];
-		if (typeof fromEnv === "string" && fromEnv !== "") return { ref, value: fromEnv, source: "env" };
-		return null;
-	};
-
-	/**
-	 * @param {string[]} refs
-	 * @returns {Promise<{ ref: string, value: string, source: string } | null>}
-	 */
-	const resolve = async (refs) => {
-		for (const ref of Array.isArray(refs) ? refs : []) {
-			const hit = lookup(ref);
-			if (hit !== null) return hit;
+		for (const ref of valid) {
+			const value = environmentCredential(env, ref);
+			if (value) return { ref, value, source: "env" };
 		}
 		return null;
 	};
+	const resolve = async refs => find(refs);
 
 	/** Report presence without exposing the value. */
 	resolve.describe = (refs) => {
-		for (const ref of Array.isArray(refs) ? refs : []) {
-			const hit = lookup(ref);
-			if (hit !== null) return { configured: true, ref: hit.ref, source: hit.source };
-		}
+		const hit = find(refs);
+		if (hit) return { configured: true, ref: hit.ref, source: hit.source };
 		return { configured: false, ref: null, source: null };
 	};
-
 	return resolve;
 }

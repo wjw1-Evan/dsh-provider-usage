@@ -40,12 +40,12 @@ import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:f
 import { homedir } from "node:os";
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { desktopAccounts, applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
+import { isVaultRef, desktopAccounts, applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
 import { createDesktopVault, KeychainAccessError } from "./lib/keychain.mjs";
-import { detectLocalAccounts, EXTRA_KEY_REFS } from "../lib/providers/accounts.js";
+import { accountFamily as providerId, environmentExtras, detectLocalAccounts, EXTRA_KEY_REFS } from "../lib/providers/accounts.js";
 import { readCommandCodeAuthFile } from "../lib/providers/command-code.js";
 import { readOpencodeAuthJson, readOpencodeDbCredential, resolveOpencodeDbFile } from "../lib/opencode-console/store.js";
-import { createCredentialResolver } from "./lib/credentials.mjs";
+import { createCredentialResolver, environmentCredential } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
 import { createUpdateService } from "./lib/update.mjs";
 import { disableLaunchAgent, enableLaunchAgent, launchAgentStatus } from "./lib/launch-agent.mjs";
@@ -304,7 +304,7 @@ export function createDesktopServer(options = {}) {
 	 * one that answers, in the same order its reader tries them.
 	 * @param {ReturnType<typeof load>["config"]} config
 	 */
-	function credentialStatuses(config) {
+	function credentialStatuses(config, hidden = new Set()) {
 		const resolver = createCredentialResolver({ env, overrides: config.credentials });
 		/** @type {Record<string, { ref: string, configured: boolean, source: string | null }>} */
 		const credentials = {};
@@ -318,6 +318,16 @@ export function createDesktopServer(options = {}) {
 				? uniqueStrings([...preferred, ...(CREDENTIAL_FALLBACK_REFS[provider] ?? [])]).filter(isCredentialRefName)
 				: [];
 			const described = refs.length > 0 ? resolver.describe(refs) : { configured: false, ref: null, source: null };
+			// A newly exported primary key must not create another active
+			// account for a vendor the user already manages via named rows.
+			const preference = config.environmentAccounts[provider];
+			const named = config.extraAccounts.accounts.some(row => providerId(row.vendor) === provider);
+			if (described.source === "env" && (preference === false ||
+				(named && !preference && !config.accountAliases[provider]))) {
+				hidden.add(provider);
+				credentials[provider] = { ref: configured, configured: false, source: null };
+				continue;
+			}
 			credentials[provider] = {
 				// The name that answers, or the configured one when none does.
 				ref: described.configured === true ? described.ref : (valid ? configured : ""),
@@ -330,13 +340,64 @@ export function createDesktopServer(options = {}) {
 
 	// Resolve only the documented key names for the selected vendor. Never
 	// accept a browser-provided variable or return its value to the web view.
-	function localKey(vendor) {
-		if (!Object.hasOwn(EXTRA_KEY_REFS, vendor)) return "";
-		for (const name of EXTRA_KEY_REFS[vendor]) {
-			const value = env[name]?.trim();
-			if (value && value.length <= MAX_CREDENTIAL_LENGTH && !/[\x00-\x1f\x7f]/.test(value)) return value;
+	function environmentKey(ref) {
+		return environmentCredential(env, ref);
+	}
+
+	function localRef(vendor) {
+		return Object.hasOwn(EXTRA_KEY_REFS, vendor) ? EXTRA_KEY_REFS[vendor].find(environmentKey) : undefined;
+	}
+
+	function usageConfig() {
+		const config = load().config;
+		const hidden = new Set();
+		credentialStatuses(config, hidden);
+		for (const id of hidden) config[ACCOUNT_OPTIONS[id][0]] = false;
+		return config;
+	}
+
+	// Standard primary variables are already live through the built-in
+	// adapters. Link only additional references, never copy a secret or
+	// accept snapshot switches from the environment.
+	function linkEnvironmentAccounts() {
+		const candidates = Object.keys(EXTRA_KEY_REFS).flatMap(vendor => {
+			const ref = localRef(vendor);
+			return ref ? [{ vendor, ref, alias: "", enabled: true }] : [];
+		});
+		candidates.push(...environmentExtras(env).accounts);
+		if (!candidates.length) return;
+		const disk = loadDesktopConfig({ home, env });
+		if (disk.error || disk.warnings.length) return;
+		const original = disk.exists ? readFileSync(disk.file, "utf8") : null;
+		const { config } = disk;
+		const extra = config.extraAccounts;
+		const occupied = new Set(extra.accounts.map(row => providerId(row.vendor)));
+		const before = extra.accounts.length;
+		let statuses;
+		for (const row of candidates) {
+			if (extra.accounts.length >= 16) break;
+			const id = providerId(row.vendor);
+			if (occupied.has(id) || config.environmentAccounts[id] === false || isVaultRef(row.ref) || !environmentKey(row.ref)) continue;
+			if (Object.hasOwn(ACCOUNT_OPTIONS, id)) {
+				const [flag] = ACCOUNT_OPTIONS[id];
+				if (!config[flag] || config.accountAliases[id]) continue;
+				if (id === "command-code" && readCommandCodeAuthFile(config.commandCodeAuthFile ||
+					resolve(home ?? homedir(), ".commandcode/auth.json"))?.key?.trim()) continue;
+				statuses ??= credentialStatuses(load().config);
+				if (statuses[id].configured) continue;
+			}
+			extra.accounts.push(row);
+			occupied.add(id);
 		}
-		return "";
+		if (before === extra.accounts.length) return;
+		// Preserve unrelated and future settings verbatim in the document.
+		// Never serialize the hydrated Keychain configuration.
+		// Unlocking Keychain may have taken time. Do not overwrite a newer edit.
+		if (original === null ? existsSync(disk.file) : readFileSync(disk.file, "utf8") !== original) return;
+		const raw = original === null ? {} : JSON.parse(original);
+		if (!isRecord(raw)) return;
+		raw.extraAccounts = desktopAccounts(extra);
+		writePrivateFileSync(disk.file, JSON.stringify(raw, null, 2) + "\n");
 	}
 
 	async function discoverLocal() {
@@ -354,13 +415,14 @@ export function createDesktopServer(options = {}) {
 			codex: snapshots.codex === true, claude: snapshots.claude === true,
 			commandCode: Boolean(readCommandCodeAuthFile(command)?.key?.trim()),
 			opencode: Boolean(consoleLogin),
-			vendors: Object.keys(EXTRA_KEY_REFS).filter(vendor => localKey(vendor))
+			vendors: Object.keys(EXTRA_KEY_REFS).filter(vendor => localRef(vendor) && config.environmentAccounts[providerId(vendor)] !== false)
 		};
 	}
 
 	const collector = options.collector ?? createUsageCollector({
 		env,
-		getConfig: () => load().config,
+		getConfig: usageConfig,
+		environmentKey,
 		readers: options.readers,
 		fetchImpl: options.fetchImpl,
 		now: options.now,
@@ -665,13 +727,15 @@ export function createDesktopServer(options = {}) {
 			if (!isRecord(edit)) return invalid();
 			if (edit.action === "import") {
 				if (typeof edit.vendor !== "string") return invalid();
-				const value = localKey(edit.vendor);
+				const ref = localRef(edit.vendor);
+				const value = ref && environmentKey(ref);
 				if (!value) return invalid();
 				edit = { action: "add", vendor: edit.vendor, alias: "", enabled: true, value };
 			}
 			const disk = loadDesktopConfig({ home, env });
 			if (disk.error) return sendJson(response, 409, { error: "repair-settings" });
 			const extra = disk.config.extraAccounts;
+			const environmentAccounts = { ...disk.config.environmentAccounts };
 			let writeKey;
 			if (edit.action === "snapshots") {
 				if (typeof edit.codex !== "boolean" || typeof edit.claude !== "boolean") return invalid();
@@ -683,7 +747,9 @@ export function createDesktopServer(options = {}) {
 				if (edit.action === "delete") {
 					if (!existing) return invalid();
 					extra.accounts.splice(index, 1);
-					writeKey = { ref: existing.ref, value: "" };
+					const id = providerId(existing.vendor);
+					if (environmentAccounts[id] !== true) environmentAccounts[id] = false;
+					if (isVaultRef(existing.ref)) writeKey = { ref: existing.ref, value: "" };
 				} else {
 					const add = edit.action === "add";
 					if (add ? edit.ref !== undefined : edit.action !== "edit" || !existing || vendorFamily(existing.vendor) !== vendorFamily(edit.vendor)) return invalid();
@@ -692,11 +758,13 @@ export function createDesktopServer(options = {}) {
 					const value = edit.value.trim();
 					if (add && !value) return invalid();
 					const moving = existing && existing.vendor !== edit.vendor;
-					const primary = vendorFamily(edit.vendor).toLowerCase().replaceAll("_", "-");
+					const primary = providerId(edit.vendor);
+					const status = Object.hasOwn(ACCOUNT_OPTIONS, primary) && credentialStatuses(load().config)[primary];
+					if (status?.source === "env") environmentAccounts[primary] = true;
 					if (Object.hasOwn(ACCOUNT_OPTIONS, primary) && primaryVendor(primary, disk.config) === edit.vendor
-						&& (disk.config.accountAliases[primary] || "") === edit.alias && credentialStatuses(load().config)[primary].configured
+						&& (disk.config.accountAliases[primary] || "") === edit.alias && status.configured
 						&& (add || moving || existing.alias !== edit.alias)) return invalid();
-					const ref = existing?.ref ?? "DSH_QUOTA_" + edit.vendor + "_KEY_" + randomBytes(16).toString("hex").toUpperCase();
+					const ref = existing && (!value || isVaultRef(existing.ref)) ? existing.ref : "DSH_QUOTA_" + edit.vendor + "_KEY_" + randomBytes(16).toString("hex").toUpperCase();
 					const row = { vendor: edit.vendor, alias: edit.alias, enabled: edit.enabled, ref };
 					if (add) extra.accounts.push(row);
 					else extra.accounts[index] = row;
@@ -709,8 +777,8 @@ export function createDesktopServer(options = {}) {
 			try {
 				// Keychain verification and metadata persistence share one rollback
 				// boundary. The generic settings endpoint cannot change references.
-				if (writeKey) saveCredential(writeKey.ref, writeKey.value, next);
-				else saveDesktopConfig({ ...disk.config, extraAccounts: next }, { home, env });
+				if (writeKey) saveCredential(writeKey.ref, writeKey.value, next, { environmentAccounts });
+				else saveDesktopConfig({ ...disk.config, environmentAccounts, extraAccounts: next }, { home, env });
 				sendJson(response, 200, { extraAccounts: next });
 			} catch {
 				sendJson(response, 500, { error: "cannot-save-account" });
@@ -765,6 +833,9 @@ export function createDesktopServer(options = {}) {
 				if (edit.action === "delete" && (value || !["override", "keychain"].includes(status.source))) return invalid();
 				const accountAliases = { ...current.accountAliases, [provider]: edit.action === "delete" ? "" : edit.alias };
 				patch = { accountAliases, [flag]: edit.enabled };
+				if (edit.action === "delete" || status.source === "env") {
+					patch.environmentAccounts = { ...current.environmentAccounts, [provider]: edit.action !== "delete" };
+				}
 				const before = primaryVendor(provider, current);
 				if (edit.vendor !== undefined && vendorFamily(edit.vendor) !== vendorFamily(before)) return invalid();
 				if (edit.region !== undefined && (!regionKey || !["CN", "INTL"].includes(edit.region))) return invalid();
@@ -984,6 +1055,8 @@ export function createDesktopServer(options = {}) {
 				const address = server?.address();
 				listenerPort = address !== null && typeof address === "object" ? address.port : null;
 				writeServerState(listenerPort);
+				try { linkEnvironmentAccounts(); }
+				catch { note("Could not link environment accounts. Existing settings have been kept."); }
 				// The panel stops polling when it is closed; the reset-card
 				// schedule runs for as long as the server does.
 				autoRedeem.start?.();

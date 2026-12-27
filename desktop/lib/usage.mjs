@@ -26,7 +26,7 @@ import { PROVIDER_READ_TIMEOUT_MS, carryBalance, carryOpencodeUsage, errorResult
 import { readExtraUsage } from "../../lib/providers/extra-usage.js";
 import { createHash } from "node:crypto";
 import { createCredentialResolver } from "./credentials.mjs";
-import { normalizeDesktopConfig } from "./config.mjs";
+import { isVaultRef, normalizeDesktopConfig } from "./config.mjs";
 import {
 	DEEPSEEK_KNOWN_REFS,
 	DEFAULT_OPENCODE_API_KEY_ENV,
@@ -271,6 +271,7 @@ function isEnabled(id, config) {
  *   getConfig?: () => any,
  *   createResolver?: (config: any) => CredentialResolver,
  *   resolveCredential?: CredentialResolver,
+ *   environmentKey?: (ref: string) => string,
  *   fetchImpl?: typeof fetch,
  *   now?: () => number,
  *   readers?: Record<string, (input: { config: any, resolveCredential: CredentialResolver, fetchImpl?: typeof fetch }) => Promise<any>>,
@@ -306,13 +307,16 @@ export function createUsageCollector(options = {}) {
 			extraCache = undefined;
 			return Promise.resolve([]);
 		}
-		const key = JSON.stringify(extra) + credentialsSignature(config.credentials, refs);
+		const keys = Object.fromEntries(refs.map(ref => [
+			ref, isVaultRef(ref) ? config.credentials[ref] : options.environmentKey?.(ref)
+		]));
+		const key = JSON.stringify(extra) + credentialsSignature(keys, refs);
 		const ttl = extra.codex || extra.claude ? Math.min(config.cacheMs, 30000) : config.cacheMs;
 		if (extraCache?.key === key && (extraCache.pending || (!force && now() - extraCache.at < ttl))) {
 			return extraCache.promise;
 		}
 		const entry = { key, pending: true, at: 0, promise: undefined };
-		entry.promise = readExtraUsage(extra, async ref => config.credentials[ref] ?? null, {
+		entry.promise = readExtraUsage(extra, async ref => keys[ref] ?? null, {
 			env: options.env, fetchImpl
 		}).then(rows => {
 			entry.at = now();

@@ -42,7 +42,7 @@ export async function providerGroups(input, env = process.env) {
 	for (const family of new Set(ACCOUNT_VENDORS.map(familyOf))) {
 		const vendors = ACCOUNT_VENDORS.filter(vendor => familyOf(vendor) === family);
 		const rows = accounts.filter(row => vendors.includes(row.vendor));
-		const hint = vendors.find(vendor => detected.has(vendor));
+		const hint = input.removed?.includes(family) ? undefined : vendors.find(vendor => detected.has(vendor));
 		const vendor = rows[0]?.vendor ?? hint ?? vendors[0];
 		const state = rows.length ? (rows.some(row => row.enabled) ? "saved" : "off") : hint ? "detected" : "setup";
 		groups[state === "setup" ? "more" : "providers"].push({

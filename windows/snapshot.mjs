@@ -64,7 +64,24 @@ export async function windowsExtraUsage(extra = {}, options) {
 		const expected = "DSH_QUOTA_" + vendor + "_KEY" + (alias ? "_" + alias : "");
 		if (ref !== expected) throw new Error("Account reference mismatch");
 	}
-	return readExtraUsage(settings, async ref => Object.hasOwn(credentials, ref) ? credentials[ref] : null, options);
+	// OpenRouter and Vercel have no primary desktop reader. Keep these
+	// defaults separate from the user's 16 named-account slots.
+	const defaults = [];
+	const values = new Map();
+	for (const [vendor, ref] of [["OPENROUTER", "OPENROUTER_API_KEY"], ["VERCEL", "AI_GATEWAY_API_KEY"]]) {
+		const profile = extra.profiles?.[ref];
+		if (!profile) continue;
+		if (profile.vendor !== vendor || profile.automatic !== false) throw new Error("Invalid default provider");
+		const { alias } = profile;
+		if (settings.accounts.some(row => row.vendor === vendor && row.alias === alias)) throw new Error("Duplicate account");
+		defaults.push({ vendor, alias, ref, enabled: true });
+		values.set(ref, extra.legacy?.[ref]);
+	}
+	const [primary, named] = await Promise.all([
+		defaults.length ? readExtraUsage({ codex: false, claude: false, accounts: defaults }, async ref => values.get(ref), options) : [],
+		readExtraUsage(settings, async ref => Object.hasOwn(credentials, ref) ? credentials[ref] : null, options)
+	]);
+	return [...primary, ...named];
 }
 
 const labels = { rolling: "5 小时", "five-hour": "5 小时", weekly: "每周", monthly: "每月", other: "其他" };

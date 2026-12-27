@@ -85,6 +85,7 @@ public sealed class DshNamedAccount {
     // target so upgrades never move, overwrite or silently drop a credential.
     public string LegacyReference { get; private set; }
     public bool FromEnvironment { get; private set; }
+    public string EnvironmentReference { get; private set; }
     public bool AutomaticRegion { get; private set; }
     public bool SupportsAutomaticRegion {
         get { return LegacyReference == "KIMI_API_KEY" || LegacyReference == "MINIMAX_API_KEY"; }
@@ -92,7 +93,8 @@ public sealed class DshNamedAccount {
     public string Family {
         get { return System.Text.RegularExpressions.Regex.Replace(Vendor, @"_(CN|INTL)$", ""); }
     }
-    internal DshNamedAccount Bind(string reference, bool fromEnvironment, bool automatic) {
+    internal DshNamedAccount Bind(string reference, bool fromEnvironment, bool automatic, string source) {
+        EnvironmentReference = source;
         LegacyReference = reference;
         FromEnvironment = fromEnvironment;
         if (automatic && (!SupportsAutomaticRegion || !Vendor.EndsWith("_INTL")))
@@ -118,40 +120,111 @@ public sealed class DshAccountSettings {
     private readonly string prefix;
     private readonly System.Collections.Generic.List<DshNamedAccount> rows =
         new System.Collections.Generic.List<DshNamedAccount>();
+    private readonly System.Collections.Generic.List<string> removed = new System.Collections.Generic.List<string>();
+    public string[] Removed { get { return removed.ToArray(); } }
     public DshNamedAccount[] Accounts { get { return rows.ToArray(); } }
     public bool CanAdd { get { return rows.FindAll(row => row.LegacyReference == null).Count < 16; } }
-    private static readonly string[,] PreviousSlots = {
+    private static readonly string[,] DefaultSlots = {
         { "DEEPSEEK", "DEEPSEEK_API_KEY" }, { "OPENCODE_GO", "OPENCODE_GO_API_KEY" },
         { "COMMAND_CODE", "COMMANDCODE_API_KEY" }, { "GLM_INTL", "ZAI_API_KEY" },
-        { "KIMI_INTL", "KIMI_API_KEY" }, { "MINIMAX_INTL", "MINIMAX_API_KEY" }
+        { "KIMI_INTL", "KIMI_API_KEY" }, { "MINIMAX_INTL", "MINIMAX_API_KEY" },
+        { "OPENROUTER", "OPENROUTER_API_KEY" }, { "VERCEL", "AI_GATEWAY_API_KEY" }
     };
+    // These are quota API credentials only. Console tokens, login files and
+    // snapshot switches do not grant permission to query an online provider.
+    private static readonly string[,] AlternateKeys = {
+        { "OPENCODE_GO", "OPENCODE_API_KEY" },
+        { "GLM_CN", "ZAI_CODING_CN_API_KEY" }, { "GLM_CN", "ZHIPU_API_KEY" },
+        { "GLM_CN", "BIGMODEL_API_KEY" }, { "GLM_CN", "GLM_API_KEY" },
+        { "MINIMAX_CN", "MINIMAX_CN_API_KEY" }, { "MINIMAX_INTL", "MINIMAX_API_TOKEN" },
+        { "VERCEL", "VERCEL_AI_GATEWAY_API_KEY" }
+    };
+
+    // Validate saved references on every load. A corrupted mapping must
+    // never redirect a key to another provider or read an unrelated variable.
+    private static DshNamedAccount SourceAccount(string source, bool enabled) {
+        foreach (string[,] table in new[] { DefaultSlots, AlternateKeys }) {
+            for (int i = 0; i < table.GetLength(0); i++)
+                if (table[i, 1] == source) return new DshNamedAccount(table[i, 0], "", enabled);
+        }
+        var match = System.Text.RegularExpressions.Regex.Match(source,
+            @"\ADSH_QUOTA_([A-Z_]+?)_KEY(?:_([A-Z0-9][A-Z0-9_]{0,31}))?\z");
+        if (!match.Success || Array.IndexOf(DshNamedAccount.Vendors, match.Groups[1].Value) < 0) return null;
+        return new DshNamedAccount(match.Groups[1].Value, match.Groups[2].Value, enabled);
+    }
+
+    private string Discover(string family, string canonical, string[] variables) {
+        if (!String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + canonical))) return canonical;
+        for (int i = 0; i < AlternateKeys.GetLength(0); i++) {
+            string key = AlternateKeys[i, 1];
+            if (SourceAccount(key, true).Family == family && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + key))) return key;
+        }
+        foreach (string key in variables) {
+            var candidate = SourceAccount(key, true);
+            if (candidate != null && candidate.Family == family && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + key))) return key;
+        }
+        return null;
+    }
+
+    private string[] QuotaVariables() {
+        var names = new System.Collections.Generic.List<string>();
+        foreach (string name in Environment.GetEnvironmentVariables().Keys) {
+            if (name.StartsWith(prefix + "DSH_QUOTA_", StringComparison.Ordinal))
+                names.Add(name.Substring(prefix.Length));
+        }
+        names.Sort(StringComparer.Ordinal);
+        return names.ToArray();
+    }
+
+    private static string SlotFor(string family) {
+        for (int i = 0; i < DefaultSlots.GetLength(0); i++) {
+            if (SourceAccount(DefaultSlots[i, 1], true).Family == family) return DefaultSlots[i, 1];
+        }
+        throw new ArgumentException("Unknown provider");
+    }
     public bool Codex { get; set; }
     public bool Claude { get; set; }
 
-    public DshAccountSettings(string scope) {
+    public DshAccountSettings(string scope) : this(scope, false) {}
+
+    public DshAccountSettings(string scope, bool startup) {
         // A random scope isolates smoke-test data from all real settings.
         if (scope != "" && !System.Text.RegularExpressions.Regex.IsMatch(scope, @"\ATest-[0-9a-f-]{36}/\z"))
             throw new ArgumentException("Invalid test scope");
         prefix = scope;
         string data = DshCredentialStore.Read(prefix + "AccountsV1");
         if (data != null) LoadAccounts(data);
-        for (int i = 0; i < PreviousSlots.GetLength(0); i++) {
-            string reference = PreviousSlots[i, 1];
-            bool hasKey = !String.IsNullOrWhiteSpace(DshCredentialStore.Read(prefix + reference));
-            bool hasEnv = !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + reference));
-            if (!hasKey && !hasEnv) continue;
-            bool enabled = DshCredentialStore.Read(prefix + reference + "/Disabled") == null;
-            DshNamedAccount original = new DshNamedAccount(PreviousSlots[i, 0], "", enabled).Bind(reference, !hasKey, false);
-            string profile = DshCredentialStore.Read(prefix + reference + "/Profile");
+        string[] variables = startup ? QuotaVariables() : null;
+        for (int i = 0; i < DefaultSlots.GetLength(0); i++) {
+            string reference = DefaultSlots[i, 1];
+            string slot = prefix + reference;
+            string family = SourceAccount(reference, true).Family;
+            bool hasKey = !String.IsNullOrWhiteSpace(DshCredentialStore.Read(slot));
+            bool enabled = DshCredentialStore.Read(slot + "/Disabled") == null;
+            string profile = DshCredentialStore.Read(slot + "/Profile");
+            string source = DshCredentialStore.Read(slot + "/Source");
+            if (source == "-") { removed.Add(family); continue; }
+            if (source == null && !hasKey && profile == null && enabled) {
+                if (!startup || rows.Exists(a => a.Family == family)) continue;
+                source = Discover(family, reference, variables);
+                if (source == null) continue;
+                DshCredentialStore.Save(slot + "/Source", source);
+            }
+            // Versions before startup import used the canonical variable
+            // directly. Keep saved overrides, profile edits and disable flags.
+            source = source ?? reference;
+            DshNamedAccount original = SourceAccount(source, enabled);
+            if (original == null || original.Family != family) throw new FormatException("Invalid environment source");
             if (profile == null) {
-                rows.Add(original.Bind(reference, !hasKey, original.SupportsAutomaticRegion));
+                bool auto = source == "KIMI_API_KEY" || source == "MINIMAX_API_KEY";
+                rows.Add(original.Bind(reference, !hasKey, auto, source));
                 continue;
             }
             string[] parts = profile.Split(':');
             if (parts.Length != 3 || (parts[2] != "0" && parts[2] != "1")) throw new FormatException("Invalid profile");
             DshNamedAccount row = new DshNamedAccount(parts[0], parts[1], enabled);
-            if (row.Family != original.Family) throw new FormatException("Provider mismatch");
-            rows.Add(row.Bind(reference, !hasKey, parts[2] == "1"));
+            if (row.Family != family) throw new FormatException("Provider mismatch");
+            rows.Add(row.Bind(reference, !hasKey, parts[2] == "1", source));
         }
     }
 
@@ -212,7 +285,7 @@ public sealed class DshAccountSettings {
         if (current != null && current.Family != account.Family) throw new ArgumentException("Cannot transfer a credential");
         bool replace = !String.IsNullOrWhiteSpace(key);
         if (current != null && current.LegacyReference != null)
-            account.Bind(current.Reference, current.FromEnvironment && !replace, automatic);
+            account.Bind(current.Reference, current.FromEnvironment && !replace, automatic, current.EnvironmentReference);
         else if (automatic) throw new ArgumentException("Invalid region");
         // Preserve pre-existing overlapping blank defaults on older installs.
         bool changed = current == null || current.Vendor != vendor || current.Alias != alias || current.AutomaticRegion != automatic;
@@ -249,25 +322,27 @@ public sealed class DshAccountSettings {
     public string ReadKey(int index) {
         DshNamedAccount row = rows[index];
         if (!row.Enabled) return null;
-        return row.FromEnvironment ? Environment.GetEnvironmentVariable(prefix + row.Reference) : DshCredentialStore.Read(prefix + row.Reference);
+        return row.FromEnvironment ? Environment.GetEnvironmentVariable(prefix + row.EnvironmentReference) : DshCredentialStore.Read(prefix + row.Reference);
     }
 
     public void DeleteAccount(int index) {
         DshNamedAccount row = rows[index];
-        if (row.FromEnvironment) throw new ArgumentException("Cannot delete the source variable");
         string target = prefix + row.Reference;
         var next = new System.Collections.Generic.List<DshNamedAccount>(rows);
         next.RemoveAt(index);
         Changes changes = new Changes();
         try {
             if (row.LegacyReference == null) changes.Set(prefix + "AccountsV1", Serialize(next));
-            else if (!String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(target))) {
-                next.Insert(index, new DshNamedAccount(row.Vendor, row.Alias, row.Enabled).Bind(row.Reference, true, row.AutomaticRegion));
+            else if (!row.FromEnvironment && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + row.EnvironmentReference))) {
+                next.Insert(index, new DshNamedAccount(row.Vendor, row.Alias, row.Enabled).Bind(row.Reference, true, row.AutomaticRegion, row.EnvironmentReference));
             } else {
                 changes.Set(target + "/Disabled", null);
                 changes.Set(target + "/Profile", null);
             }
-            changes.Set(target, null);
+            bool suppress = !next.Exists(a => a.Family == row.Family && a.LegacyReference != null);
+            if (suppress) changes.Set(prefix + SlotFor(row.Family) + "/Source", "-");
+            if (!row.FromEnvironment) changes.Set(target, null);
+            if (suppress && !removed.Contains(row.Family)) removed.Add(row.Family);
         } catch { changes.Rollback(); throw; }
         rows.Clear();
         rows.AddRange(next);

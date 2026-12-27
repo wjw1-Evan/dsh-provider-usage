@@ -44,9 +44,11 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 ## 设置服务商与多账号
 
-从 1.3 起，八家在线服务商共用多账号管理入口。设置会优先显示本机检测到的登录、API Key 和已保存的账号。在同一列表底部展开「更多服务商和账号」，即可配置其他服务。保存后自动移入主列表。停用的已保存账号仍可编辑。删除后如果本机仍有对应密钥或登录，可能继续显示为检测结果。
+从 1.5 起，DSH、macOS 和 Windows 启动时会检查八家在线服务商支持的环境变量。DSH 还会检查宿主登录、凭据和当前模型配置的凭据引用。发现新服务商时自动添加并启用一个账号。已有同一服务商的账号（包括停用账号或其他地区账号）时，保留原来的别名、地区、凭据和开关。手动移除的关联不会在重启时自动恢复。
 
-OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_API_KEY` 和 `VERCEL_AI_GATEWAY_API_KEY`。检测到的密钥需确认后才关联。Codex 和 Claude Code 的本地文件只提示可能有账号，读取快照要单独开启。
+启动检测只判断凭据是否存在。刷新额度时才向对应服务商发起查询。要添加更多账号，展开列表底部的「更多服务商和账号」。
+
+OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_API_KEY` 和 `VERCEL_AI_GATEWAY_API_KEY`。Codex 和 Claude Code 的本地文件只提示可能有账号，读取快照要单独开启。
 
 | 使用入口 | 操作 |
 |---|---|
@@ -66,7 +68,7 @@ OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_AP
 
 ## DSH 环境变量兼容方式
 
-1.0 的环境变量会自动填入设置。首次修改并保存扩展账号区域后，以保存的列表和快照开关为准，删除的账号不会因环境变量仍在而重新出现。
+启动时也会检查 1.0 的扩展变量。一个服务商有多个变量时，优先使用标准凭据，其他账号可在设置中手动添加。已保存的快照开关保持不变。
 
 如需沿用环境配置，可在启动 DSH 的进程环境中设置以下变量并重启。请勿把真实密钥写入命令历史或代码库。
 

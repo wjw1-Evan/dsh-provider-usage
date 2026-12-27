@@ -288,7 +288,7 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
             else { $vendorList.SelectedIndex = [Array]::IndexOf($regions, $item.Vendor) }
             $aliasBox.Text = $item.Alias
             $active.Checked = $item.Enabled
-            $remove.Enabled = !$item.FromEnvironment
+            $remove.Enabled = $true
             if ($item.FromEnvironment) {
                 $note.Text = Localize '可直接修改地区和别名。密钥留空将继续读取环境变量，填入新密钥可覆盖它。' 'Edit the region or alias directly. Leave the key blank to use the environment variable, or enter an override.'
             } elseif ($item.LegacyReference) {
@@ -314,6 +314,9 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $save.Add_Click($saveAccount)
     $remove.Add_Click({
         $question = Localize '删除账号及其密钥？' 'Delete account and saved key?'
+        if ($rows[$indices[$selector.SelectedIndex]].FromEnvironment) {
+            $question = Localize '移除账号并停止自动添加此服务商？环境变量会保留。' 'Remove this account and stop auto-adding this provider? The environment variable will be kept.'
+        }
         if ([Windows.Forms.MessageBox]::Show($dialog, $question, $selector.Text, 'YesNo') -eq 'Yes') {
             $dialog.DialogResult = 'No'
         }
@@ -359,7 +362,7 @@ function Get-ProviderGroups([DshAccountSettings]$Settings) {
         $accounts += @{ vendor=$row.Vendor; enabled=$row.Enabled }
     }
     $payload = ConvertTo-Json -Compress -Depth 4 -InputObject @{
-        smoke=[bool]$SmokeTest; accounts=$accounts
+        smoke=[bool]$SmokeTest; accounts=$accounts; removed=$Settings.Removed
         codex=$Settings.Codex; claude=$Settings.Claude
     }
     $info = New-Object Diagnostics.ProcessStartInfo
@@ -427,7 +430,7 @@ function Select-Provider([DshAccountSettings]$Settings) {
     $hint = New-Object Windows.Forms.Label
     $hint.Dock = 'Top'
     $hint.Height = 70
-    $hint.Text = Localize '服务商列表 · 选择服务商即可设置。本机检测仅检查登录文件或密钥是否存在，不会自动启用账号或快照。' 'Providers · Select a provider to configure it. Local detection does not enable accounts or snapshots.'
+    $hint.Text = Localize '启动时自动添加有环境密钥的新服务商，保留已有设置和移除记录。本地快照需手动开启。' 'New providers with environment keys are added at startup. Saved settings and removals are kept. Snapshots stay opt-in.'
     $links = New-Object Windows.Forms.FlowLayoutPanel
     $links.Dock = 'Fill'
     $links.FlowDirection = 'TopDown'
@@ -491,6 +494,7 @@ try {
         } finally { [DshCredentialStore]::Delete($id) }
         if ([DshCredentialStore]::Read($id)) { throw 'Credential cleanup failed' }
         $scope = $id + '/'
+        $importScope = 'Test-' + [guid]::NewGuid().ToString() + '/'
         $vendors = [DshNamedAccount]::Vendors
         try {
             $testSettings = [DshAccountSettings]::new($scope)
@@ -545,19 +549,38 @@ try {
 
             # A scoped, synthetic variable exercises environment edits without
             # reading, writing or replacing any real user variable.
-            [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', 'env-value')
-            $compat = [DshAccountSettings]::new($scope)
+            [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', 'ignored')
+            [Environment]::SetEnvironmentVariable($scope + 'OPENROUTER_API_KEY', 'ignored')
+            if (([DshAccountSettings]::new($scope, $true)).Accounts.Length -ne ($vendors.Count - 1)) { throw 'Existing account duplicated' }
+            [Environment]::SetEnvironmentVariable($importScope + 'KIMI_API_KEY', 'env-value')
+            [Environment]::SetEnvironmentVariable($importScope + 'DSH_QUOTA_OPENROUTER_KEY_WORK', 'env-router')
+            $compat = [DshAccountSettings]::new($importScope, $true)
+            $last = 0
+            if ($compat.Accounts.Length -ne 2 -or !$compat.Accounts[1].Enabled -or $compat.Accounts[1].Alias -ne 'WORK') { throw 'Environment import failed' }
+            if ((Read-AccountSettings $compat).legacy.OPENROUTER_API_KEY -cne 'env-router') { throw 'Imported key not routed' }
             $compat.SaveAccount($last, 'KIMI_INTL', 'ENV', $true, '', $false)
-            [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', 'rotated')
-            $compat = [DshAccountSettings]::new($scope)
-            if ($compat.Accounts[$last].AutomaticRegion -or $compat.ReadKey($last) -cne 'rotated' -or [DshCredentialStore]::Read($scope + 'KIMI_API_KEY')) { throw 'Environment binding lost' }
+            [Environment]::SetEnvironmentVariable($importScope + 'KIMI_API_KEY', 'rotated')
+            $compat = [DshAccountSettings]::new($importScope)
+            if ($compat.Accounts[$last].AutomaticRegion -or $compat.ReadKey($last) -cne 'rotated' -or [DshCredentialStore]::Read($importScope + 'KIMI_API_KEY')) { throw 'Environment binding lost' }
             $compat.SaveAccount($last, 'KIMI_CN', 'ENV', $true, 'override', $false)
             if ($compat.ReadKey($last) -cne 'override') { throw 'Environment override failed' }
             $compat.DeleteAccount($last)
             if ($compat.ReadKey($last) -cne 'rotated' -or $compat.Accounts[$last].Vendor -ne 'KIMI_CN') { throw 'Environment fallback lost' }
+            $compat.DeleteAccount($last)
+            $compat = [DshAccountSettings]::new($importScope, $true)
+            if ($compat.Accounts.Length -ne 1 -or $compat.Accounts[0].Vendor -ne 'OPENROUTER') { throw 'Removed account imported again' }
         } finally {
             foreach ($vendor in $vendors) { [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_' + $vendor + '_KEY_WORK') }
             [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', $null)
+            [Environment]::SetEnvironmentVariable($scope + 'OPENROUTER_API_KEY', $null)
+            [Environment]::SetEnvironmentVariable($importScope + 'KIMI_API_KEY', $null)
+            [Environment]::SetEnvironmentVariable($importScope + 'DSH_QUOTA_OPENROUTER_KEY_WORK', $null)
+            foreach ($target in @('KIMI_API_KEY','OPENROUTER_API_KEY','DEEPSEEK_API_KEY')) {
+                [DshCredentialStore]::Delete($scope + $target + '/Source')
+                [DshCredentialStore]::Delete($importScope + $target + '/Source')
+            }
+            [DshCredentialStore]::Delete($importScope + 'KIMI_API_KEY')
+            [DshCredentialStore]::Delete($importScope + 'KIMI_API_KEY/Profile')
             [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_DEEPSEEK_KEY_UPDATED')
             [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_KIMI_INTL_KEY_UPDATED')
             [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY/Profile')
@@ -570,6 +593,12 @@ try {
         Update-Panel
         if (!$body.Text.Contains((Localize '设置' 'Settings'))) { throw 'Unexpected first run screen' }
     } else {
+        # Only the startup path may enroll new providers. Refreshes, settings
+        # and smoke tests never import the user's environment.
+        try { [void][DshAccountSettings]::new('', $true) }
+        catch {
+            [void][Windows.Forms.MessageBox]::Show($form, (Localize '自动添加未完成，请检查 Windows 凭据管理器。' 'Could not finish adding providers. Check Windows Credential Manager.'))
+        }
         $timer.Add_Tick({ Update-Panel })
         $timer.Start()
         [Windows.Forms.Application]::Run($form)

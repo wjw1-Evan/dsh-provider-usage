@@ -102,6 +102,9 @@
 				syncAutoRedeemControls();
 			} else {
 				state.config.extraAccounts = result.extraAccounts;
+				if (body.action === "delete") {
+					discovered.vendors = (discovered.vendors || []).filter(vendor => vendor !== body.vendor);
+				}
 			}
 			alertBaselines.clear();
 			state.balances = {};
@@ -167,7 +170,11 @@
 		if (!state.config) return;
 		const extra = state.config.extraAccounts || { accounts: [] };
 		const primary = adapterAccounts();
-		const rows = [...primary, ...extra.accounts];
+		const rows = [...primary, ...extra.accounts.map(row => ({
+			...row,
+			source: credentialNoteText({ configured: true, ref: row.ref,
+				source: /_KEY_[0-9A-F]{32}$/.test(row.ref) ? "keychain" : "env" })
+		}))];
 		extraUI.list.replaceChildren(...rows.map(renderAccount));
 		document.getElementById("glm-reset-options").hidden = !primary.some(account => account.provider === "glm");
 		const snapshots = [], hiddenSnapshots = [];
@@ -180,7 +187,7 @@
 		const detected = document.getElementById("detected-accounts");
 		detected.replaceChildren();
 		for (const vendor of discovered.vendors || []) {
-			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor && !a.alias)) continue;
+			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor)) continue;
 			const row = el("div", "credential-controls extra-account");
 			const label = el("div", "switch-text");
 			label.appendChild(el("strong", "", ACCOUNT_TYPES[vendor]));

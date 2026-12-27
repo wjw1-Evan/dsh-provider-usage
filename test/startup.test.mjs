@@ -1,0 +1,128 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { callRoute, installWire, loadHost, makeCtx, makeSettings } from "./support/harness.mjs";
+
+function isolate(t) {
+	const home = process.env.DSH_PROFILE_DIR;
+	for (const [key, next] of Object.entries({
+		HOME: home, USERPROFILE: home, XDG_DATA_HOME: home,
+		OPENROUTER_API_KEY: null, AI_GATEWAY_API_KEY: null, VERCEL_AI_GATEWAY_API_KEY: null
+	})) {
+		const previous = process.env[key];
+		if (next === null) delete process.env[key];
+		else process.env[key] = next;
+		t.after(() => {
+			if (previous === undefined) delete process.env[key];
+			else process.env[key] = previous;
+		});
+	}
+}
+
+const host = await loadHost();
+
+function fixture({ config = { updateCheck: false }, credentialMap = {}, providers = {} } = {}) {
+	const settings = makeSettings({ value: config, revision: 3, onUpdate: patch => Object.assign(config, patch) });
+	const entries = [{ options: { id: "llm-pi-ai" }, fiber: { uid: 3, config: { providers } } }];
+	const open = () => {
+		const instance = makeCtx({ services: { settings }, entries, credentialMap, port: 1234 });
+		host.apply(instance.ctx, config);
+		return instance;
+	};
+	return { settings, open, config };
+}
+
+test("startup reads DSH models and credentials once, stores names only and handles restart", async t => {
+	isolate(t);
+	const wire = installWire({});
+	const { settings, open, config } = fixture({
+		credentialMap: {
+			KIMI_TEAM: "synthetic-kimi", DEEPSEEK_TEAM: "synthetic-ds", OPENROUTER_TEAM: "synthetic-or",
+			AI_GATEWAY_API_KEY: "synthetic-vc", VERCEL_AI_GATEWAY_API_KEY: "synthetic-second",
+			COMMANDCODE_TEST: "synthetic-command", MINIMAX_API_KEY: "   "
+		},
+		providers: {
+			"kimi-coding": { apiKeyEnv: "KIMI_TEAM" },
+			deepseek: { apiKeyEnv: "DEEPSEEK_TEAM" },
+			team: { baseURL: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_TEAM" },
+			commandcode: { baseURL: "https://example.org", apiKeyEnv: "COMMANDCODE_TEST" }
+		}
+	});
+	const first = open();
+	t.after(first.disposeAll);
+	await delay(450);
+	assert.equal(settings.updates.length, 1);
+	assert.equal(settings.updates[0].expectedRevision, 3);
+	assert.equal(config.deepseekApiKeyEnv, "DEEPSEEK_TEAM");
+	assert.deepEqual(config.primaryAccounts.map(row => row.id), ["deepseek", "kimi"]);
+	assert.deepEqual(config.extraAccounts, { codex: false, claude: false, accounts: [
+		{ vendor: "OPENROUTER", ref: "OPENROUTER_TEAM", alias: "", enabled: true },
+		{ vendor: "VERCEL", ref: "AI_GATEWAY_API_KEY", alias: "", enabled: true }
+	] });
+	assert.doesNotMatch(JSON.stringify(settings.updates), /synthetic-|AutoUse|COMMANDCODE_TEST/);
+	first.disposeAll();
+	t.after(open().disposeAll);
+	await delay(450);
+	assert.equal(settings.updates.length, 1);
+	assert.equal(wire.requests.length, 0);
+});
+
+test("disabled, detached and cross-region named rows prevent implicit activation and settings writes", async t => {
+	isolate(t);
+	const wire = installWire({});
+	const { open, settings } = fixture({
+		config: {
+			deepseekEnabled: false, commandCodeEnabled: false, opencodeGoEnabled: false,
+			glmEnabled: false, minimaxEnabled: false, updateCheck: false,
+			primaryAccounts: [{ id: "glm", alias: "", removed: true }],
+			extraAccounts: { codex: false, claude: false, accounts: [
+				{ vendor: "KIMI_INTL", ref: "KIMI_TEAM", alias: "TEAM", enabled: false },
+				{ vendor: "VERCEL", ref: "VERCEL_WORK", alias: "WORK", enabled: false }
+			] }
+		},
+		credentialMap: { DEEPSEEK_API_KEY: "fake", KIMI_API_KEY: "fake", AI_GATEWAY_API_KEY: "fake", ZAI_API_KEY: "fake" }
+	});
+	const instance = open();
+	t.after(instance.disposeAll);
+	await delay(450);
+	assert.deepEqual(settings.updates, []);
+	assert.deepEqual((await callRoute(instance.routes, "/provider-usage/usage")).body.providers, []);
+	assert.equal(wire.requests.length, 0);
+});
+
+test("removing the last extra account prevents importing the key again on restart", async t => {
+	isolate(t);
+	const { settings, open, config } = fixture({
+		config: { extraAccounts: { codex: false, claude: false, accounts: [
+			{ vendor: "OPENROUTER", ref: "OPENROUTER_API_KEY", alias: "", enabled: true }
+		] } },
+		credentialMap: { OPENROUTER_API_KEY: "synthetic" }
+	});
+	const instance = open();
+	const response = await callRoute(instance.routes, "/provider-usage/settings", {
+		method: "POST", headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { extraAccounts: { codex: false, claude: false, accounts: [] } } })
+	});
+	assert.equal(response.status, 200);
+	instance.disposeAll();
+	assert.deepEqual(config.ignoredProviders, ["openrouter"]);
+	t.after(open().disposeAll);
+	await delay(450);
+	assert.equal(settings.updates.length, 1);
+});
+
+test("an edit during discovery wins the revision race", async t => {
+	isolate(t);
+	const { settings, open } = fixture();
+	const instance = open();
+	t.after(instance.disposeAll);
+	instance.ctx.credentials.resolve = async ref => {
+		if (ref !== "DEEPSEEK_API_KEY") return;
+		await settings.update("dsh-multi-provider-usage", { deepseekEnabled: false }, 3);
+		return { value: "private" };
+	};
+	await delay(450);
+	assert.equal(settings.updates.length, 1);
+	assert.deepEqual(settings.updates[0].patch, { deepseekEnabled: false });
+	assert.doesNotMatch(JSON.stringify(instance.warns), /private/);
+});

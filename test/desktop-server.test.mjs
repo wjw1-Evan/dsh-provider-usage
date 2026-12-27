@@ -95,7 +95,7 @@ function request(port, path, options = {}) {
 }
 
 async function startServer(t, overrides = {}) {
-	const home = tempHome();
+	const home = overrides.home ?? tempHome();
 	const items = new Map();
 	const instance = createDesktopServer({
 		keychain(operation, account, credentials) {
@@ -1006,7 +1006,7 @@ test("desktop refuses unverified Keychain account creation and rolls back metada
 	assert.equal(existsSync(desktopConfigPath({ home, env: {} })), false);
 });
 
-test("local provider discovery returns presence without provider requests or silent imports", async (t) => {
+test("startup links available keys without copying secrets, enabling snapshots or making provider requests", async (t) => {
 	const env = { OPENROUTER_API_KEY: "router-secret", VERCEL_AI_GATEWAY_API_KEY: "gateway-secret", UNRELATED: "other-secret" };
 	let requests = 0;
 	const { port, home, items } = await startServer(t, { env, fetchImpl: async () => { requests++; throw new Error("unexpected provider read"); } });
@@ -1020,21 +1020,19 @@ test("local provider discovery returns presence without provider requests or sil
 	assert.deepEqual(detection.json, { codex: true, claude: true, opencode: true, commandCode: true, vendors: ["OPENROUTER", "VERCEL"] });
 	assert.ok(!detection.body.includes("secret"));
 	assert.equal(items.size, 0);
-	assert.equal(existsSync(desktopConfigPath({ home, env })), false);
+	const settings = await request(port, "/api/settings");
+	assert.doesNotMatch(settings.body, /secret/);
+	assert.deepEqual(settings.json.config.extraAccounts, {
+		codex: false, claude: false, accounts: [
+			{ vendor: "OPENROUTER", ref: "OPENROUTER_API_KEY", alias: "", enabled: true },
+			{ vendor: "VERCEL", ref: "VERCEL_AI_GATEWAY_API_KEY", alias: "", enabled: true }
+		]
+	});
 	const send = vendor => request(port, "/api/accounts", {
 		method: "POST", headers: { "x-dsh-desktop": "1" }, body: { action: "import", vendor, ref: "UNRELATED" }
 	});
-	assert.equal((await send("UNRELATED")).status, 400);
-	assert.equal((await send("DEEPSEEK")).status, 400);
-	const linked = await send("VERCEL");
-	assert.equal(linked.status, 200);
-	assert.ok(!linked.body.includes("secret"));
-	assert.equal(linked.json.extraAccounts.codex, false);
-	assert.equal(linked.json.extraAccounts.claude, false);
-	const account = linked.json.extraAccounts.accounts[0];
-	assert.equal(account.vendor, "VERCEL");
-	assert.equal(account.enabled, true);
-	assert.deepEqual([...items.values()], [{ [account.ref]: "gateway-secret" }]);
+	for (const vendor of ["UNRELATED", "DEEPSEEK", "VERCEL"]) assert.equal((await send(vendor)).status, 400);
+	assert.equal(items.size, 0);
 	assert.ok(!readFileSync(desktopConfigPath({ home, env }), "utf8").includes("secret"));
 	assert.equal(requests, 0);
 });
@@ -1089,7 +1087,7 @@ test("environment accounts remain external and a GLM key replacement resets spen
 	assert.equal(override.json.config.glmResetAutoUse, false);
 	assert.equal(override.json.credentials.glm.source, "keychain");
 	const fallback = await post({ ...base, action: "delete" });
-	assert.equal(fallback.json.credentials.glm.source, "env");
+	assert.equal(fallback.json.credentials.glm.configured, false, "deletion prevents automatic re-linking");
 });
 
 test("regional edits route existing and replacement keys to the selected hosts and reject conflicts", async t => {
@@ -1165,4 +1163,89 @@ test("GLM switching away from a custom endpoint also withdraws prior auto-use co
 	assert.equal(moved.json.config.glmRegion, "zai");
 	assert.equal(moved.json.config.glmBaseUrl, "");
 	assert.equal(moved.json.credentials.glm.source, "env");
+});
+
+test("linked keys resolve only at use, can move to Keychain and stay removed after restart", async t => {
+	const env = { OPENROUTER_API_KEY: "external-secret", DSH_QUOTA_OPENROUTER_KEY_ALT: "alternate-secret",
+		DSH_QUOTA_CODEX_LOCAL: "1", DSH_QUOTA_CLAUDE_LOCAL: "1", AI_GATEWAY_API_KEY: "broken\nsecret" };
+	const calls = [];
+	const { home, port, instance, items } = await startServer(t, { env, fetchImpl: async (url, init) => {
+		calls.push([url, init.headers.Authorization]);
+		return Response.json({ data: { total_credits: 22, total_usage: 4 } });
+	} });
+	const file = desktopConfigPath({ home, env });
+	const extra = JSON.parse(readFileSync(file, "utf8")).extraAccounts;
+	assert.deepEqual(extra, { codex: false, claude: false, accounts: [
+		{ vendor: "OPENROUTER", ref: "OPENROUTER_API_KEY", alias: "", enabled: true }
+	] });
+	assert.deepEqual(calls, []);
+	const post = body => request(port, "/api/accounts", {method: "POST", headers: {"x-dsh-desktop": "1"}, body});
+	const row = extra.accounts[0];
+	await request(port, "/api/usage");
+	assert.deepEqual(calls, [["https://openrouter.ai/api/v1/credits", "Bearer external-secret"]]);
+	const renamed = await post({ ...row, alias: "LAB", action: "edit", value: "" });
+	assert.equal(renamed.json.extraAccounts.accounts[0].ref, row.ref);
+	assert.equal(items.size, 0);
+	const replacement = await post({ ...row, alias: "LAB", action: "edit", value: "private-secret" });
+	const saved = replacement.json.extraAccounts.accounts[0];
+	assert.match(saved.ref, /^DSH_QUOTA_OPENROUTER_KEY_[0-9A-F]{32}$/);
+	assert.deepEqual([...items.values()], [{ [saved.ref]: "private-secret" }]);
+	await request(port, "/api/usage");
+	assert.equal(calls.at(-1)[1], "Bearer private-secret");
+	assert.equal((await post({ action: "delete", ref: saved.ref })).status, 200);
+	const before = readFileSync(file, "utf8");
+	assert.doesNotMatch(before, /secret/);
+	await instance.stop();
+	const restarted = await startServer(t, { home, env, keychain: (_, id) => items.get(id) });
+	assert.equal(readFileSync(file, "utf8"), before);
+	assert.deepEqual((await request(restarted.port, "/api/settings")).json.config.extraAccounts.accounts, []);
+	assert.deepEqual((await request(restarted.port, "/api/discovery")).json.vendors, []);
+});
+
+test("startup skips configured, disabled and cross-region accounts and preserves unrelated fields", async t => {
+	const home = tempHome();
+	const env = {
+		DSH_QUOTA_GLM_CN_KEY_WORK: "new-secret", DSH_QUOTA_KIMI_CN_KEY_WORK: "new-secret",
+		DSH_QUOTA_MINIMAX_CN_KEY_A: "first-secret", DSH_QUOTA_MINIMAX_INTL_KEY_B: "second-secret",
+		DSH_QUOTA_DEEPSEEK_KEY_TEAM: "new-secret", KIMI_API_KEY: "new-secret",
+		ZAI_CODING_CN_API_KEY: "new-secret", OPENROUTER_API_KEY: "new-secret",
+		DSH_QUOTA_VERCEL_KEY_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA: "reserved-secret"
+	};
+	const file = desktopConfigPath({ home, env });
+	mkdirSync(join(file, ".."), { recursive: true });
+	const existing = [
+		{ vendor: "KIMI_INTL", alias: "OFF", ref: "DSH_QUOTA_KIMI_INTL_KEY_OFF", enabled: false },
+		{ vendor: "OPENROUTER", alias: "LAB", ref: "DSH_QUOTA_OPENROUTER_KEY_LAB", enabled: false }
+	];
+	const config = { deepseekEnabled: false, customFutureField: 17, credentials: { ZAI_API_KEY: "existing" },
+		extraAccounts: { codex: false, claude: false, accounts: existing } };
+	writeFileSync(file, JSON.stringify(config));
+	const {port, instance} = await startServer(t, { home, env });
+	const data = await request(port, "/api/settings");
+	assert.equal(data.json.credentials.kimi.configured, false);
+	assert.equal(data.json.credentials.glm.ref, "ZAI_API_KEY");
+	assert.equal(data.json.config.glmResetAutoUse, false);
+	assert.doesNotMatch(data.body, /secret|existing/);
+	const snapshot = readFileSync(file, "utf8");
+	assert.deepEqual(JSON.parse(snapshot), { ...config, extraAccounts: { ...config.extraAccounts, accounts: [
+		...existing, { vendor: "MINIMAX_CN", alias: "A", ref: "DSH_QUOTA_MINIMAX_CN_KEY_A", enabled: true }
+	] } });
+	await instance.stop();
+	await startServer(t, {home, env});
+	assert.equal(readFileSync(file, "utf8"), snapshot);
+});
+
+test("startup leaves damaged settings untouched and never accepts a different vendor's key", async t => {
+	for (const text of ["{", JSON.stringify({extraAccounts: {codex: false, claude: false, accounts: [
+		{vendor: "VERCEL", alias: "", enabled: true, ref: "OPENROUTER_API_KEY"}
+	]}})]) {
+		const home = tempHome();
+		const env = { OPENROUTER_API_KEY: "synthetic" };
+		const file = desktopConfigPath({ home, env });
+		mkdirSync(join(file, ".."), { recursive: true });
+		writeFileSync(file, text);
+		const {port} = await startServer(t, {home, env});
+		assert.equal(readFileSync(file, "utf8"), text);
+		assert.deepEqual((await request(port, "/api/settings")).json.config.extraAccounts.accounts, []);
+	}
 });

@@ -71,7 +71,7 @@
 			"extra.auto": "自动区域",
 			"extra.source": "OpenCode 控制台令牌",
 			"extra.aliasNeeded": "请输入不同的账号别名。",
-			"extra.hint": "密钥保存在钥匙串。别名可留空，或用大写字母、数字和下划线。每项单独保存，立即生效。",
+			"extra.hint": "手动输入的密钥保存在钥匙串。别名可留空，或用大写字母、数字和下划线。每项单独保存，立即生效。",
 			"extra.vendor": "服务商",
 			"extra.alias": "别名（例如 WORK）",
 			"extra.add": "添加账号",
@@ -249,7 +249,7 @@
 			"settings.startup": "启动",
 			"settings.launchAtLogin": "登录时打开",
 			"settings.credentials": "密钥",
-			"settings.credentialsBody": "保存密钥时会将已有密钥一并迁移至 macOS 钥匙串。清除后会回退到环境变量。",
+			"settings.credentialsBody": "启动时会自动启用环境中发现的新服务商，只记录变量名。已配置、停用或移除的服务商不会被重新添加。手动保存密钥时会将旧配置中的密钥迁移到钥匙串。",
 			"settings.fileBody": "设置文件：",
 			"settings.warnings": "设置文件中被忽略的值：",
 			"credentials.opencodeGo": "OpenCode GO API 密钥",
@@ -323,7 +323,7 @@
 			"extra.auto": "Auto region",
 			"extra.source": "OpenCode console token",
 			"extra.aliasNeeded": "Choose a different account alias.",
-			"extra.hint": "Keys stay in Keychain. Optional aliases use A–Z, digits and underscores. Each change here saves separately and takes effect immediately.",
+			"extra.hint": "Keys entered here stay in Keychain. Optional aliases use A–Z, digits and underscores. Each change here saves separately and takes effect immediately.",
 			"extra.vendor": "Provider",
 			"extra.alias": "Alias (e.g. WORK)",
 			"extra.add": "Add account",
@@ -501,7 +501,7 @@
 			"settings.startup": "Startup",
 			"settings.launchAtLogin": "Open at login",
 			"settings.credentials": "Credentials",
-			"settings.credentialsBody": "Saving a key also moves existing keys from desktop.json to macOS Keychain. Clear a key to fall back to the environment.",
+			"settings.credentialsBody": "At launch, new providers are enabled using environment variable names only. Configured, disabled or removed providers are skipped. Saving a key moves legacy keys from desktop.json to Keychain.",
 			"settings.fileBody": "Settings file:",
 			"settings.warnings": "Ignored values in the settings file:",
 			"credentials.opencodeGo": "OpenCode GO API key",
@@ -2831,6 +2831,9 @@
 				syncAutoRedeemControls();
 			} else {
 				state.config.extraAccounts = result.extraAccounts;
+				if (body.action === "delete") {
+					discovered.vendors = (discovered.vendors || []).filter(vendor => vendor !== body.vendor);
+				}
 			}
 			alertBaselines.clear();
 			state.balances = {};
@@ -2896,7 +2899,11 @@
 		if (!state.config) return;
 		const extra = state.config.extraAccounts || { accounts: [] };
 		const primary = adapterAccounts();
-		const rows = [...primary, ...extra.accounts];
+		const rows = [...primary, ...extra.accounts.map(row => ({
+			...row,
+			source: credentialNoteText({ configured: true, ref: row.ref,
+				source: /_KEY_[0-9A-F]{32}$/.test(row.ref) ? "keychain" : "env" })
+		}))];
 		extraUI.list.replaceChildren(...rows.map(renderAccount));
 		document.getElementById("glm-reset-options").hidden = !primary.some(account => account.provider === "glm");
 		const snapshots = [], hiddenSnapshots = [];
@@ -2909,7 +2916,7 @@
 		const detected = document.getElementById("detected-accounts");
 		detected.replaceChildren();
 		for (const vendor of discovered.vendors || []) {
-			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor && !a.alias)) continue;
+			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor)) continue;
 			const row = el("div", "credential-controls extra-account");
 			const label = el("div", "switch-text");
 			label.appendChild(el("strong", "", ACCOUNT_TYPES[vendor]));
