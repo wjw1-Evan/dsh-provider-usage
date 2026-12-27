@@ -108,6 +108,8 @@
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
 		renderSettingsWarnings();
 		renderCredentialRows();
+		editAccount(null);
+		renderExtraAccounts();
 
 		updateLaunchUI();
 		renderUpdateSettings();

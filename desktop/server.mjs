@@ -10,6 +10,7 @@
  *   GET  /api/usage[?refresh=1]      provider snapshot
  *   GET  /api/settings               redacted settings + login-item state
  *   POST /api/settings               whitelisted settings patch
+ *   POST /api/accounts               named Keychain accounts and local snapshots
  *   POST /api/credentials            save or clear one provider key
  *   POST /api/launch-at-login        { enabled: boolean }
  *   GET  /api/update[?refresh=1]     app-only npm update check / job state
@@ -37,7 +38,7 @@ import { createServer } from "node:http";
 import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
+import { desktopAccounts, applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
 import { createDesktopVault, KeychainAccessError } from "./lib/keychain.mjs";
 import { createCredentialResolver } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
@@ -579,6 +580,58 @@ export function createDesktopServer(options = {}) {
 					return;
 				}
 				sendJson(response, 500, { error: "cannot-save-settings", message: error instanceof Error ? error.message : String(error) });
+			}
+			return;
+		}
+
+		if (pathname === "/api/accounts") {
+			if (method !== "POST") return sendMethodNotAllowed(response, "POST");
+			if (!postGuard()) return;
+			const body = await readJsonBody(request);
+			if (body.error !== undefined) return sendJson(response, body.status ?? 400, { error: body.error });
+			const edit = body.value;
+			const invalid = () => sendJson(response, 400, { error: "invalid-account" });
+			if (!isRecord(edit)) return invalid();
+			const disk = loadDesktopConfig({ home, env });
+			if (disk.error) return sendJson(response, 409, { error: "repair-settings" });
+			const extra = disk.config.extraAccounts;
+			let writeKey;
+			if (edit.action === "snapshots") {
+				if (typeof edit.codex !== "boolean" || typeof edit.claude !== "boolean") return invalid();
+				extra.codex = edit.codex;
+				extra.claude = edit.claude;
+			} else {
+				const index = extra.accounts.findIndex(row => row.ref === edit.ref);
+				const existing = extra.accounts[index];
+				if (edit.action === "delete") {
+					if (!existing) return invalid();
+					extra.accounts.splice(index, 1);
+					writeKey = { ref: existing.ref, value: "" };
+				} else {
+					const add = edit.action === "add";
+					if (add ? edit.ref !== undefined : edit.action !== "edit" || !existing || existing.vendor !== edit.vendor) return invalid();
+					if (typeof edit.vendor !== "string" || typeof edit.alias !== "string" || typeof edit.enabled !== "boolean") return invalid();
+					if (typeof edit.value !== "string" || edit.value.length > MAX_CREDENTIAL_LENGTH || /[\x00-\x1f\x7f]/.test(edit.value)) return invalid();
+					const value = edit.value.trim();
+					if (add && !value) return invalid();
+					const ref = existing?.ref ?? "DSH_QUOTA_" + edit.vendor + "_KEY_" + randomBytes(16).toString("hex").toUpperCase();
+					const row = { vendor: edit.vendor, alias: edit.alias, enabled: edit.enabled, ref };
+					if (add) extra.accounts.push(row);
+					else extra.accounts[index] = row;
+					if (value) writeKey = { ref, value };
+				}
+			}
+			let next;
+			try { next = desktopAccounts(extra); }
+			catch { return invalid(); }
+			try {
+				// Keychain verification and metadata persistence share one rollback
+				// boundary. The generic settings endpoint cannot change references.
+				if (writeKey) saveCredential(writeKey.ref, writeKey.value, next);
+				else saveDesktopConfig({ ...disk.config, extraAccounts: next }, { home, env });
+				sendJson(response, 200, { extraAccounts: next });
+			} catch {
+				sendJson(response, 500, { error: "cannot-save-account" });
 			}
 			return;
 		}

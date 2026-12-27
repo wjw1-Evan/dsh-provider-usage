@@ -49,9 +49,10 @@ export function createDesktopVault(options, keychain = nativeKeychain) {
 		}
 	}
 
-	function saveCredential(ref, value) {
+	function saveCredential(ref, value, extraAccounts) {
 		const { config, error } = loadDesktopConfig(options);
 		if (error) throw new Error("Repair desktop.json before saving a credential.");
+		if (extraAccounts !== undefined) config.extraAccounts = extraAccounts;
 		const id = config.keychainId || randomUUID();
 		const previous = config.keychainId ? read(id) : {};
 		const credentials = { ...config.credentials, ...previous };
@@ -64,7 +65,7 @@ export function createDesktopVault(options, keychain = nativeKeychain) {
 		keychain(config.keychainId ? "update" : "create", id, credentials);
 		try {
 			if (!isDeepStrictEqual(read(id), credentials)) throw new Error("Keychain verification failed");
-			if (!config.keychainId || Object.keys(config.credentials).length) {
+			if (extraAccounts !== undefined || !config.keychainId || Object.keys(config.credentials).length) {
 				// Replace legacy plaintext only after the new item is readable.
 				saveDesktopConfig({ ...config, keychainId: id, credentials: {} }, options);
 			}

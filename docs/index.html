@@ -13,20 +13,20 @@
 <main>
 <section>
 <div>
-<small>DSH QUOTA 1.0 &nbsp; / &nbsp; MIT</small>
+<small>DSH QUOTA 1.1 &nbsp; / &nbsp; MIT</small>
 <h1 data-en="Your AI quotas, side by side.">余额还有多少？<br>额度何时恢复？</h1>
 <p data-en="Track balances, usage and reset times in your DSH sidebar. Keep working without opening a stack of billing tabs.">在 DSH 侧边栏查看余额、用量和重置时间。写代码时，无需逐个打开服务商后台。</p>
 <div class="tabs"><button data-en="DSH Desktop">DSH 桌面</button><button>DSH Web</button><button>macOS</button><button>Windows</button></div>
 <div class="install"><code id="cmd"></code><button id="copy" data-en="Copy">复制</button></div>
 <aside id="hint"></aside>
 </div>
-<figure><button data-en="Sidebar">侧边栏</button><button data-en="Mac panel">Mac 面板</button><button data-en="Settings">设置</button>
+<figure><button data-en="Sidebar">侧边栏</button><button data-en="Mac panel">Mac 面板</button><button data-en="Accounts">账号</button>
 <div class="screen" tabindex="0"><img id="shot" src="widget.png" alt="DSH Quota"></div></figure>
 </section>
 <article>
 <small data-en="SUPPORTED SERVICES">支持的服务</small>
 <h2>DeepSeek · OpenCode GO · Command Code<br>GLM · Kimi · MiniMax</h2>
-<p data-en="In DSH, track multiple accounts across eight services including OpenRouter and Vercel AI Gateway or enable a local Codex or Claude Code usage snapshot. The standalone panels cover the six core services above.">DSH 还支持 OpenRouter 和 Vercel AI Gateway，八家在线服务均可添加多个账号，或选择读取 Codex 或 Claude Code 本地额度快照。独立桌面面板支持上面的六家服务。</p>
+<p data-en="Manage multiple accounts for eight services including OpenRouter and Vercel AI Gateway in DSH, macOS and Windows. Turn on local Codex and Claude Code snapshots independently.">DSH、macOS 和 Windows 都可在设置中管理八家在线服务的多个账号，包括 OpenRouter 和 Vercel AI Gateway。Codex、Claude Code 本地快照可分别开启。</p>
 <p data-en="Opt in to daily history and browser alerts. Choose a date range and export local quota and token snapshots as CSV or JSON.">按需开启每日历史和浏览器提醒。在最近 30 天内任选日期，将额度和 Token 快照导出为 CSV 或 JSON。</p>
 </article>
 </main>
@@ -40,14 +40,14 @@ let current=0,en=location.search==='?lang=en'||(!location.search && !navigator.l
 function select(items,i){items.forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)))}
 function preview(i){
  select(views,i);
- $('#shot').src=['widget.png','desktop.png','settings.png'][i];
+ $('#shot').src=['widget.png','desktop.png','dsh-accounts.png'][i];
  $('#shot').alt=views[i].textContent;
  $('#shot').classList.toggle('wide',i===1);
  $('.screen').scrollTop=0;
 }
 function choose(i){
  current=i;select(platforms,i);$('#cmd').textContent=commands[i];
- $('#hint').textContent='Node.js 22+ · '+(i===0?(en?'Open Desktop once, quit, install and reopen.':'首次启动桌面端完成初始化，退出后安装，再重新打开。'):i===1?(en?'Restart DSH once after installing.':'安装后重启一次 DSH。'):i===2?(en?'Requires Xcode Command Line Tools.':'需要 Xcode 命令行工具。'):(en?'Open Keys to connect a provider.':'启动后点击「密钥」添加服务商。'));
+ $('#hint').textContent='Node.js 22+ · '+(i===0?(en?'Open Desktop once, quit, install and reopen.':'首次启动桌面端完成初始化，退出后安装，再重新打开。'):i===1?(en?'Restart DSH once after installing.':'安装后重启一次 DSH。'):i===2?(en?'Requires Xcode Command Line Tools.':'需要 Xcode 命令行工具。'):(en?'Open Accounts for additional providers.':'启动后点击「账号」管理扩展服务商。'));
  preview(i===2?1:0);
 }
 function translate(){

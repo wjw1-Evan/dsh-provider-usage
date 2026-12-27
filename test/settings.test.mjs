@@ -840,3 +840,66 @@ test("GET settings reports the signed-in DSH DeepSeek account", async () => {
 	assert.equal(detection.source, "account");
 	assert.equal(detection.credentialRef, "deepseek-account");
 });
+
+test("extra account settings save, reload, query, disable and remove without exposing keys", async t => {
+	const config = {
+		deepseekEnabled: false, opencodeGoEnabled: false, commandCodeEnabled: false,
+		glmEnabled: false, kimiEnabled: false, minimaxEnabled: false, updateCheck: false
+	};
+	const old = globalThis.fetch;
+	const settings = makeSettings({ value: config, onUpdate: patch => Object.assign(config, patch) });
+	const { routes } = boot({ settings, config, credentialMap: { OPENROUTER_WORK: "key-synthetic", VERCEL_TEAM: "key-test" } });
+	const path = "/provider-usage/settings";
+	const post = (extraAccounts, revision) => callRoute(routes, path, {
+		method: "POST", headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { extraAccounts }, expectedRevision: revision })
+	});
+	t.after(() => { globalThis.fetch = old; delete process.env.DSH_QUOTA_OPENROUTER_KEY_WORK; });
+	process.env.DSH_QUOTA_OPENROUTER_KEY_WORK = "key-env";
+	const discovered = (await callRoute(routes, path)).body.extraAccounts;
+	assert.deepEqual(discovered.accounts, [{ vendor: "OPENROUTER", alias: "WORK", enabled: true, ref: "DSH_QUOTA_OPENROUTER_KEY_WORK" }]);
+	const extra = { codex: false, claude: false, accounts: [
+		{ vendor: "OPENROUTER", alias: "WORK", ref: "OPENROUTER_WORK", enabled: true },
+		{ vendor: "VERCEL", alias: "TEAM", ref: "VERCEL_TEAM", enabled: true }
+	] };
+	const requested = [];
+	globalThis.fetch = async (url, init) => {
+		requested.push([url, init.headers.Authorization]);
+		return Response.json(url.includes("openrouter") ? { data: { total_credits: 25, total_usage: 5 } } : { balance: 12 });
+	};
+	assert.equal((await post(extra, 1)).status, 200);
+	const saved = await callRoute(routes, path);
+	assert.deepEqual(saved.body.extraAccounts, extra);
+	const first = await callRoute(routes, "/provider-usage/usage");
+	assert.deepEqual(first.body.providers.map(p => [p.id, p.balance.amount]), [["openrouter:WORK", 20], ["vercel:TEAM", 12]]);
+	assert.deepEqual(requested, [
+		["https://openrouter.ai/api/v1/credits", "Bearer key-synthetic"],
+		["https://ai-gateway.vercel.sh/v1/credits", "Bearer key-test"]
+	]);
+	assert.doesNotMatch(JSON.stringify([saved.body, first.body, settings.updates]), /key-(env|synthetic|test)/);
+	const disabled = { ...extra, accounts: [{ ...extra.accounts[0], enabled: false }] };
+	assert.equal((await post(disabled, 1)).status, 409);
+	assert.equal((await post(disabled, 2)).status, 200);
+	assert.deepEqual((await callRoute(routes, "/provider-usage/usage")).body.providers, []);
+	assert.equal((await post({ ...extra, accounts: [] }, 3)).status, 200);
+	assert.deepEqual((await callRoute(routes, path)).body.extraAccounts.accounts, []);
+	assert.deepEqual((await callRoute(routes, "/provider-usage/usage")).body.providers, []);
+	assert.equal(requested.length, 2);
+});
+
+test("reject the whole settings write for duplicate accounts, mismatched refs, secrets and invalid switches", async () => {
+	const settings = makeSettings();
+	const { routes } = boot({ settings });
+	const row = { vendor: "OPENROUTER", alias: "HOME", enabled: true, ref: "OPENROUTER_API_KEY" };
+	for (const accounts of [[row, row], [{ ...row, value: "private" }], [{ ...row, ref: "VERCEL_TEAM" }],
+		[{ ...row, alias: "x/y" }], [{ ...row, vendor: "CUSTOM" }], [{ ...row, enabled: "yes" }],
+		Array.from({length: 17}, (_, i) => ({...row, alias: String(i)}))]) {
+		const res = await callRoute(routes, "/provider-usage/settings", {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ patch: { glmEnabled: false, extraAccounts: { codex: false, claude: false, accounts } } })
+		});
+		assert.equal(res.status, 400);
+		assert.doesNotMatch(JSON.stringify(res.body), /private/);
+	}
+	assert.equal(settings.updates.length, 0);
+});

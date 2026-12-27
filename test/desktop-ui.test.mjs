@@ -2116,3 +2116,42 @@ test("first run links to settings without hiding rejected keys or failed service
 	assert.ok(providerCard(harness, "kimi"));
 	assert.equal(harness.elements.get("status-line").textContent, "Usage is unavailable right now");
 });
+
+test("account editor adds a named provider, preserves its key when editing, and enables local snapshots", async () => {
+	const extra = { accounts: [], codex: false, claude: false };
+	const harness = createHarness({
+		respond: call => {
+			if (call.path === "/api/settings") return settingsPayload({ extraAccounts: extra });
+			if (call.path !== "/api/accounts") return defaultRespond(call);
+			const body = JSON.parse(call.body);
+			if (body.action === "snapshots") extra.codex = body.codex;
+			else extra.accounts = [{ vendor: body.vendor, alias: body.alias, enabled: body.enabled, ref: "opaque" }];
+			return ok({ extraAccounts: extra });
+		}
+	});
+	await settle();
+	const field = name => harness.elements.get("extra-" + name);
+	assert.equal(field("vendor").options.length, 11);
+	field("key").value = "prior-provider";
+	field("vendor").value = "VERCEL";
+	await field("vendor").dispatch("change");
+	assert.equal(field("key").value, "");
+	field("alias").value = "work";
+	field("key").value = "test-key";
+	await field("save").dispatch("click");
+	await settle();
+	const changes = () => harness.fetchCalls.filter(c => c.path === "/api/accounts").map(c => JSON.parse(c.body));
+	assert.equal(changes()[0].alias, "WORK");
+	assert.equal(field("key").value, "");
+	await field("list").children[0].children[2].dispatch("click");
+	assert.equal(field("vendor").disabled, true);
+	field("alias").value = "LAB";
+	await field("save").dispatch("click");
+	await settle();
+	assert.equal(changes()[1].action, "edit");
+	assert.equal(changes()[1].value, "");
+	field("codex").checked = true;
+	await field("codex").dispatch("change");
+	await settle();
+	assert.equal(changes()[2].codex, true);
+});

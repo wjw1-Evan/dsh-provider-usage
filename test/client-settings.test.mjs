@@ -1021,3 +1021,106 @@ test("a failed usage refresh keeps the stale numbers, the stamp and the error li
 	assert.match(flat, /"phase":"error","error":"network gone"/, "the cards receive the error phase with the stale snapshot");
 	assert.match(flat, /"percent":42/, "the stale snapshot travels into the cards");
 });
+
+test("additional accounts edit vendor-bound refs, aliases, local snapshots and live usage in one revision", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const environment = { vendor: "DEEPSEEK", alias: "OLD", ref: "DSH_QUOTA_DEEPSEEK_KEY_OLD", enabled: true };
+	const initial = { codex: false, claude: false, accounts: [environment] };
+	const saved = {
+		codex: true, claude: true, accounts: [
+			{ vendor: "OPENROUTER", alias: "WORK", ref: "OPENROUTER_BILLING_KEY", enabled: true },
+			{ vendor: "VERCEL", alias: "", ref: "DSH_QUOTA_VERCEL_KEY", enabled: false },
+			{ vendor: "KIMI_CN", alias: "", ref: "KIMI_WORK", enabled: true }
+		]
+	};
+	const net = installFetch([
+		{ status: 200, body: { revision: 3, value: { extraAccounts: null }, extraAccounts: initial,
+			detection: { providers: { kimi: { credentialRef: "KIMI_WORK" } } } } },
+		{ status: 502, body: { providers: [{ id: "deepseek:OLD", status: "error", error: "fixture failure" }] } },
+		{ status: 200, body: { ok: true, revision: 4 } },
+		{ status: 200, body: { revision: 4, value: { extraAccounts: saved } } },
+		{ status: 200, body: { providers: [
+			{ id: "openrouter:WORK", status: "ok", balance: { amount: 10, currency: "USD" }, windows: [] },
+			{ id: "claude-local", status: "ok", windows: [], meta: { snapshotAt: "2026-12-10T18:00:00Z" } }
+		] } }
+	]);
+	const section = () => findClassName(engine.tree, "dpu-extra-accounts");
+	const button = label => findType(engine.tree, "button").find(node => node.props.children === label);
+	const controls = type => findType(section(), "input").filter(input => input.props.type === type);
+	const change = async (control, value) => {
+		control.props.onChange({ target: { value, checked: value } });
+		await engine.paint();
+	};
+	const press = async label => {
+		await button(label).props.onClick();
+		await engine.paint();
+	};
+	try {
+		await engine.mount(exports.SettingsPage, { t: key => key });
+		assert.deepEqual(engine.peek(1).extraAccounts, initial);
+		assert.equal(findType(section(), exports.UsageSection)[0].props.provider.error, "fixture failure");
+		assert.doesNotMatch(JSON.stringify(engine.tree), /cfg.unsaved/);
+		await press("extra.remove");
+		await press("＋ OpenRouter");
+		await change(controls("text")[0], "work");
+		assert.equal(controls("text")[1].props.value, "DSH_QUOTA_OPENROUTER_KEY_WORK");
+		await change(controls("text")[1], "DEEPSEEK_PRIVATE_KEY");
+		assert.equal(button("cfg.save").props.disabled, true);
+		await press("cfg.save");
+		assert.equal(net.requests.length, 2, "wrong-vendor credential cannot be submitted");
+		await change(controls("text")[1], "OPENROUTER_BILLING_KEY");
+		await press("＋ Vercel AI Gateway");
+		await change(controls("checkbox")[1], false);
+		await press("extra.add");
+		const vendors = findType(section(), "select");
+		assert.deepEqual(findType(vendors[0], "option").map(item => item.props.value).sort(), [
+			"COMMAND_CODE", "DEEPSEEK", "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL",
+			"MINIMAX_CN", "MINIMAX_INTL", "OPENCODE_GO", "OPENROUTER", "VERCEL"
+		]);
+		await change(vendors[2], "KIMI_CN");
+		assert.equal(controls("text")[5].props.value, "DSH_QUOTA_KIMI_CN_KEY", "a vendor switch resets the ref");
+		assert.match(JSON.stringify(findType(section(), "datalist")[2]), /KIMI_WORK/);
+		await change(controls("text")[5], "KIMI_WORK");
+		await change(controls("checkbox")[3], true);
+		await change(controls("checkbox")[4], true);
+		assert.match(JSON.stringify(section()), /dsh-quota-claude/);
+		assert.equal(button("cfg.save").props.disabled, false);
+		await press("cfg.save");
+		assert.deepEqual(JSON.parse(net.requests[2].init.body), { expectedRevision: 3, patch: { extraAccounts: saved } });
+		assert.equal(net.requests.at(-1).url, "/provider-usage/usage?refresh=1");
+		assert.doesNotMatch(JSON.stringify(engine.tree), /cfg.unsaved/);
+		assert.equal(findType(section(), exports.UsageSection)[0].props.provider.balance.amount, 10);
+		assert.match(JSON.stringify(section()), /2026-12-10T18:00:00Z/);
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+	}
+});
+
+test("extra account validation enforces unique aliases and the 16-account limit, including disabled rows", () => {
+	const exports = loadExports();
+	const accounts = Array.from({ length: 16 }, (_, index) => ({
+		vendor: "OPENROUTER", alias: "A" + index, ref: "OPENROUTER_KEY_" + index, enabled: false
+	}));
+	const value = { extraAccounts: { codex: false, claude: false, accounts } };
+	const render = () => {
+		react.reset();
+		react.seed(0, { phase: "ready", revision: 1, value });
+		react.seed(1, exports.formFromValue(value));
+		return exports.SettingsPage({ t: key => key });
+	};
+	const button = label => findType(render(), "button").find(node => node.props.children === label);
+	assert.equal(button("＋ OpenRouter").props.disabled, true);
+	assert.equal(button("cfg.save").props.disabled, false);
+	accounts[0].alias = "A1";
+	assert.equal(button("cfg.save").props.disabled, true);
+	assert.match(JSON.stringify(render()), /extra.duplicate/);
+	accounts[0].alias = "_INVALID";
+	assert.match(JSON.stringify(render()), /extra.invalidAlias/);
+	accounts[0].alias = "";
+	accounts[0].ref = "sk-fixture";
+	assert.match(JSON.stringify(render()), /extra.invalidRef/);
+});

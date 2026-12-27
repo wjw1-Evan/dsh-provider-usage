@@ -31,6 +31,7 @@
 
 	function closeSettings() {
 		if (SETTINGS_EL.hidden) return;
+		editAccount(null);
 		SETTINGS_EL.hidden = true;
 		SETTINGS_EL.setAttribute("aria-hidden", "true");
 		nativePost({ type: "settings", open: false });
@@ -128,7 +129,7 @@
 
 	async function saveSettings(event) {
 		event.preventDefault();
-		if (state.saving || !state.config) return;
+		if (accountBusy || state.saving || !state.config) return;
 		const modeInput = document.querySelector('input[name="panelMode"]:checked');
 		const patch = {
 			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,

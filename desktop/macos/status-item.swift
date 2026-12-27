@@ -185,10 +185,18 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 	}
 
 	func deliverQuotaAlert(_ provider: String, _ kind: String) {
-		guard UserDefaults.standard.bool(forKey: alertsPreference),
+		// Native notification text stays fixed. Never place account aliases or
+		// the web view's own copy on the lock screen.
+		guard UserDefaults.standard.bool(forKey: alertsPreference), provider.count <= 48,
+		      let vendor = provider.split(separator: ":", maxSplits: 1).first,
 		      let name = ["deepseek": "DeepSeek", "opencode-go": "OpenCode GO",
-		                  "command-code": "Command Code", "glm": "GLM",
-		                  "kimi": "Kimi Code", "minimax": "MiniMax"][provider] else { return }
+		                  "opencode_go": "OpenCode GO", "command-code": "Command Code",
+		                  "command_code": "Command Code", "glm": "GLM",
+		                  "glm_cn": "GLM", "glm_intl": "GLM", "kimi": "Kimi Code",
+		                  "kimi_cn": "Kimi Code", "kimi_intl": "Kimi Code",
+		                  "minimax": "MiniMax", "minimax_cn": "MiniMax",
+		                  "minimax_intl": "MiniMax", "openrouter": "OpenRouter",
+		                  "vercel": "Vercel AI Gateway"][String(vendor)] else { return }
 		let content = UNMutableNotificationContent()
 		content.title = name
 		switch kind {

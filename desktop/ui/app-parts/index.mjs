@@ -31,6 +31,7 @@ export const parts = [
 	"12-refresh-loop.js",
 	"13-settings-feedback.js",
 	"14-settings-form.js",
+	"14a-accounts.js",
 	"15-settings-lifecycle.js",
 	"16-settings-dialog.js",
 	"17-events-boot.js",

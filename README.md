@@ -44,7 +44,23 @@ In the sidebar, select **Compact**, **Standard** or **Pro**. Sort by usage or ke
 
 Browser notifications are optional. While the widget is active, it can warn about low balances, 90% usage, recovery and expiring GLM cards. Optional quiet hours run from 22:00 to 08:00 local time. GLM auto-use defaults to **off**. Review any previously saved switch before upgrading. Spending a reset card is irreversible.
 
-## Extra accounts and snapshots (DSH only)
+## Account settings (1.1+)
+
+| App | Where to configure |
+|---|---|
+| DSH | Open Settings from the sidebar, jump to additional accounts, add a provider, enter its credential name and save |
+| macOS | Settings → Additional accounts. Choose a provider and region, enter an alias and key, then add the account. Each edit saves separately in Keychain |
+| Windows | Accounts → Add account. Save a key, replace it, disable or delete the account. To change alias or vendor, delete and add again |
+
+Each app independently supports 16 additional accounts plus two local snapshot switches. Codex requires a recent session. [Claude Code requires status line setup](PRIVACY.md). Snapshots may reflect a previous login.
+
+**DSH example** Save your key in DSH Credentials as `OPENROUTER_WORK`. Choose **+ OpenRouter**, set the alias to `WORK`, enter `OPENROUTER_WORK` as the credential name, and save. Never paste an API key in the reference field. Removing the association leaves the DSH credential intact. Use a separate alias and credential for another account.
+
+[DSH settings](docs/dsh-accounts.png) · [Mac settings](docs/mac-accounts.png)
+
+## DSH environment compatibility
+
+Version 1.0 environment settings prefill the editor. After you edit and save this section, the saved list and switches take precedence, even if the list is empty.
 
 Set these in the environment of the DSH process and restart. Keep real keys out of shell history and Git.
 
@@ -66,7 +82,7 @@ Extra accounts stay in their selected region and skip reset-card redemption and 
 
 ## Standalone panels
 
-The panels cover the first six providers. DSH is optional.
+The panels support eight online services and two local snapshot sources. DSH is optional.
 
 **macOS 12+** requires Xcode Command Line Tools. Run `npx dsh-multi-provider-usage install` for the floating menu bar panel with login startup and automatic updates. Keys saved in Settings use macOS Keychain. Enable Balance & Quota Alerts in the menu bar for threshold and recovery notifications after the first reading. [Installation, updates and removal](docs/guide.md#macos-desktop-companion).
 

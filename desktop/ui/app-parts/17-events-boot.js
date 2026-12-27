@@ -7,6 +7,7 @@
 	}
 
 	function bindEvents() {
+		bindExtraAccounts();
 		REFRESH_BUTTON.addEventListener("click", () => {
 			refreshUsage({ force: true, manual: true });
 		});

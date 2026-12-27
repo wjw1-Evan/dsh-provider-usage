@@ -942,3 +942,66 @@ test("a fresh server reads saved keys from Keychain and refuses fallback when lo
 	assert.ok(!restored.body.includes("from-vault"));
 	assert.ok(!restored.body.includes(id));
 });
+
+test("named desktop accounts stay vendor-bound, keychain-only and editable", async t => {
+	const calls = [];
+	const { home, port, items } = await startServer(t, {
+		fetchImpl: async (url, init) => {
+			calls.push([url, init.headers.Authorization]);
+			return Response.json({ data: { total_credits: 22, total_usage: 4 } });
+		}
+	});
+	const send = (body, path = "/api/accounts") => request(port, path, {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body
+	});
+	const create = { action: "add", vendor: "OPENROUTER", alias: "LAB", enabled: true, value: "private-alpha" };
+	const added = await send(create);
+	assert.equal(added.status, 200);
+	const row = added.json.extraAccounts.accounts[0];
+	assert.match(row.ref, /^DSH_QUOTA_OPENROUTER_KEY_[0-9A-F]{32}$/);
+	const stored = () => [...items.values()][0];
+	assert.equal(stored()[row.ref], "private-alpha");
+	assert.equal((await send(create)).status, 400);
+	assert.equal((await send({ ...create, alias: "NEW", ref: "GITHUB_TOKEN" })).status, 400);
+	assert.equal((await send({ ...create, alias: "bad alias" })).status, 400);
+	assert.equal((await send({ ...create, vendor: "VERCEL", ref: row.ref, action: "edit" })).status, 400);
+	assert.equal((await send({ ...create, vendor: "UNKNOWN" })).status, 400);
+	await send({ extraAccounts: { codex: true, claude: true, accounts: [] } }, "/api/settings");
+	const settings = await request(port, "/api/settings");
+	assert.deepEqual(settings.json.config.extraAccounts, added.json.extraAccounts);
+	const usage = await request(port, "/api/usage");
+	assert.equal(usage.json.providers.at(-1).id, "openrouter:LAB");
+	assert.equal(usage.json.providers.at(-1).balance.amount, 18);
+	assert.equal(usage.json.enabled.at(-1), "openrouter:LAB");
+	await request(port, "/api/usage");
+	assert.deepEqual(calls, [["https://openrouter.ai/api/v1/credits", "Bearer private-alpha"]]);
+	const edit = { ...row, alias: "TEAM", action: "edit", value: "private-beta" };
+	const edited = await send(edit);
+	assert.equal(edited.status, 200);
+	assert.equal(stored()[row.ref], "private-beta");
+	assert.equal((await request(port, "/api/usage")).json.providers.at(-1).id, "openrouter:TEAM");
+	assert.equal(calls.at(-1)[1], "Bearer private-beta");
+	assert.equal((await send({ ...edit, enabled: false, value: "" })).status, 200);
+	assert.equal((await request(port, "/api/usage")).json.providers.length, IDS.length);
+	assert.equal(stored()[row.ref], "private-beta");
+	const snapshots = await send({ action: "snapshots", codex: true, claude: true });
+	assert.equal(snapshots.json.extraAccounts.codex, true);
+	assert.equal(snapshots.json.extraAccounts.claude, true);
+	assert.equal((await send({ action: "delete", ref: row.ref })).status, 200);
+	assert.equal(stored()[row.ref], undefined);
+	assert.equal((await send({ action: "delete", ref: "DEEPSEEK_API_KEY" })).status, 400);
+	const file = readFileSync(desktopConfigPath({ home, env: {} }), "utf8");
+	assert.deepEqual(JSON.parse(file).extraAccounts.accounts, []);
+	for (const text of [file, added.body, edited.body, settings.body, usage.body]) assert.doesNotMatch(text, /private-alpha|private-beta/);
+});
+
+test("desktop refuses unverified Keychain account creation and rolls back metadata", async t => {
+	const { home, port } = await startServer(t, { keychain: operation => operation === "read" ? {} : undefined });
+	const result = await request(port, "/api/accounts", {
+		method: "POST", headers: { "x-dsh-desktop": "1" },
+		body: { action: "add", vendor: "GLM_INTL", alias: "", enabled: true, value: "private-secret" }
+	});
+	assert.equal(result.status, 500);
+	assert.doesNotMatch(result.body, /private-secret/);
+	assert.equal(existsSync(desktopConfigPath({ home, env: {} })), false);
+});

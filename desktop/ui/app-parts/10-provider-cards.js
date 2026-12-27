@@ -1,5 +1,5 @@
 	function createProviderCard(provider, deltas) {
-		const info = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
+		const info = PROVIDER_INDEX[provider.id] || { name: provider.name || provider.id, short: provider.short || String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const card = el("article", "provider provider-" + provider.id);
 		const collapsed = collapsedProviders().has(provider.id);
 		if (collapsed) card.classList.add("is-collapsed");

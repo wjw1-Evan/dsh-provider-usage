@@ -386,7 +386,7 @@
 				})
 				: "";
 		const source = balance && typeof balance.source === "string" ? balance.source : "";
-		const titleKey = provider && provider.id === "deepseek" ? "balance.deepseek.title" : "balance.title";
+		const titleKey = provider && (provider.id === "deepseek" || provider.meta?.balanceOnly) ? "balance.deepseek.title" : "balance.title";
 		return t(titleKey, { amount: text, source }) + (details === "" ? "" : " · " + details);
 	}
 

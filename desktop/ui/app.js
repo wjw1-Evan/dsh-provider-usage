@@ -86,6 +86,19 @@
 	const TOAST_LEAVE_MS = 120;
 	const STRINGS = {
 		zh: {
+			"extra.title": "更多账号",
+			"extra.hint": "密钥保存在钥匙串。别名可留空，或用大写字母、数字和下划线。每项单独保存，立即生效。",
+			"extra.vendor": "服务商",
+			"extra.alias": "别名（例如 WORK）",
+			"extra.add": "添加账号",
+			"extra.edit": "编辑",
+			"extra.delete": "删除",
+			"extra.confirm": "确认删除",
+			"extra.keep": "留空保留当前密钥",
+			"extra.invalid": "请检查账号、别名和密钥。每个服务商的别名需唯一，最多 16 个账号。",
+			"extra.failed": "保存失败，请检查钥匙串权限。",
+			"extra.snapshot": "本地快照可能来自上次登录的账号。Codex 读取本地会话额度记录，Claude Code 需先配置 dsh-quota-claude 状态栏命令。",
+			"extra.balance": "余额",
 			"setup.start": "请在设置中连接服务商",
 			"setup.add": "＋ 添加服务商",
 			"setup.show": "查看未配置项（{count}）",
@@ -314,6 +327,19 @@
 			"toast.hideUnavailable": "隐藏功能仅在桌面应用中可用。"
 		},
 		en: {
+			"extra.title": "Additional accounts",
+			"extra.hint": "Keys stay in Keychain. Optional aliases use A–Z, digits and underscores. Each change here saves separately and takes effect immediately.",
+			"extra.vendor": "Provider",
+			"extra.alias": "Alias (e.g. WORK)",
+			"extra.add": "Add account",
+			"extra.edit": "Edit",
+			"extra.delete": "Delete",
+			"extra.confirm": "Confirm delete",
+			"extra.keep": "Leave blank to keep key",
+			"extra.invalid": "Check provider, alias and key. Use a unique alias per provider, up to 16 accounts.",
+			"extra.failed": "Could not save. Check Keychain access.",
+			"extra.snapshot": "Local snapshots can reflect an earlier login. Codex reads local session quota records. Claude Code requires the dsh-quota-claude statusLine command.",
+			"extra.balance": "Balance",
 			"setup.start": "Connect a provider in Settings",
 			"setup.add": "+ Add provider",
 			"setup.show": "Show unconfigured ({count})",
@@ -1457,7 +1483,7 @@
 				})
 				: "";
 		const source = balance && typeof balance.source === "string" ? balance.source : "";
-		const titleKey = provider && provider.id === "deepseek" ? "balance.deepseek.title" : "balance.title";
+		const titleKey = provider && (provider.id === "deepseek" || provider.meta?.balanceOnly) ? "balance.deepseek.title" : "balance.title";
 		return t(titleKey, { amount: text, source }) + (details === "" ? "" : " · " + details);
 	}
 
@@ -1975,6 +2001,7 @@
 		const balance = provider && provider.balance && typeof provider.balance === "object" ? provider.balance : null;
 		if (balance === null) return null;
 		const details = balance.details && typeof balance.details === "object" ? balance.details : null;
+		if (details === null && provider.meta?.balanceOnly) return el("p", "provider-meta", t("extra.balance") + " · " + formatMoney(balance.amount, balance.currency));
 		if (details === null) return null;
 		if (details.available === false) return el("p", "provider-meta", t("balance.deepseek.unavailable"));
 		if (typeof details.toppedUp === "number" || typeof details.granted === "number") {
@@ -2188,7 +2215,7 @@
 		}));
 	}
 	function createProviderCard(provider, deltas) {
-		const info = PROVIDER_INDEX[provider.id] || { name: provider.id, short: String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
+		const info = PROVIDER_INDEX[provider.id] || { name: provider.name || provider.id, short: provider.short || String(provider.id).slice(0, 3).toUpperCase(), order: 99 };
 		const card = el("article", "provider provider-" + provider.id);
 		const collapsed = collapsedProviders().has(provider.id);
 		if (collapsed) card.classList.add("is-collapsed");
@@ -2399,7 +2426,7 @@
 	function noteQuotaTransitions(providers) {
 		if (!NATIVE) return;
 		for (const provider of providers) {
-			if (!provider || provider.servedStale || provider.status !== "ok") continue;
+			if (!provider || provider.meta?.snapshotAt || provider.servedStale || provider.status !== "ok") continue;
 			const id = provider.id;
 			const account = JSON.stringify([provider.account?.ref, provider.account?.id, provider.plan]);
 			function observe(metric, identity, low) {
@@ -2680,6 +2707,8 @@
 		SETTINGS_PATH.textContent = state.settings && state.settings.file ? state.settings.file : "~/.dsh-provider-usage/desktop.json";
 		renderSettingsWarnings();
 		renderCredentialRows();
+		editAccount(null);
+		renderExtraAccounts();
 
 		updateLaunchUI();
 		renderUpdateSettings();
@@ -2863,6 +2892,123 @@
 			setCredentialRowBusy(field.provider, false);
 		}
 	}
+	const EXTRA_VENDORS = {
+		OPENROUTER: "OpenRouter", VERCEL: "Vercel AI Gateway", DEEPSEEK: "DeepSeek",
+		OPENCODE_GO: "OpenCode GO", COMMAND_CODE: "Command Code",
+		GLM_CN: "GLM · BigModel", GLM_INTL: "GLM · Z.ai",
+		KIMI_CN: "Kimi Code · CN", KIMI_INTL: "Kimi Code · Intl",
+		MINIMAX_CN: "MiniMax · CN", MINIMAX_INTL: "MiniMax · Intl"
+	};
+	const extraUI = {};
+	for (const id of ["settings", "vendor", "list", "key", "alias", "save", "cancel", "status", "codex", "claude"]) {
+		extraUI[id] = document.getElementById("extra-" + id);
+	}
+	let editingAccount = null;
+	let accountBusy = false;
+	function editAccount(row) {
+		editingAccount = row;
+		extraUI.vendor.disabled = Boolean(row);
+		extraUI.vendor.value = row ? row.vendor : "OPENROUTER";
+		extraUI.alias.value = row ? row.alias : "";
+		extraUI.alias.placeholder = t("extra.alias");
+		extraUI.key.value = "";
+		extraUI.key.placeholder = t(row ? "extra.keep" : "credentials.placeholder");
+		extraUI.save.textContent = t(row ? "credentials.save" : "extra.add");
+		extraUI.cancel.hidden = !row;
+		extraUI.status.textContent = "";
+	}
+
+	async function changeAccount(body) {
+		if (accountBusy || state.saving) return;
+		accountBusy = true;
+		extraUI.settings.disabled = true;
+		SETTINGS_SAVE.disabled = true;
+		extraUI.status.textContent = t("credentials.saving");
+		try {
+			const result = await api("/api/accounts", { method: "POST", body });
+			state.config.extraAccounts = result.extraAccounts;
+			alertBaselines.clear();
+			state.balances = {};
+			if (body.action === "add" || (body.ref && body.ref === editingAccount?.ref)) editAccount(null);
+			renderExtraAccounts();
+			extraUI.status.textContent = t("settings.saved");
+			// A forced request already running may still refer to the old key.
+			if (state.inflight) await state.inflight;
+			void refreshUsage({ force: true });
+		} catch (error) {
+			renderExtraAccounts();
+			extraUI.status.textContent = t(error.status === 400 ? "extra.invalid" : "extra.failed");
+		} finally {
+			accountBusy = false;
+			extraUI.settings.disabled = false;
+			SETTINGS_SAVE.disabled = state.saving;
+		}
+	}
+
+	function renderExtraAccounts() {
+		const extra = state.config.extraAccounts || { accounts: [] };
+		extraUI.codex.checked = Boolean(extra.codex);
+		extraUI.claude.checked = Boolean(extra.claude);
+		extraUI.list.replaceChildren();
+		for (const account of extra.accounts) {
+			const label = EXTRA_VENDORS[account.vendor] + (account.alias ? " · " + account.alias : "");
+			const row = el("div", "credential-controls extra-account");
+			row.appendChild(el("span", "credential-label", label));
+			const toggle = el("input", "switch");
+			toggle.type = "checkbox";
+			toggle.checked = account.enabled;
+			toggle.setAttribute("aria-label", label);
+			toggle.addEventListener("change", () => changeAccount({ ...account, enabled: toggle.checked, action: "edit", value: "" }));
+			row.appendChild(toggle);
+			const edit = el("button", "button button-ghost", t("extra.edit"));
+			edit.type = "button";
+			edit.setAttribute("aria-label", t("extra.edit") + " · " + label);
+			edit.addEventListener("click", () => {
+				editAccount(account);
+				extraUI.alias.focus();
+			});
+			row.appendChild(edit);
+			const remove = el("button", "button button-ghost", t("extra.delete"));
+			remove.type = "button";
+			let armed = false;
+			remove.addEventListener("click", () => {
+				if (armed) return changeAccount({ action: "delete", ref: account.ref });
+				armed = true;
+				remove.textContent = t("extra.confirm");
+				setTimeout(() => { armed = false; remove.textContent = t("extra.delete"); }, 4000);
+			});
+			row.appendChild(remove);
+			extraUI.list.appendChild(row);
+		}
+	}
+
+	function bindExtraAccounts() {
+		for (const [value, name] of Object.entries(EXTRA_VENDORS)) {
+			const option = el("option", "", name);
+			option.value = value;
+			extraUI.vendor.appendChild(option);
+		}
+		// Do not carry a pending key to a different provider or region.
+		extraUI.vendor.addEventListener("change", () => { extraUI.key.value = ""; });
+		const submit = () => changeAccount({
+			action: editingAccount ? "edit" : "add",
+			ref: editingAccount?.ref,
+			enabled: editingAccount?.enabled ?? true,
+			vendor: extraUI.vendor.value,
+			alias: extraUI.alias.value.trim().toUpperCase(),
+			value: extraUI.key.value.trim()
+		});
+		extraUI.save.addEventListener("click", submit);
+		extraUI.cancel.addEventListener("click", () => editAccount(null));
+		for (const input of [extraUI.alias, extraUI.key]) input.addEventListener("keydown", event => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				submit();
+			}
+		});
+		for (const input of [extraUI.codex, extraUI.claude]) input.addEventListener("change", () =>
+			changeAccount({ action: "snapshots", codex: extraUI.codex.checked, claude: extraUI.claude.checked }));
+	}
 	function updateProviderNotes() {
 		if (!state.config) return;
 		for (const row of PROVIDER_SWITCHES) {
@@ -2932,6 +3078,7 @@
 
 	function closeSettings() {
 		if (SETTINGS_EL.hidden) return;
+		editAccount(null);
 		SETTINGS_EL.hidden = true;
 		SETTINGS_EL.setAttribute("aria-hidden", "true");
 		nativePost({ type: "settings", open: false });
@@ -3029,7 +3176,7 @@
 
 	async function saveSettings(event) {
 		event.preventDefault();
-		if (state.saving || !state.config) return;
+		if (accountBusy || state.saving || !state.config) return;
 		const modeInput = document.querySelector('input[name="panelMode"]:checked');
 		const patch = {
 			glmResetAutoUse: AUTO_REDEEM_TOGGLE.checked,
@@ -3115,6 +3262,7 @@
 	}
 
 	function bindEvents() {
+		bindExtraAccounts();
 		REFRESH_BUTTON.addEventListener("click", () => {
 			refreshUsage({ force: true, manual: true });
 		});

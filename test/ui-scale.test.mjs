@@ -21,7 +21,7 @@ const WIDGET_SCALE = { text: ["9px", "10px", "11px", "12px"], radius: ["3px", "6
 
 const PANEL_TOKENS = read("../desktop/ui/style-parts/00-preamble-tokens.css");
 const PANEL_CSS = styleParts.map((name) => read(path.join("..", "desktop", "ui", "style-parts", name))).join("");
-const SETTINGS_PARTS = ["15-settings-widgets.js", "17-settings-page-state.js", "18-settings-page-cards.js", "19-settings-page-render.js"];
+const SETTINGS_PARTS = ["15-settings-widgets.js", "16-extra-accounts.js", "17-settings-page-state.js", "18-settings-page-cards.js", "19-settings-page-render.js"];
 const SETTINGS_SOURCE = SETTINGS_PARTS.map((name) => read(path.join("..", "lib", "client", "parts", name))).join("\n");
 const SHELL_SOURCE = read("../lib/client/parts/14-settings-shell.js");
 
@@ -186,8 +186,8 @@ test("every settings-page control carries its hover and focus class", () => {
 		const expected = tag === "button" ? 'className: "dpu-cfg-' : 'className: "dpu-cfg-input"';
 		assert.ok(props.includes(expected), "a <" + tag + "> without its dpu-cfg class:\n" + props);
 	}
-	// 7 buttons (one of them the shared ▲/▼), 1 text field, 2 selects.
-	assert.equal(seen.length, 10, "buttons, text inputs and selects on the settings page");
+	// 9 button templates (including account actions and jump), 3 text fields, 3 selects.
+	assert.equal(seen.length, 15, "buttons, text inputs and selects on the settings page");
 	assert.equal([...SETTINGS_SOURCE.matchAll(/className: "dpu-cfg"/g)].length, 3, "each of the page's three roots resolves the scale variables");
 	assert.doesNotMatch(SETTINGS_SOURCE, /padding: "3px 10px"|padding: "4px 6px"/, "small controls read PS.buttonSmall / PS.selectSmall");
 

@@ -4,7 +4,7 @@
 	function noteQuotaTransitions(providers) {
 		if (!NATIVE) return;
 		for (const provider of providers) {
-			if (!provider || provider.servedStale || provider.status !== "ok") continue;
+			if (!provider || provider.meta?.snapshotAt || provider.servedStale || provider.status !== "ok") continue;
 			const id = provider.id;
 			const account = JSON.stringify([provider.account?.ref, provider.account?.id, provider.plan]);
 			function observe(metric, identity, low) {

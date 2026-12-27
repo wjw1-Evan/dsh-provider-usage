@@ -1616,6 +1616,16 @@ input.is-invalid {
 	border-top: 1px solid var(--line);
 }
 
+
+.extra-editor {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 6px;
+	margin: 10px 0 14px;
+}
+.extra-editor select { width: 100%; max-width: 100%; }
+.extra-account .credential-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.extra-account .switch { flex-shrink: 0; }
 .button {
 	height: 28px;
 	padding: 0 13px;

@@ -23,6 +23,7 @@
  */
 
 import { PROVIDER_READ_TIMEOUT_MS, carryBalance, carryOpencodeUsage, errorResult, settledValue } from "../../lib/usage-result.js";
+import { readExtraUsage } from "../../lib/providers/extra-usage.js";
 import { createHash } from "node:crypto";
 import { createCredentialResolver } from "./credentials.mjs";
 import { normalizeDesktopConfig } from "./config.mjs";
@@ -295,6 +296,33 @@ export function createUsageCollector(options = {}) {
 	/** @type {Map<string, { key: string, at: number, pending: boolean, promise: Promise<any> | undefined, value: any, lastGood: any, goodAt?: number }>} */
 	const cache = new Map();
 
+	// The named-account batch has its own identity and in-flight request.
+	// Never fall back to another source if a Keychain entry disappears.
+	let extraCache;
+	function readExtras(config, force) {
+		const extra = config.extraAccounts;
+		const refs = extra.accounts.filter(row => row.enabled).map(row => row.ref);
+		if (!refs.length && !extra.codex && !extra.claude) {
+			extraCache = undefined;
+			return Promise.resolve([]);
+		}
+		const key = JSON.stringify(extra) + credentialsSignature(config.credentials, refs);
+		const ttl = extra.codex || extra.claude ? Math.min(config.cacheMs, 30000) : config.cacheMs;
+		if (extraCache?.key === key && (extraCache.pending || (!force && now() - extraCache.at < ttl))) {
+			return extraCache.promise;
+		}
+		const entry = { key, pending: true, at: 0, promise: undefined };
+		entry.promise = readExtraUsage(extra, async ref => config.credentials[ref] ?? null, {
+			env: options.env, fetchImpl
+		}).then(rows => {
+			entry.at = now();
+			for (const row of rows) Object.defineProperty(row, "dataAt", { value: entry.at, enumerable: false });
+			return rows;
+		}).finally(() => { entry.pending = false; });
+		extraCache = entry;
+		return entry.promise;
+	}
+
 	function configNow() {
 		return normalizeDesktopConfig(getConfig());
 	}
@@ -409,7 +437,7 @@ export function createUsageCollector(options = {}) {
 		const config = configNow();
 		const enabled = PROVIDER_IDS.filter((id) => isEnabled(id, config));
 		const fetchedAt = new Date(now()).toISOString();
-		if (enabled.length === 0) {
+		if (enabled.length === 0 && !config.extraAccounts.codex && !config.extraAccounts.claude && !config.extraAccounts.accounts.some(row => row.enabled)) {
 			return {
 				ok: false,
 				providers: [],
@@ -422,7 +450,12 @@ export function createUsageCollector(options = {}) {
 			};
 		}
 		const resolver = resolverFor(config);
-		const providers = await Promise.all(enabled.map((id) => readProvider(id, config, force, resolver)));
+		const [providers, extraRows] = await Promise.all([
+			Promise.all(enabled.map((id) => readProvider(id, config, force, resolver))),
+			readExtras(config, force)
+		]);
+		providers.push(...extraRows);
+		enabled.push(...extraRows.map(row => row.id));
 		const failures = providers.filter((provider) => provider.status === "error");
 		// The age of what is on screen is the oldest value being displayed: a
 		// cached answer must not advance the "Updated" stamp just because a poll
@@ -478,6 +511,7 @@ export function createUsageCollector(options = {}) {
 	 * @param {string} [id]
 	*/
 	function invalidate(id) {
+		if (id === undefined) extraCache = undefined;
 		const ids = typeof id === "string" ? [id] : [...cache.keys()];
 		for (const providerId of ids) {
 			const entry = cache.get(providerId);
