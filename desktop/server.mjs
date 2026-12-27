@@ -42,7 +42,7 @@ import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isVaultRef, desktopAccounts, applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
 import { createDesktopVault, KeychainAccessError } from "./lib/keychain.mjs";
-import { accountFamily as providerId, environmentExtras, detectLocalAccounts, EXTRA_KEY_REFS } from "../lib/providers/accounts.js";
+import { acceptsAccountKey, accountFamily as providerId, environmentExtras, detectLocalAccounts, EXTRA_KEY_REFS } from "../lib/providers/accounts.js";
 import { readCommandCodeAuthFile } from "../lib/providers/command-code.js";
 import { readOpencodeAuthJson, readOpencodeDbCredential, resolveOpencodeDbFile } from "../lib/opencode-console/store.js";
 import { createCredentialResolver, environmentCredential } from "./lib/credentials.mjs";
@@ -105,7 +105,7 @@ const ACCOUNT_OPTIONS = {
 };
 
 function vendorFamily(vendor) {
-	return typeof vendor === "string" ? vendor.replace(/^(GLM|KIMI|MINIMAX)_(CN|INTL)$/, "$1") : "";
+	return typeof vendor === "string" ? providerId(vendor).toUpperCase().replaceAll("-", "_") : "";
 }
 
 function primaryVendor(provider, config) {
@@ -345,7 +345,10 @@ export function createDesktopServer(options = {}) {
 	}
 
 	function localRef(vendor) {
-		return Object.hasOwn(EXTRA_KEY_REFS, vendor) ? EXTRA_KEY_REFS[vendor].find(environmentKey) : undefined;
+		return Object.hasOwn(EXTRA_KEY_REFS, vendor) ? EXTRA_KEY_REFS[vendor].find(ref => {
+			const value = environmentKey(ref);
+			return value && acceptsAccountKey(vendor, value);
+		}) : undefined;
 	}
 
 	function usageConfig() {
@@ -372,12 +375,19 @@ export function createDesktopServer(options = {}) {
 		const { config } = disk;
 		const extra = config.extraAccounts;
 		const occupied = new Set(extra.accounts.map(row => providerId(row.vendor)));
+		// Freeze existing families before adding anything. A first launch can
+		// link every distinct official region, but later launches cannot add
+		// siblings to an already configured (even disabled) family.
+		const linked = new Set();
 		const before = extra.accounts.length;
 		let statuses;
 		for (const row of candidates) {
 			if (extra.accounts.length >= 16) break;
 			const id = providerId(row.vendor);
-			if (occupied.has(id) || config.environmentAccounts[id] === false || isVaultRef(row.ref) || !environmentKey(row.ref)) continue;
+			const slot = Object.hasOwn(EXTRA_KEY_REFS, row.vendor) ? row.vendor : id;
+			const key = environmentKey(row.ref);
+			if (occupied.has(id) || linked.has(slot) || extra.accounts.some(existing => existing.ref === row.ref)
+				|| config.environmentAccounts[id] === false || isVaultRef(row.ref) || !key || !acceptsAccountKey(row.vendor, key)) continue;
 			if (Object.hasOwn(ACCOUNT_OPTIONS, id)) {
 				const [flag] = ACCOUNT_OPTIONS[id];
 				if (!config[flag] || config.accountAliases[id]) continue;
@@ -387,7 +397,7 @@ export function createDesktopServer(options = {}) {
 				if (statuses[id].configured) continue;
 			}
 			extra.accounts.push(row);
-			occupied.add(id);
+			linked.add(slot);
 		}
 		if (before === extra.accounts.length) return;
 		// Preserve unrelated and future settings verbatim in the document.
@@ -756,7 +766,7 @@ export function createDesktopServer(options = {}) {
 					if (typeof edit.vendor !== "string" || typeof edit.alias !== "string" || typeof edit.enabled !== "boolean") return invalid();
 					if (typeof edit.value !== "string" || edit.value.length > MAX_CREDENTIAL_LENGTH || /[\x00-\x1f\x7f]/.test(edit.value)) return invalid();
 					const value = edit.value.trim();
-					if (add && !value) return invalid();
+					if (value ? !acceptsAccountKey(edit.vendor, value) : add) return invalid();
 					const moving = existing && existing.vendor !== edit.vendor;
 					const primary = providerId(edit.vendor);
 					const status = Object.hasOwn(ACCOUNT_OPTIONS, primary) && credentialStatuses(load().config)[primary];

@@ -4,7 +4,7 @@ import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ACCOUNT_VENDORS, EXTRA_KEY_REFS, detectLocalAccounts, environmentExtras } from "../lib/providers/accounts.js";
+import { ACCOUNT_VENDORS, EXTRA_KEY_REFS, acceptsAccountKey, accountFamily, detectLocalAccounts, environmentExtras } from "../lib/providers/accounts.js";
 
 const alternate = {
 	OPENCODE_GO: ["OPENCODE_API_KEY", "OPENCODE_CONSOLE_TOKEN"],
@@ -13,13 +13,13 @@ const alternate = {
 	MINIMAX_INTL: ["MINIMAX_API_TOKEN"],
 	...EXTRA_KEY_REFS
 };
-const hasValue = value => typeof value === "string" && value.trim() !== "";
 async function filePresent(path) {
 	const info = await lstat(path).catch(() => null);
 	return Boolean(info?.isFile() && info.size > 0);
 }
 
-const familyOf = vendor => vendor.replace(/_(INTL|CN)$/, "");
+// Credential Manager stores removal preferences as uppercase family codes.
+const familyOf = vendor => accountFamily(vendor).toUpperCase().replaceAll("-", "_");
 
 export async function providerGroups(input, env = process.env) {
 	const groups = { providers: [], more: [] };
@@ -27,9 +27,9 @@ export async function providerGroups(input, env = process.env) {
 	const home = env.USERPROFILE || env.HOME || homedir();
 	const opencode = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode");
 	const local = input.smoke ? {} : await detectLocalAccounts(env, home);
-	const detected = new Set(environmentExtras(env).accounts.map(a => a.vendor));
+	const detected = new Set(environmentExtras(env).accounts.filter(a => acceptsAccountKey(a.vendor, env[a.ref])).map(a => a.vendor));
 	for (const [vendor, names] of Object.entries(alternate)) {
-		if (names.some(key => hasValue(env[key]))) detected.add(vendor);
+		if (names.some(key => acceptsAccountKey(vendor, env[key]))) detected.add(vendor);
 	}
 	if (!input.smoke) {
 		if (await filePresent(join(opencode, "auth.json")) || await filePresent(join(opencode, "opencode.db"))) detected.add("OPENCODE_GO");

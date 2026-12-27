@@ -106,9 +106,10 @@ test("Windows settings separate detected and saved providers from setup without 
 		const env = { USERPROFILE: home, HOME: home, DSH_PROVIDER_USAGE_HOME: home, XDG_DATA_HOME: home };
 		const empty = await providerGroups({}, env);
 		assert.deepEqual(empty.providers, []);
-		assert.deepEqual(empty.more.filter(row => row.kind === "provider").map(row => row.vendor), [
-			"DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO", "GLM_CN", "KIMI_CN", "MINIMAX_CN"
-		]);
+		assert.deepEqual(new Set(empty.more.filter(row => row.kind === "provider").map(row => row.vendor)), new Set([
+			"DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO", "GLM_CN", "KIMI_CN", "MINIMAX_CN",
+			"XIAOMI", "XIAOMI_TOKEN_PLAN_CN", "MOONSHOT_CN"
+		]));
 		assert.equal(empty.more.filter(row => row.kind === "snapshot").length, 2);
 		for (const [folder, file] of [[".codex", "auth.json"], [".claude", ".credentials.json"], [".commandcode", "auth.json"], ["opencode", "auth.json"]]) {
 			mkdirSync(join(home, folder));
@@ -162,7 +163,7 @@ test("Windows uses one account entry per vendor across regions, legacy defaults 
 	const accounts = ACCOUNT_VENDORS.map(vendor => ({ vendor, enabled: true }));
 	accounts.push({ vendor: "KIMI_INTL", enabled: false }, { vendor: "DEEPSEEK", enabled: true });
 	const { providers, more } = await providerGroups({ smoke: true, accounts });
-	assert.equal(providers.length, 8);
+	assert.equal(providers.length, 11);
 	assert.ok(providers.every(row => row.kind === "provider"));
 	assert.ok(more.every(row => row.kind === "snapshot"));
 	assert.deepEqual(providers.find(row => row.vendor.startsWith("KIMI")), {
@@ -246,4 +247,90 @@ test("Windows imported gateway accounts use their own keys and removed providers
 	assert.ok(providers.some(row => row.vendor === "VERCEL"));
 	extra.profiles.OPENROUTER_API_KEY.vendor = "VERCEL";
 	await assert.rejects(windowsExtraUsage(extra), /Invalid default provider/);
+});
+
+test("Windows separates MiMo from Token Plan and keeps regions together without restoring removed families", async () => {
+	const env = {
+		XIAOMI_API_KEY: "sk-private", XIAOMI_TOKEN_PLAN_SGP_API_KEY: "tp-private",
+		MOONSHOT_INTL_API_KEY: "private-moon"
+	};
+	const detected = await providerGroups({}, env);
+	for (const vendor of ["XIAOMI", "XIAOMI_TOKEN_PLAN_SGP", "MOONSHOT_INTL"]) {
+		assert.ok(detected.providers.some(row => row.vendor === vendor && row.state === "detected"));
+	}
+	assert.doesNotMatch(JSON.stringify(detected), /private|API_KEY/);
+	const { providers, more } = await providerGroups({
+		removed: ["MOONSHOT"],
+		accounts: [{ vendor: "XIAOMI_TOKEN_PLAN_AMS", enabled: false }, { vendor: "XIAOMI_TOKEN_PLAN_CN", enabled: true }]
+	}, env);
+	assert.ok(more.some(row => row.vendor === "MOONSHOT_CN"));
+	assert.deepEqual(providers.find(row => row.vendor.startsWith("XIAOMI_TOKEN_PLAN")), {
+		kind: "provider", vendor: "XIAOMI_TOKEN_PLAN_AMS", state: "saved", count: 2, active: 1
+	});
+});
+
+test("Windows displays vendor-reported balance details and billing credits independently", () => {
+	const providers = [
+		{ name: "MiMo", balance: { currency: "CNY", amount: 3, details: { frozen: 1.5, creditLimit: 100, creditAvailable: 25 } } },
+		{ name: "Moonshot", balance: { currency: "CNY", amount: 4, details: { toppedUp: 3, granted: 1 } } },
+		{ name: "Token Plan", windows: [{ key: "billing-period", unit: "credits", used: 22, cap: 100, remaining: 78, percent: 22 }] }
+	];
+	const zh = displayLines({ providers }, true);
+	assert.match(zh, /MiMo\nCNY  3\.00\n  冻结  CNY 1\.50/);
+	assert.match(zh, /充值  CNY 3\.00\n  赠送  CNY 1\.00/);
+	assert.match(zh, /计费周期   已用 22%\n  22 \/ 100 积分\n  剩余 78 积分/);
+	assert.match(displayLines({ providers }), /Billing period   22% used\n  22 \/ 100 credits\n  Remaining 78 credits/);
+});
+
+test("Windows binds all MiMo and Moonshot slots to their own hosts after region edits", async () => {
+	const extra = { legacy: {}, profiles: {} };
+	const entries = [
+		["XIAOMI", "sk-wallet", "api.xiaomimimo.com"],
+		["XIAOMI_TOKEN_PLAN_CN", "tp-cn", "token-plan-cn.xiaomimimo.com"],
+		["XIAOMI_TOKEN_PLAN_SGP", "tp-sgp", "token-plan-sgp.xiaomimimo.com"],
+		["XIAOMI_TOKEN_PLAN_AMS", "tp-ams", "token-plan-ams.xiaomimimo.com"],
+		["MOONSHOT_CN", "moon-cn", "api.moonshot.cn"],
+		["MOONSHOT_INTL", "moon-intl", "api.moonshot.ai"]
+	];
+	for (const [vendor, key] of entries) {
+		const ref = vendor + "_API_KEY";
+		extra.profiles[ref] = { vendor, alias: "", automatic: false };
+		extra.legacy[ref] = key;
+	}
+	const calls = new Map();
+	const options = { fetchImpl: async (url, init) => {
+		const host = new URL(url).hostname;
+		calls.set(host, init.headers.Authorization);
+		if (host === "api.xiaomimimo.com") return Response.json({
+			object: "balance", is_available: true, balance_infos: [{ currency: "CNY", total_available: "2.55", frozen_balance: "1.25" }]
+		});
+		if (host.startsWith("token-plan-")) return Response.json({
+			object: "token_plan", period: { start_at: "2026-09-21 23:59:59", end_at: "2027-09-21 23:59:59" },
+			quota: { total_credits: 100, used_credits: 25, remaining_credits: 75 }
+		});
+		return Response.json({ code: 0, status: true, data: { available_balance: 20, cash_balance: -1, voucher_balance: 20 } });
+	} };
+	const result = await windowsExtraUsage(extra, options);
+	for (const [, key, host] of entries) assert.equal(calls.get(host), "Bearer " + key);
+	const text = displayLines({ providers: result }, true);
+	assert.match(text, /CNY  2\.55\n  冻结  CNY 1\.25/);
+	assert.match(text, /计费周期   已用 25%\n  25 \/ 100 积分\n  剩余 75 积分\n  重置时间/);
+	assert.match(text, /USD  20\.00\n  充值  USD -1\.00\n  赠送  USD 20\.00/);
+	assert.doesNotMatch(text, /sk-wallet|tp-sgp|moon-intl/);
+	calls.clear();
+	delete extra.profiles.XIAOMI_TOKEN_PLAN_CN_API_KEY;
+	const profile = extra.profiles.XIAOMI_TOKEN_PLAN_AMS_API_KEY;
+	profile.vendor = "XIAOMI_TOKEN_PLAN_CN";
+	profile.alias = "WORK";
+	await windowsExtraUsage(extra, options);
+	assert.equal(calls.get("token-plan-cn.xiaomimimo.com"), "Bearer tp-ams");
+	assert.ok(!calls.has("token-plan-ams.xiaomimimo.com"));
+	const ref = "DSH_QUOTA_XIAOMI_TOKEN_PLAN_AMS_KEY_OFFICE";
+	extra.accounts = [{ vendor: "XIAOMI_TOKEN_PLAN_AMS", alias: "OFFICE", ref, enabled: true }];
+	extra.credentials = { [ref]: "tp-office" };
+	const combined = await windowsExtraUsage(extra, options);
+	assert.ok(combined.some(row => row.name.includes("OFFICE")));
+	assert.equal(calls.get("token-plan-ams.xiaomimimo.com"), "Bearer tp-office");
+	profile.vendor = "XIAOMI";
+	await assert.rejects(windowsExtraUsage(extra, options), /Invalid default provider/);
 });

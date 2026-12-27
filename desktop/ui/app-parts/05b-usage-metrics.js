@@ -365,6 +365,16 @@
 		return balance && numberOf(balance.amount) !== null ? formatMoney(balance.amount, balance.currency) : "";
 	}
 
+	// Wallet APIs may omit individual components. Do not invent a zero for
+	// an unavailable field, or count credit and frozen funds as cash.
+	function walletBreakdown(balance) {
+		const details = balance.details || {};
+		return ["toppedUp", "granted", "frozen", "creditAvailable", "creditLimit"]
+			.filter(name => Number.isFinite(details[name]))
+			.map(name => t("balance.wallet." + name, { amount: formatMoney(details[name], balance.currency) }))
+			.join(" · ");
+	}
+
 	function balanceTitleOf(provider, balance, delta) {
 		const text = balanceTextOf(balance);
 		if (delta) {
@@ -374,7 +384,8 @@
 			});
 		}
 		const parts = balance && balance.details && typeof balance.details === "object" ? balance.details : null;
-		const details = parts !== null && numberOf(parts.purchased) !== null
+		const details = /^(xiaomi|moonshot)(?:_|:|$)/.test(provider?.id) ? walletBreakdown(balance)
+			: parts !== null && numberOf(parts.purchased) !== null
 			? t("balance.details.extra", {
 				purchased: formatMoney(parts.purchased, balance.currency),
 				free: formatMoney(numberOf(parts.free) ?? 0, balance.currency)

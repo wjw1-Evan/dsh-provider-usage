@@ -6,6 +6,11 @@
 		GLM_CN: "GLM · BigModel", GLM_INTL: "GLM · Z.ai",
 		KIMI_CN: "Kimi Code · CN", KIMI_INTL: "Kimi Code · Intl",
 		MINIMAX_CN: "MiniMax · CN", MINIMAX_INTL: "MiniMax · Intl",
+		XIAOMI: "Xiaomi MiMo",
+		XIAOMI_TOKEN_PLAN_CN: "Xiaomi MiMo Token Plan · CN",
+		XIAOMI_TOKEN_PLAN_SGP: "Xiaomi MiMo Token Plan · SGP",
+		XIAOMI_TOKEN_PLAN_AMS: "Xiaomi MiMo Token Plan · AMS",
+		MOONSHOT_CN: "Moonshot · CN", MOONSHOT_INTL: "Moonshot · Intl",
 		OPENCODE_CONSOLE: "OpenCode Console"
 	};
 	const ADAPTERS = {
@@ -57,16 +62,19 @@
 		return result;
 	}
 
+	function accountFamily(vendor) {
+		return vendor.replace(/_(CN|INTL|SGP|AMS)$/, "");
+	}
+
 	function editAccount(row) {
 		editingAccount = row;
 		extraUI.vendor.replaceChildren();
 		const options = row ? [[row.vendor, row.label || ACCOUNT_TYPES[row.vendor]]] : Object.entries(ACCOUNT_TYPES);
-		// Existing keys may move between the two official regions of the
-		// same provider. A different provider must always get a new account.
-		const family = row?.vendor.match(/^(GLM|KIMI|MINIMAX)(?:_CN|_INTL)?$/)?.[1];
-		if (family) {
-			for (const vendor of [family + "_CN", family + "_INTL"]) {
-				if (vendor !== row.vendor) options.push([vendor, ACCOUNT_TYPES[vendor]]);
+		// Offer only regions of the same product. MiMo balance and Token
+		// Plan credentials, like Moonshot and Kimi Code, are independent.
+		if (row) {
+			for (const [vendor, label] of Object.entries(ACCOUNT_TYPES)) {
+				if (vendor !== row.vendor && accountFamily(vendor) === accountFamily(row.vendor)) options.push([vendor, label]);
 			}
 		}
 		for (const [value, name] of options) {
@@ -103,7 +111,7 @@
 			} else {
 				state.config.extraAccounts = result.extraAccounts;
 				if (body.action === "delete") {
-					discovered.vendors = (discovered.vendors || []).filter(vendor => vendor !== body.vendor);
+					discovered.vendors = (discovered.vendors || []).filter(vendor => accountFamily(vendor) !== accountFamily(body.vendor));
 				}
 			}
 			alertBaselines.clear();
@@ -187,7 +195,7 @@
 		const detected = document.getElementById("detected-accounts");
 		detected.replaceChildren();
 		for (const vendor of discovered.vendors || []) {
-			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor)) continue;
+			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => accountFamily(a.vendor) === accountFamily(vendor))) continue;
 			const row = el("div", "credential-controls extra-account");
 			const label = el("div", "switch-text");
 			label.appendChild(el("strong", "", ACCOUNT_TYPES[vendor]));
@@ -219,6 +227,11 @@
 			const vendor = extraUI.vendor.value;
 			const alias = extraUI.alias.value.trim().toUpperCase();
 			const value = extraUI.key.value.trim();
+			if (value && ((vendor === "XIAOMI" && !/^sk-\S+$/.test(value))
+				|| (accountFamily(vendor) === "XIAOMI_TOKEN_PLAN" && !/^tp-\S+$/.test(value)))) {
+				extraUI.status.textContent = t("extra.mimoKey");
+				return;
+			}
 			const primary = adapterAccounts();
 			const present = [...primary, ...(state.config.extraAccounts?.accounts || [])];
 			const same = account => editingAccount && (account.provider

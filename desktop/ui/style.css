@@ -471,6 +471,8 @@ html.browser .panel {
 .provider-glm .provider-badge { background: var(--provider-glm); }
 .provider-kimi .provider-badge { background: var(--provider-kimi); }
 .provider-minimax .provider-badge { background: var(--provider-minimax); }
+.provider[class*="provider-xiaomi"] .provider-badge { background: #bd4d00; }
+.provider[class*="provider-moonshot"] .provider-badge { background: #4850aa; }
 
 .provider-title {
 	min-width: 0;

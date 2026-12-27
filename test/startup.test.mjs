@@ -147,3 +147,56 @@ test("a stalled provider cannot block other startup accounts or add itself after
 	await delay(0);
 	assert.deepEqual(patch.primaryAccounts.map(row => row.id), ["kimi"]);
 });
+
+test("MiMo and Moonshot discover distinct regions once and respect DSH routing of shared names", async t => {
+	isolate(t);
+	const wire = installWire({});
+	const refs = {
+		XIAOMI: "XIAOMI_API_KEY", XIAOMI_TOKEN_PLAN_CN: "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+		XIAOMI_TOKEN_PLAN_SGP: "XIAOMI_TOKEN_PLAN_SGP_API_KEY", XIAOMI_TOKEN_PLAN_AMS: "XIAOMI_TOKEN_PLAN_WORK",
+		MOONSHOT_CN: "MOONSHOT_CN_API_KEY", MOONSHOT_INTL: "MOONSHOT_API_KEY"
+	};
+	const { open, config, settings } = fixture({
+		credentialMap: Object.fromEntries(Object.values(refs).map(ref => [ref, (ref.includes("TOKEN_PLAN") ? "tp-" : "sk-") + "synthetic-" + ref])),
+		providers: {
+			moonshotai: { apiKeyEnv: "MOONSHOT_API_KEY" },
+			work: { baseURL: "https://token-plan-ams.xiaomimimo.com/v1", apiKeyEnv: "XIAOMI_TOKEN_PLAN_WORK" }
+		}
+	});
+	const first = open();
+	t.after(first.disposeAll);
+	await delay(450);
+	const rows = config.extraAccounts.accounts;
+	assert.equal(rows.length, 6);
+	assert.deepEqual(Object.fromEntries(rows.map(row => [row.vendor, row.ref])), refs);
+	assert.ok(rows.every(row => row.enabled));
+	const { body } = await callRoute(first.routes, "/provider-usage/settings");
+	assert.deepEqual(body.detection.extras.suggestions.filter(row => row.ref === "MOONSHOT_API_KEY"),
+		[{ vendor: "MOONSHOT_INTL", ref: "MOONSHOT_API_KEY" }]);
+	assert.doesNotMatch(JSON.stringify([body, settings.updates]), /synthetic-/);
+	first.disposeAll();
+	config.extraAccounts.accounts = rows.filter(row => row.vendor !== "MOONSHOT_INTL");
+	config.extraAccounts.accounts.forEach(row => { row.enabled = false; });
+	t.after(open().disposeAll);
+	await delay(450);
+	assert.equal(settings.updates.length, 1);
+	assert.equal(wire.requests.length, 0);
+});
+
+test("ambiguous Moonshot credentials and custom endpoints are excluded from discovery", async t => {
+	isolate(t);
+	const { open, settings } = fixture({
+		credentialMap: { MOONSHOT_API_KEY: "sk-private", XIAOMI_API_KEY: "sk-private", XIAOMI_TOKEN_PLAN_CN_API_KEY: "sk-wrong-product" },
+		providers: {
+			moonshotai: { apiKeyEnv: "MOONSHOT_API_KEY" },
+			"moonshotai-cn": { apiKeyEnv: "MOONSHOT_API_KEY" },
+			xiaomi: { apiKeyEnv: "XIAOMI_API_KEY", baseURL: "https://api.xiaomimimo.com.example.com/v1" }
+		}
+	});
+	const instance = open();
+	t.after(instance.disposeAll);
+	await delay(450);
+	assert.deepEqual(settings.updates, []);
+	const { body } = await callRoute(instance.routes, "/provider-usage/settings");
+	assert.deepEqual(body.detection.extras.suggestions, []);
+});

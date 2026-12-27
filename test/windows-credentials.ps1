@@ -91,3 +91,54 @@ foreach ($name in @('OPENCODE_CONSOLE_TOKEN','DSH_QUOTA_KIMI_CN_KEY__INVALID','D
 [Environment]::SetEnvironmentVariable($scope + 'DEEPSEEK_API_KEY', '  ')
 $settings = [DshAccountSettings]::new($scope, $true)
 if ($settings.Accounts.Length -or $settings.Codex -or $settings.Claude) { throw 'Unsupported source enabled' }
+
+# Import all regions of new products once, without crossing product boundaries.
+$scope = 'Test-' + [guid]::NewGuid().ToString() + '/'
+$variables = @{
+    XIAOMI_API_KEY='sk-mimo'; XIAOMI_TOKEN_PLAN_CN_API_KEY='tp-cn'
+    XIAOMI_TOKEN_PLAN_SGP_API_KEY='tp-sgp'; DSH_QUOTA_XIAOMI_TOKEN_PLAN_AMS_KEY_WORK='tp-ams'
+    MOONSHOT_API_KEY='moon-cn'; MOONSHOT_INTL_API_KEY='moon-intl'; DSH_QUOTA_MOONSHOT_CN_KEY_TEAM='other'
+}
+foreach ($name in $variables.Keys) { [Environment]::SetEnvironmentVariable($scope + $name, $variables[$name]) }
+[DshCredentialStore]::FailOn = $scope + 'XIAOMI_TOKEN_PLAN_SGP_API_KEY/Source'
+$failed = $false
+try { [void][DshAccountSettings]::new($scope, $true) } catch { $failed = $true }
+if (!$failed -or ([DshAccountSettings]::new($scope)).Accounts.Length) { throw 'Partial region import left behind' }
+$settings = [DshAccountSettings]::new($scope, $true)
+$expected = @('sk-mimo','tp-cn','tp-sgp','tp-ams','moon-cn','moon-intl')
+if ($settings.Accounts.Length -ne $expected.Count) { throw 'Unexpected region count' }
+for ($i = 0; $i -lt $expected.Count; $i++) {
+    if ($settings.ReadKey($i) -cne $expected[$i]) { throw 'Incorrect regional source' }
+}
+if ($settings.Accounts[3].Alias -ne 'WORK') { throw 'Imported plan alias missing' }
+$rejected = $false
+try { $settings.SaveAccount(0, 'XIAOMI_TOKEN_PLAN_CN', 'OTHER', $true, '') } catch { $rejected = $true }
+if (!$rejected) { throw 'MiMo key transferred to Token Plan' }
+$settings.SaveAccount(3, 'XIAOMI_TOKEN_PLAN_SGP', 'EU', $true, '')
+$settings.DeleteAccount(2)
+$settings.DeleteAccount(1)
+$settings.SaveAccount(3, 'MOONSHOT_INTL', 'DISABLED', $false, '')
+$settings.DeleteAccount(2)
+$settings = [DshAccountSettings]::new($scope, $true)
+if ($settings.Accounts.Length -ne 3 -or $settings.Accounts[1].Vendor -ne 'XIAOMI_TOKEN_PLAN_SGP' -or $settings.ReadKey(1) -cne 'tp-ams') { throw 'Edited plan changed on restart' }
+if ($settings.Accounts[2].Enabled -or $settings.Accounts[2].Vendor -ne 'MOONSHOT_INTL') { throw 'Disabled region changed on restart' }
+
+$scope = 'Test-' + [guid]::NewGuid().ToString() + '/'
+[Environment]::SetEnvironmentVariable($scope + 'XIAOMI_TOKEN_PLAN_AMS_API_KEY', 'tp-ams')
+[Environment]::SetEnvironmentVariable($scope + 'MOONSHOT_INTL_API_KEY', 'intl')
+$settings = [DshAccountSettings]::new($scope, $true)
+$settings.SaveAccount(0, 'XIAOMI_TOKEN_PLAN_AMS', '', $false, '')
+$settings.DeleteAccount(1)
+[Environment]::SetEnvironmentVariable($scope + 'XIAOMI_TOKEN_PLAN_CN_API_KEY', 'tp-cn')
+[Environment]::SetEnvironmentVariable($scope + 'MOONSHOT_CN_API_KEY', 'cn')
+$settings = [DshAccountSettings]::new($scope, $true)
+if ($settings.Accounts.Length -ne 1 -or $settings.Accounts[0].Enabled) { throw 'Later saved or removed region did not block import' }
+
+$scope = 'Test-' + [guid]::NewGuid().ToString() + '/'
+[Environment]::SetEnvironmentVariable($scope + 'XIAOMI_API_KEY', 'tp-wrong')
+[Environment]::SetEnvironmentVariable($scope + 'XIAOMI_TOKEN_PLAN_CN_API_KEY', 'sk-wrong')
+$settings = [DshAccountSettings]::new($scope, $true)
+if ($settings.Accounts.Length) { throw 'MiMo and Token Plan keys must not be interchanged' }
+$failed = $false
+try { $settings.SaveAccount(-1, 'XIAOMI', 'OFFICE', $true, 'tp-wrong') } catch { $failed = $true }
+if (!$failed) { throw 'Incorrect MiMo key type accepted' }

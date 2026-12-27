@@ -349,6 +349,9 @@ node desktop/cli.mjs run       # 构建并用独立的设置目录启动
 
 | 服务商 | 默认引用 | 解析顺序 | 回退来源 |
 |---|---|---|---|
+| [Xiaomi MiMo](https://mimo.mi.com/docs/zh-CN/api/asset/balance-get) | `XIAOMI_API_KEY` | `sk-` · api.xiaomimimo.com | — |
+| [MiMo Token Plan](https://mimo.mi.com/docs/zh-CN/api/asset/credits-get) | `XIAOMI_TOKEN_PLAN_{CN,SGP,AMS}_API_KEY` | `tp-` · token-plan-{cn,sgp,ams}.xiaomimimo.com | — |
+| Moonshot [CN](https://platform.kimi.com/docs/api/balance) / [Intl](https://platform.kimi.ai/docs/api/balance) | `MOONSHOT_CN_API_KEY` / `MOONSHOT_INTL_API_KEY` | api.moonshot.cn / api.moonshot.ai | `MOONSHOT_API_KEY` |
 | OpenCode GO | `OPENCODE_GO_API_KEY` | `opencodeGoApiKeyEnv` → `dsh-opencode-go` 当前账号引用（仅当该条目启用）→ `OPENCODE_GO_API_KEY` → `OPENCODE_API_KEY` | `GET {baseUrl}/v1/usage` |
 | Command Code | `COMMANDCODE_API_KEY` | `commandCodeApiKeyEnv` → `COMMANDCODE_API_KEY` → CLI 登录文件 | `~/.commandcode/auth.json` 中的 `apiKey` |
 | GLM Code Plan | `ZAI_API_KEY` | `glmApiKeyEnv` → `ZAI_CODING_CN_API_KEY` → `ZAI_API_KEY` → `ZHIPU_API_KEY` → `GLM_API_KEY` → `BIGMODEL_API_KEY` | — |

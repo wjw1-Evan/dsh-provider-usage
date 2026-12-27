@@ -110,6 +110,14 @@
 			"window.five-hour": "5 小时窗口",
 			"window.weekly": "周窗口",
 			"window.monthly": "月窗口",
+			"window.billing-period": "计费周期",
+			"balance.wallet.unavailable": "当前账户余额不可用",
+			"balance.wallet.toppedUp": "现金 {amount}",
+			"balance.wallet.granted": "赠送 {amount}",
+			"balance.wallet.frozen": "冻结 {amount}",
+			"balance.wallet.creditAvailable": "可用授信 {amount}",
+			"balance.wallet.creditLimit": "授信上限 {amount}",
+			"extra.mimoKey": "MiMo 余额使用 sk- 密钥，Token Plan 使用 tp- 密钥。",
 			"window.mcp": "MCP 工具 （月）",
 			"window.token": "Token 窗口",
 			"window.other": "其他窗口",
@@ -362,6 +370,14 @@
 			"window.five-hour": "5-hour window",
 			"window.weekly": "Weekly",
 			"window.monthly": "Monthly",
+			"window.billing-period": "Billing period",
+			"balance.wallet.unavailable": "Account balance unavailable",
+			"balance.wallet.toppedUp": "Cash {amount}",
+			"balance.wallet.granted": "Granted {amount}",
+			"balance.wallet.frozen": "Frozen {amount}",
+			"balance.wallet.creditAvailable": "Available credit {amount}",
+			"balance.wallet.creditLimit": "Credit limit {amount}",
+			"extra.mimoKey": "Use an sk- key for MiMo balance or a tp- key for Token Plan.",
 			"window.mcp": "MCP tools (monthly)",
 			"window.token": "Token window",
 			"window.other": "Other window",
@@ -1463,6 +1479,16 @@
 		return balance && numberOf(balance.amount) !== null ? formatMoney(balance.amount, balance.currency) : "";
 	}
 
+	// Wallet APIs may omit individual components. Do not invent a zero for
+	// an unavailable field, or count credit and frozen funds as cash.
+	function walletBreakdown(balance) {
+		const details = balance.details || {};
+		return ["toppedUp", "granted", "frozen", "creditAvailable", "creditLimit"]
+			.filter(name => Number.isFinite(details[name]))
+			.map(name => t("balance.wallet." + name, { amount: formatMoney(details[name], balance.currency) }))
+			.join(" · ");
+	}
+
 	function balanceTitleOf(provider, balance, delta) {
 		const text = balanceTextOf(balance);
 		if (delta) {
@@ -1472,7 +1498,8 @@
 			});
 		}
 		const parts = balance && balance.details && typeof balance.details === "object" ? balance.details : null;
-		const details = parts !== null && numberOf(parts.purchased) !== null
+		const details = /^(xiaomi|moonshot)(?:_|:|$)/.test(provider?.id) ? walletBreakdown(balance)
+			: parts !== null && numberOf(parts.purchased) !== null
 			? t("balance.details.extra", {
 				purchased: formatMoney(parts.purchased, balance.currency),
 				free: formatMoney(numberOf(parts.free) ?? 0, balance.currency)
@@ -2002,6 +2029,10 @@
 		const balance = provider && provider.balance && typeof provider.balance === "object" ? provider.balance : null;
 		if (balance === null) return null;
 		const details = balance.details && typeof balance.details === "object" ? balance.details : null;
+		if (/^(xiaomi|moonshot)(?:_|:|$)/.test(provider.id)) {
+			const summary = details?.available === false ? t("balance.wallet.unavailable") : walletBreakdown(balance);
+			return el("p", "provider-meta", summary || t("extra.balance") + " · " + formatMoney(balance.amount, balance.currency));
+		}
 		if (details === null && provider.meta?.balanceOnly) return el("p", "provider-meta", t("extra.balance") + " · " + formatMoney(balance.amount, balance.currency));
 		if (details === null) return null;
 		if (details.available === false) return el("p", "provider-meta", t("balance.deepseek.unavailable"));
@@ -2735,6 +2766,11 @@
 		GLM_CN: "GLM · BigModel", GLM_INTL: "GLM · Z.ai",
 		KIMI_CN: "Kimi Code · CN", KIMI_INTL: "Kimi Code · Intl",
 		MINIMAX_CN: "MiniMax · CN", MINIMAX_INTL: "MiniMax · Intl",
+		XIAOMI: "Xiaomi MiMo",
+		XIAOMI_TOKEN_PLAN_CN: "Xiaomi MiMo Token Plan · CN",
+		XIAOMI_TOKEN_PLAN_SGP: "Xiaomi MiMo Token Plan · SGP",
+		XIAOMI_TOKEN_PLAN_AMS: "Xiaomi MiMo Token Plan · AMS",
+		MOONSHOT_CN: "Moonshot · CN", MOONSHOT_INTL: "Moonshot · Intl",
 		OPENCODE_CONSOLE: "OpenCode Console"
 	};
 	const ADAPTERS = {
@@ -2786,16 +2822,19 @@
 		return result;
 	}
 
+	function accountFamily(vendor) {
+		return vendor.replace(/_(CN|INTL|SGP|AMS)$/, "");
+	}
+
 	function editAccount(row) {
 		editingAccount = row;
 		extraUI.vendor.replaceChildren();
 		const options = row ? [[row.vendor, row.label || ACCOUNT_TYPES[row.vendor]]] : Object.entries(ACCOUNT_TYPES);
-		// Existing keys may move between the two official regions of the
-		// same provider. A different provider must always get a new account.
-		const family = row?.vendor.match(/^(GLM|KIMI|MINIMAX)(?:_CN|_INTL)?$/)?.[1];
-		if (family) {
-			for (const vendor of [family + "_CN", family + "_INTL"]) {
-				if (vendor !== row.vendor) options.push([vendor, ACCOUNT_TYPES[vendor]]);
+		// Offer only regions of the same product. MiMo balance and Token
+		// Plan credentials, like Moonshot and Kimi Code, are independent.
+		if (row) {
+			for (const [vendor, label] of Object.entries(ACCOUNT_TYPES)) {
+				if (vendor !== row.vendor && accountFamily(vendor) === accountFamily(row.vendor)) options.push([vendor, label]);
 			}
 		}
 		for (const [value, name] of options) {
@@ -2832,7 +2871,7 @@
 			} else {
 				state.config.extraAccounts = result.extraAccounts;
 				if (body.action === "delete") {
-					discovered.vendors = (discovered.vendors || []).filter(vendor => vendor !== body.vendor);
+					discovered.vendors = (discovered.vendors || []).filter(vendor => accountFamily(vendor) !== accountFamily(body.vendor));
 				}
 			}
 			alertBaselines.clear();
@@ -2916,7 +2955,7 @@
 		const detected = document.getElementById("detected-accounts");
 		detected.replaceChildren();
 		for (const vendor of discovered.vendors || []) {
-			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => a.vendor === vendor)) continue;
+			if (!Object.hasOwn(ACCOUNT_TYPES, vendor) || extra.accounts.some(a => accountFamily(a.vendor) === accountFamily(vendor))) continue;
 			const row = el("div", "credential-controls extra-account");
 			const label = el("div", "switch-text");
 			label.appendChild(el("strong", "", ACCOUNT_TYPES[vendor]));
@@ -2948,6 +2987,11 @@
 			const vendor = extraUI.vendor.value;
 			const alias = extraUI.alias.value.trim().toUpperCase();
 			const value = extraUI.key.value.trim();
+			if (value && ((vendor === "XIAOMI" && !/^sk-\S+$/.test(value))
+				|| (accountFamily(vendor) === "XIAOMI_TOKEN_PLAN" && !/^tp-\S+$/.test(value)))) {
+				extraUI.status.textContent = t("extra.mimoKey");
+				return;
+			}
 			const primary = adapterAccounts();
 			const present = [...primary, ...(state.config.extraAccounts?.accounts || [])];
 			const same = account => editingAccount && (account.provider

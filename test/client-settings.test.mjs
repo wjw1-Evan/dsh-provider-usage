@@ -1083,7 +1083,8 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 		const vendors = findType(section(), "select");
 		assert.deepEqual(findType(vendors[0], "option").map(item => item.props.value).filter(Boolean).sort(), [
 			"COMMAND_CODE", "DEEPSEEK", "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL",
-			"MINIMAX_CN", "MINIMAX_INTL", "OPENCODE_GO", "OPENROUTER", "VERCEL"
+			"MINIMAX_CN", "MINIMAX_INTL", "MOONSHOT_CN", "MOONSHOT_INTL", "OPENCODE_GO", "OPENROUTER", "VERCEL",
+			"XIAOMI", "XIAOMI_TOKEN_PLAN_AMS", "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_SGP"
 		]);
 		assert.equal(controls("text")[4].props.value, "ACCOUNT_2", "a detected account already occupies the default slot");
 		await change(controls("text")[4], "");
@@ -1206,7 +1207,7 @@ test("every online provider uses the same add and remove controls with no fixed 
 			await engine.paint();
 		};
 		const vendors = findType(select(), "option").map(option => option.props.value).filter(Boolean);
-		assert.equal(vendors.length, 11);
+		assert.equal(vendors.length, 17);
 		for (const vendor of vendors) {
 			assert.equal(cards().length, 0, vendor);
 			select().props.onChange({ target: { value: vendor } });
@@ -1238,11 +1239,14 @@ test("editing saved accounts in place retains credential names across alias and 
 		{ vendor: "KIMI_CN", alias: "A", ref: "DSH_QUOTA_KIMI_CN_KEY_A", enabled: false },
 		{ vendor: "MINIMAX_INTL", alias: "B", ref: "MINIMAX_WORK", enabled: true },
 		{ vendor: "GLM_INTL", alias: "C", ref: "DSH_QUOTA_GLM_INTL_KEY_C", enabled: false },
-		{ vendor: "OPENROUTER", alias: "D", ref: "DSH_QUOTA_OPENROUTER_KEY_D", enabled: true }
+		{ vendor: "OPENROUTER", alias: "D", ref: "DSH_QUOTA_OPENROUTER_KEY_D", enabled: true },
+		{ vendor: "XIAOMI_TOKEN_PLAN_CN", alias: "E", ref: "DSH_QUOTA_XIAOMI_TOKEN_PLAN_CN_KEY_E", enabled: true },
+		{ vendor: "MOONSHOT_INTL", alias: "F", ref: "MOONSHOT_API_KEY", enabled: false },
+		{ vendor: "XIAOMI", alias: "G", ref: "XIAOMI_API_KEY", enabled: true }
 	];
 	const initial = { codex: false, claude: false, accounts };
 	const changed = { ...initial, accounts: accounts.map((row, i) => ({
-		...row, alias: "NEW_" + row.alias, vendor: ["KIMI_INTL", "MINIMAX_CN", "GLM_CN", "OPENROUTER"][i]
+		...row, alias: "NEW_" + row.alias, vendor: ["KIMI_INTL", "MINIMAX_CN", "GLM_CN", "OPENROUTER", "XIAOMI_TOKEN_PLAN_AMS", "MOONSHOT_CN", "XIAOMI"][i]
 	})) };
 	const net = installFetch([
 		{ status: 200, body: { revision: 1, value: { extraAccounts: initial } } },
@@ -1261,7 +1265,7 @@ test("editing saved accounts in place retains credential names across alias and 
 		};
 		for (const [i, row] of changed.accounts.entries()) {
 			await edit(findType(card(i), "input").find(el => el.props.placeholder === "WORK"), row.alias);
-			if (i < 3) await edit(findType(card(i), "select")[0], row.vendor);
+			if (accounts[i].vendor !== row.vendor) await edit(findType(card(i), "select")[0], row.vendor);
 			assert.equal(findType(card(i), "input").at(-1).props.value, accounts[i].ref);
 		}
 		assert.deepEqual(engine.peek(1).extraAccounts, changed);

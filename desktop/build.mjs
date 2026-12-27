@@ -342,7 +342,7 @@ export function buildDesktopApp(options = {}) {
 		copyFile(join(root, "lib", name), join(resourceDir, "lib", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers"), { recursive: true });
-	for (const name of ["accounts.js", "extra-usage.js", "codex-snapshot.js", "claude-snapshot.js", "catalog.js", "common.js", "dual-host.js", "registry.js", "deepseek.js", "opencode-go.js", "command-code.js", "glm.js", "kimi.js", "minimax.js"]) {
+	for (const name of ["accounts.js", "mimo-moonshot.js", "extra-usage.js", "codex-snapshot.js", "claude-snapshot.js", "catalog.js", "common.js", "dual-host.js", "registry.js", "deepseek.js", "opencode-go.js", "command-code.js", "glm.js", "kimi.js", "minimax.js"]) {
 		copyFile(join(root, "lib", "providers", name), join(resourceDir, "lib", "providers", name));
 	}
 	mkdirSync(join(resourceDir, "lib", "providers", "glm"), { recursive: true });

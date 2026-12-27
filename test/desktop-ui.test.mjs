@@ -2055,7 +2055,7 @@ test("account editor adds a named provider, preserves its key when editing, and 
 	});
 	await settle();
 	const field = name => harness.elements.get("extra-" + name);
-	assert.equal(field("vendor").options.length, 12);
+	assert.equal(field("vendor").options.length, 18);
 	field("key").value = "prior-provider";
 	field("vendor").value = "VERCEL";
 	await field("vendor").dispatch("change");
@@ -2166,4 +2166,67 @@ test("the editor changes default and named account regions without deleting eith
 	assert.deepEqual(posts().map(edit => edit.action), ["edit", "edit"]);
 	assert.equal(field("key").value, "");
 	assert.match(field("list").children[1].children[0].textContent, /BigModel · TEST/);
+});
+
+test("MiMo and Moonshot editors offer only compatible regions and keep distinct accounts", async () => {
+	const accounts = [
+		{vendor: "XIAOMI", ref: "XIAOMI_API_KEY", enabled: true, alias: ""},
+		{vendor: "XIAOMI_TOKEN_PLAN_SGP", ref: "XIAOMI_TOKEN_PLAN_SGP_API_KEY", enabled: false, alias: "LAB"},
+		{vendor: "MOONSHOT_CN", ref: "MOONSHOT_API_KEY", enabled: true, alias: "TEAM"}
+	];
+	const harness = createHarness({token: "abc", respond: call => {
+		if (call.path === "/api/settings") return settingsPayload({ extraAccounts: { accounts } });
+		if (call.path === "/api/discovery") return ok({vendors: ["MOONSHOT_INTL", "XIAOMI_TOKEN_PLAN_CN"]});
+		if (call.path === "/api/accounts") return ok({extraAccounts: { accounts }});
+		return defaultRespond(call);
+	}});
+	await settle();
+	harness.window.dshOpenSettings();
+	await settle();
+	assert.equal(harness.elements.get("detected-accounts").children.length, 0);
+	const field = id => harness.elements.get("extra-" + id);
+	const options = () => field("vendor").options.map(o => o.value);
+	const edits = () => harness.fetchCalls.filter(c => c.path === "/api/accounts").map(c => JSON.parse(c.body));
+	const edit = i => field("list").children[i].children[2].dispatch("click");
+	assert.ok(options().includes("XIAOMI_TOKEN_PLAN_AMS"));
+	await edit(0);
+	assert.deepEqual(options(), ["XIAOMI"]);
+	field("key").value = "tp-wrong";
+	await field("save").dispatch("click");
+	assert.match(field("status").textContent, /sk-/);
+	assert.deepEqual(edits(), []);
+	await edit(1);
+	assert.deepEqual(options(), ["XIAOMI_TOKEN_PLAN_SGP", "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_AMS"]);
+	field("vendor").value = "XIAOMI_TOKEN_PLAN_AMS";
+	field("alias").value = "europe";
+	await field("save").dispatch("click");
+	assert.deepEqual(edits()[0], {action: "edit", vendor: "XIAOMI_TOKEN_PLAN_AMS", value: "", ref: accounts[1].ref, enabled: false, alias: "EUROPE"});
+	await edit(2);
+	assert.deepEqual(options(), ["MOONSHOT_CN", "MOONSHOT_INTL"]);
+});
+
+test("MiMo Token Plan shows billing-period credits and Moonshot shows the account balance", async () => {
+	const payload = usagePayload();
+	payload.enabled = ["xiaomi_token_plan_sgp:LAB", "moonshot_intl", "xiaomi:WORK"];
+	payload.providers = [
+		{id: payload.enabled[0], name: "MiMo Token Plan · SGP · LAB", status: "ok", windows: [
+			{key: "billing-period", unit: "credits", percent: 25, used: 25, cap: 100, remaining: 75}
+		]},
+		{id: payload.enabled[1], name: "Moonshot · Intl", status: "ok", windows: [], balance: {amount: 20, currency: "USD"}, meta: {balanceOnly: true}},
+		{id: payload.enabled[2], name: "Xiaomi MiMo · WORK", status: "ok", windows: [],
+			balance: {amount: 15, currency: "CNY", details: {toppedUp: 12, frozen: 1.5, creditAvailable: 4.5, creditLimit: 10}}, meta: {balanceOnly: true}}
+	];
+	for (const [locale, label] of [["zh", "计费周期"], ["en", "Billing period"]]) {
+		const harness = createHarness({token: "abc", respond: call => call.path === "/api/settings" ? settingsPayload({locale}) : ok(payload)});
+		await settle();
+		const card = providerCard(harness, payload.enabled[0]);
+		assert.equal(findByClass(card, "window-label-name").textContent, label);
+		assert.equal(findByClass(card, "window-metric").textContent, "25 / 100");
+		assert.match(findByClass(card, "window-metric").title, /75/);
+		assert.equal(headerPart(harness, "moonshot_intl", "provider-balance").textContent, "$20.00");
+		const wallet = headerPart(harness, "xiaomi:WORK", "provider-balance");
+		assert.equal(wallet.textContent, "¥15.00");
+		assert.match(wallet.title, /¥12.00.*¥1.50.*¥4.50.*¥10.00/);
+		assert.doesNotMatch(wallet.title, /Granted|赠送/);
+	}
 });

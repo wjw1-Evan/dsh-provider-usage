@@ -36,6 +36,9 @@ dsh plugin --profile web add dsh-multi-provider-usage
 | OpenCode GO · Command Code | Quotas and available console balances |
 | GLM Code Plan | Quota windows and reset cards |
 | Kimi Code · MiniMax | Plan usage and reset times |
+| Xiaomi MiMo | Account balance, cash, gifts, frozen funds and credit |
+| MiMo personal Token Plan | Billing period credits and reset time in China, Singapore and Amsterdam |
+| Moonshot API | CNY in China or USD internationally, including cash and voucher details |
 | OpenRouter | Remaining credits via the billing API |
 | Vercel AI Gateway | USD balance and active five-hour Token Pass window |
 | Codex · Claude Code | Optional local snapshots with timestamps |
@@ -54,9 +57,15 @@ Browser notifications are optional. While the widget is active, it can warn abou
 
 In DSH Settings, search **Providers and accounts** by provider or alias. Edit the alias, region or credential name directly on the account card. Switching to **Display & alerts** keeps your draft. Save account changes before leaving Settings.
 
-Starting in 1.5, DSH, macOS and Windows check supported environment variables for eight online providers at launch. DSH also checks supported logins, credentials and credential references in the active model configuration. Each newly discovered provider gets one enabled account. Existing providers keep their aliases, regions, credentials and switches, even when disabled or configured for another region. Removing a link prevents automatic relinking on restart.
+DSH, macOS and Windows check supported provider environment variables at launch. DSH also checks supported logins, credentials and credential references in the active model configuration. New providers are enabled automatically. First-time discovery can import distinct regions together for MiMo Token Plan and Moonshot. Existing providers keep their aliases, regions, credentials and switches, even when disabled or configured for another region. Removing a link prevents automatic relinking on restart.
 
 Discovery checks for credentials locally. Usage refreshes query the provider. Expand **More providers and accounts** below the list to link additional accounts.
+
+**MiMo and Moonshot (since 1.7)**
+
+- Use `XIAOMI_API_KEY` for standard MiMo keys (`sk-`). For personal Token Plan keys (`tp-`), use `XIAOMI_TOKEN_PLAN_CN_API_KEY`, `XIAOMI_TOKEN_PLAN_SGP_API_KEY` or `XIAOMI_TOKEN_PLAN_AMS_API_KEY`. Team plans are unsupported.
+- Use `MOONSHOT_CN_API_KEY` for China and `MOONSHOT_INTL_API_KEY` internationally. The generic `MOONSHOT_API_KEY` defaults to China. The DSH plugin prioritizes the configured model route and skips conflicting assignments. Manage Kimi Code separately.
+- Region edits retain the saved credential name. Update the credential too if the new region requires a different key.
 
 OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` and `VERCEL_AI_GATEWAY_API_KEY`. Local files can suggest Codex or Claude Code without enabling snapshot reads.
 
@@ -86,6 +95,8 @@ Use `DSH_QUOTA_<CODE>_KEY_<ALIAS>`, e.g. `DSH_QUOTA_GLM_CN_KEY_WORK`. The suffix
 
 | Code | Additional account data |
 |---|---|
+| `XIAOMI`, `MOONSHOT_CN`, `MOONSHOT_INTL` | API balances |
+| `XIAOMI_TOKEN_PLAN_CN`, `XIAOMI_TOKEN_PLAN_SGP`, `XIAOMI_TOKEN_PLAN_AMS` | Personal plan credits |
 | `DEEPSEEK`, `OPENROUTER`, `VERCEL` | Balance with Token Pass separate for Vercel |
 | `OPENCODE_GO`, `COMMAND_CODE` | Quota windows and available Command Code top-ups |
 | `GLM_CN`, `KIMI_CN`, `MINIMAX_CN` | Mainland China plan |
@@ -100,7 +111,7 @@ Extra accounts stay in their selected region and skip reset-card redemption and 
 
 ## Standalone panels
 
-The panels support eight online services and two local snapshot sources. DSH is optional.
+The panels support the online services above and two local snapshot sources. DSH is optional.
 
 **macOS 12+** requires Xcode Command Line Tools. Run `npx dsh-multi-provider-usage install` for the floating menu bar panel with login startup and automatic updates. Keys saved in Settings use macOS Keychain. Enable Balance & Quota Alerts in the menu bar for threshold and recovery notifications after the first reading. [Installation, updates and removal](docs/guide.md#macos-desktop-companion).
 

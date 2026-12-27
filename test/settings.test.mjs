@@ -892,6 +892,9 @@ test("reject the whole settings write for duplicate accounts, mismatched refs, s
 	const { routes } = boot({ settings });
 	const row = { vendor: "OPENROUTER", alias: "HOME", enabled: true, ref: "OPENROUTER_API_KEY" };
 	for (const accounts of [[row, row], [{ ...row, value: "private" }], [{ ...row, ref: "VERCEL_TEAM" }],
+		[{ ...row, vendor: "XIAOMI", ref: "XIAOMI_TOKEN_PLAN_AMS_API_KEY" }],
+		[{ ...row, vendor: "XIAOMI_TOKEN_PLAN_SGP", ref: "XIAOMI_API_KEY" }],
+		[{ ...row, vendor: "MOONSHOT_INTL", ref: "KIMI_API_KEY" }],
 		[{ ...row, alias: "x/y" }], [{ ...row, vendor: "CUSTOM" }], [{ ...row, enabled: "yes" }],
 		Array.from({length: 17}, (_, i) => ({...row, alias: String(i)}))]) {
 		const res = await callRoute(routes, "/provider-usage/settings", {

@@ -10,7 +10,8 @@ function Localize([string]$Chinese, [string]$English) {
     if ($zh) { return $Chinese }
     return $English
 }
-$vendorNames = @('DeepSeek','OpenRouter','Vercel AI Gateway','Command Code','OpenCode GO','GLM CN','GLM Intl','Kimi CN','Kimi Intl','MiniMax CN','MiniMax Intl')
+$vendorNames = @('DeepSeek','OpenRouter','Vercel AI Gateway','Command Code','OpenCode GO','GLM CN','GLM Intl','Kimi CN','Kimi Intl','MiniMax CN','MiniMax Intl',
+    'Xiaomi MiMo','MiMo Token Plan CN','MiMo Token Plan SGP','MiMo Token Plan AMS','Moonshot CN','Moonshot Intl')
 
 $form = New-Object Windows.Forms.Form
 $form.Text = Localize 'DSH 额度' 'DSH Quota'
@@ -139,7 +140,7 @@ function Refresh-Now {
     Update-Panel
 }
 function Get-Family([string]$Vendor) {
-    return ($Vendor -replace '_(CN|INTL)$', '')
+    return [DshNamedAccount]::FamilyOf($Vendor)
 }
 function Get-VendorName([string]$Vendor) {
     $pos = [Array]::IndexOf([DshNamedAccount]::Vendors, $Vendor)
@@ -198,7 +199,7 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     }
     if ($indices.Count -eq 0 -and !$Settings.CanAdd) { throw 'Account limit reached' }
     $dialog = New-Object Windows.Forms.Form
-    $dialog.Text = ((Get-VendorName $Vendor) -replace ' (CN|Intl)$', '') + (Localize ' · 账号管理' ' · Accounts')
+    $dialog.Text = ((Get-VendorName $Vendor) -replace ' (CN|Intl|SGP|AMS)$', '') + (Localize ' · 账号管理' ' · Accounts')
     $dialog.ClientSize = New-Object Drawing.Size(448, 365)
     $dialog.StartPosition = 'CenterParent'
     $dialog.FormBorderStyle = 'FixedDialog'
@@ -250,6 +251,8 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $secretLabel.Location = New-Object Drawing.Point(16, 170)
     $secretLabel.Size = New-Object Drawing.Size(416, 26)
     $secretLabel.Text = Localize 'API 密钥（已有账号留空则保留）' 'API key (leave blank to keep an existing key)'
+    if ($family -eq 'XIAOMI') { $secretLabel.Text = Localize '标准密钥 sk-（已有账号留空则保留）' 'Standard key sk- (blank keeps your current key)' }
+    if ($family -eq 'XIAOMI_TOKEN_PLAN') { $secretLabel.Text = Localize '套餐密钥 tp-（已有账号留空则保留）' 'Plan key tp- (blank keeps your current key)' }
     $secret = New-Object Windows.Forms.TextBox
     $secret.Location = New-Object Drawing.Point(16, 198)
     $secret.UseSystemPasswordChar = $true
@@ -332,12 +335,12 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
             if ($secret.Text -or !$aliasBox.Enabled) { throw 'Adding account retained the draft key' }
             if ($regions.Count -gt 1) {
                 $secret.Text = 'synthetic'
-                $vendorList.SelectedIndex = 1 - $vendorList.SelectedIndex
+                $vendorList.SelectedIndex = ($vendorList.SelectedIndex + 1) % $regions.Count
                 if ($secret.Text) { throw 'Changing regions retained the draft key' }
             }
             $selector.SelectedIndex = 0
             $aliasBox.Text = 'UPDATED'
-            if ($regions.Count -gt 1) { $vendorList.SelectedIndex = 1 - $vendorList.SelectedIndex }
+            if ($regions.Count -gt 1) { $vendorList.SelectedIndex = ($vendorList.SelectedIndex + 1) % $regions.Count }
             if ($secret.Text -or $aliasBox.Text -ne 'UPDATED') { throw 'Saved account editor lost edits' }
             & $saveAccount
             if ($Settings.Accounts[$indices[0]].Alias -ne 'UPDATED') { throw 'Editor failed to save edits' }
@@ -389,7 +392,7 @@ function Add-ProviderLinks($Container, $Rows, $Settings) {
         $index = [int]$entry.index
         switch ($entry.kind) {
             'provider' {
-                $label = (Get-VendorName $entry.vendor) -replace ' (CN|Intl)$', ''
+                $label = (Get-VendorName $entry.vendor) -replace ' (CN|Intl|SGP|AMS)$', ''
                 if ($entry.count -gt 0) {
                     $label += '   ·   ' + $entry.active + '/' + $entry.count + (Localize ' 个账号已启用' ' accounts enabled')
                 }
@@ -457,8 +460,9 @@ function Select-Provider([DshAccountSettings]$Settings) {
     $picker.Controls.AddRange(@($links, $hint))
     try {
         if ($SmokeTest) {
-            if ($groups.providers.Count -ne 10) { throw 'Provider grouping failed' }
-            if ($groups.providers[0].state -ne 'off' -or $groups.providers[0].vendor -ne 'DEEPSEEK') { throw 'Disabled account was lost' }
+            if ($groups.providers.Count -ne 13) { throw 'Provider grouping failed' }
+            $disabled = @($groups.providers | Where-Object { $_.vendor -eq 'DEEPSEEK' -and $_.state -eq 'off' })
+            if ($disabled.Count -ne 1) { throw 'Disabled account was lost' }
             return
         }
         if ($picker.ShowDialog($form) -eq 'OK') { return $picker.Tag }
@@ -495,11 +499,14 @@ try {
         if ([DshCredentialStore]::Read($id)) { throw 'Credential cleanup failed' }
         $scope = $id + '/'
         $importScope = 'Test-' + [guid]::NewGuid().ToString() + '/'
-        $vendors = [DshNamedAccount]::Vendors
+        # Keep the smoke fixture below the 16-account limit, leaving a free
+        # slot to exercise the editor's Add account option.
+        $vendors = @([DshNamedAccount]::Vendors | Where-Object { $_ -notin @('XIAOMI_TOKEN_PLAN_SGP','XIAOMI_TOKEN_PLAN_AMS','MOONSHOT_INTL') })
         try {
             $testSettings = [DshAccountSettings]::new($scope)
             foreach ($vendor in $vendors) {
-                $testSettings.SaveAccount(-1, $vendor, 'WORK', $true, 'synthetic-value')
+                $fakeKey = if ($vendor -eq 'XIAOMI') { 'sk-value' } elseif ($vendor -like 'XIAOMI_TOKEN_PLAN_*') { 'tp-value' } else { 'synthetic-value' }
+                $testSettings.SaveAccount(-1, $vendor, 'WORK', $true, $fakeKey)
             }
             $testSettings.Codex = $true
             $testSettings.Claude = $true
@@ -517,7 +524,14 @@ try {
             Select-Provider $testSettings
             Edit-Accounts 'DEEPSEEK' $testSettings
             Edit-Accounts 'KIMI_CN' $testSettings
+            Edit-Accounts 'XIAOMI_TOKEN_PLAN_CN' $testSettings
+            Edit-Accounts 'MOONSHOT_CN' $testSettings
             $testSettings = [DshAccountSettings]::new($scope)
+            $planIndex = [Array]::IndexOf($vendors, 'XIAOMI_TOKEN_PLAN_CN')
+            $moonIndex = [Array]::IndexOf($vendors, 'MOONSHOT_CN')
+            if ($testSettings.Accounts[$planIndex].Vendor -ne 'XIAOMI_TOKEN_PLAN_SGP' -or $testSettings.Accounts[$moonIndex].Vendor -ne 'MOONSHOT_INTL') { throw 'Region selector mismatch' }
+            $testSettings.SaveAccount($planIndex, 'XIAOMI_TOKEN_PLAN_AMS', 'UPDATED', $true, '')
+            if (([DshAccountSettings]::new($scope)).ReadKey($planIndex) -cne 'tp-value') { throw 'Token Plan migration lost key' }
             $kimiIndex = [Array]::IndexOf($vendors, 'KIMI_CN')
             $edited = $testSettings.Accounts[$kimiIndex]
             if ($edited.Vendor -ne 'KIMI_INTL' -or $edited.Alias -ne 'UPDATED' -or $testSettings.ReadKey($kimiIndex) -cne 'synthetic-value') { throw 'Region edit lost the key' }
@@ -583,6 +597,9 @@ try {
             [DshCredentialStore]::Delete($importScope + 'KIMI_API_KEY/Profile')
             [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_DEEPSEEK_KEY_UPDATED')
             [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_KIMI_INTL_KEY_UPDATED')
+            foreach ($target in @('XIAOMI_TOKEN_PLAN_SGP','XIAOMI_TOKEN_PLAN_AMS','MOONSHOT_INTL')) {
+                [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_' + $target + '_KEY_UPDATED')
+            }
             [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY/Profile')
             [DshCredentialStore]::Delete($scope + 'AccountsV1')
             [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY')

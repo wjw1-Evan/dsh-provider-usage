@@ -8,6 +8,7 @@ import "./version.test.mjs";
 import "./update-state.test.mjs";
 import "./providers-parse.test.mjs";
 import "./providers-deepseek.test.mjs";
+import "./providers-mimo-moonshot.test.mjs";
 import "./providers-command-code.test.mjs";
 import "./providers-glm.test.mjs";
 import "./providers-kimi.test.mjs";

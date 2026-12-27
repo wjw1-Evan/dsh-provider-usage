@@ -1249,3 +1249,86 @@ test("startup leaves damaged settings untouched and never accepts a different ve
 		assert.deepEqual((await request(port, "/api/settings")).json.config.extraAccounts.accounts, []);
 	}
 });
+
+test("MiMo and Moonshot link each fresh region once and preserve disabled and removed families", async t => {
+	const env = {
+		XIAOMI_API_KEY: "sk-wallet-secret", XIAOMI_TOKEN_PLAN_CN_API_KEY: "tp-cn-secret",
+		XIAOMI_TOKEN_PLAN_SGP_API_KEY: "tp-sgp-secret", XIAOMI_TOKEN_PLAN_AMS_API_KEY: "tp-ams-secret",
+		MOONSHOT_API_KEY: "fallback-secret", MOONSHOT_CN_API_KEY: "cn-secret", MOONSHOT_INTL_API_KEY: "intl-secret",
+		DSH_QUOTA_MOONSHOT_CN_KEY_WORK: "duplicate-secret"
+	};
+	const {home, port, instance, items} = await startServer(t, {env});
+	const settings = await request(port, "/api/settings");
+	const accounts = settings.json.config.extraAccounts.accounts;
+	assert.equal(accounts.length, 6);
+	assert.ok(accounts.every(row => row.enabled));
+	assert.deepEqual(Object.fromEntries(accounts.map(row => [row.vendor, row.ref])), {
+		XIAOMI: "XIAOMI_API_KEY", XIAOMI_TOKEN_PLAN_CN: "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+		XIAOMI_TOKEN_PLAN_AMS: "XIAOMI_TOKEN_PLAN_AMS_API_KEY", XIAOMI_TOKEN_PLAN_SGP: "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+		MOONSHOT_CN: "MOONSHOT_CN_API_KEY", MOONSHOT_INTL: "MOONSHOT_INTL_API_KEY"
+	});
+	assert.equal(settings.json.credentials.kimi.configured, false);
+	assert.doesNotMatch(settings.body, /secret/);
+	const post = body => request(port, "/api/accounts", {method: "POST", headers: {"x-dsh-desktop": "1"}, body});
+	for (const row of accounts) {
+		const action = row.vendor === "MOONSHOT_CN" ? "edit" : "delete";
+		assert.equal((await post({...row, action, enabled: false, value: ""})).status, 200);
+	}
+	const file = desktopConfigPath({home, env});
+	const before = readFileSync(file, "utf8");
+	assert.doesNotMatch(before, /secret/);
+	assert.equal(items.size, 0);
+	await instance.stop();
+	const next = await startServer(t, {home, env});
+	const after = await request(next.port, "/api/settings");
+	assert.deepEqual(after.json.config.extraAccounts.accounts, [
+		{vendor: "MOONSHOT_CN", alias: "", ref: "MOONSHOT_CN_API_KEY", enabled: false}
+	]);
+	assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("MiMo and Moonshot region edits retain keys, isolate products, and route to the selected host", async t => {
+	const calls = new Map();
+	const env = { XIAOMI_TOKEN_PLAN_SGP_API_KEY: "tp-plan-secret", MOONSHOT_API_KEY: "moon-secret", XIAOMI_API_KEY: "tp-wrong" };
+	const {home, port, items} = await startServer(t, {env, fetchImpl: async (url, init) => {
+		calls.set(String(url), new Headers(init.headers).get("authorization"));
+		if (String(url).includes("moonshot")) return Response.json({code: 0, status: true, data: {available_balance: 20}});
+		if (String(url).endsWith("balance")) return Response.json({object: "balance", is_available: true, balance_infos: [{currency: "CNY", total_available: "2.55"}]});
+		return Response.json({object: "token_plan", period: {start_at: "2026-09-21 23:59:59", end_at: "2027-09-21 23:59:59"},
+			quota: {total_credits: 100, used_credits: 25, remaining_credits: 75}});
+	}});
+	const post = body => request(port, "/api/accounts", {method: "POST", headers: {"x-dsh-desktop": "1"}, body});
+	const read = async () => (await request(port, "/api/settings")).json.config.extraAccounts.accounts;
+	const rows = await read();
+	assert.equal(rows.length, 2);
+	const plan = rows.find(row => row.vendor === "XIAOMI_TOKEN_PLAN_SGP");
+	const moon = rows.find(row => row.vendor === "MOONSHOT_CN");
+	assert.equal(moon.ref, "MOONSHOT_API_KEY");
+	const change = (row, vendor, alias, value = "") => post({...row, vendor, alias, value, action: "edit"});
+	assert.equal((await change(plan, "XIAOMI", "LAB")).status, 400);
+	assert.equal((await change(plan, "XIAOMI_TOKEN_PLAN_AMS", "LAB", "sk-bad")).status, 400);
+	assert.equal((await change(moon, "KIMI_CN", "TEAM")).status, 400);
+	assert.equal((await change(plan, "XIAOMI_TOKEN_PLAN_AMS", "LAB")).status, 200);
+	assert.equal((await change(moon, "MOONSHOT_INTL", "TEAM")).status, 200);
+	assert.equal(items.size, 0);
+	const add = (vendor, alias, value) => post({vendor, alias, value, action: "add", enabled: true});
+	assert.equal((await add("XIAOMI", "", "sk-wallet-secret")).status, 200);
+	assert.equal((await add("XIAOMI_TOKEN_PLAN_CN", "DEV", "tp-dev-secret")).status, 200);
+	const saved = (await read()).find(row => row.alias === "DEV");
+	assert.equal((await change(saved, "XIAOMI_TOKEN_PLAN_AMS", "LAB")).status, 400);
+	assert.equal((await change(saved, "XIAOMI_TOKEN_PLAN_SGP", "WORK")).status, 200);
+	assert.equal((await read()).find(row => row.alias === "WORK").ref, saved.ref);
+	const usage = await request(port, "/api/usage");
+	assert.deepEqual(Object.fromEntries(calls), {
+		"https://api.xiaomimimo.com/v1/platform/balance": "Bearer sk-wallet-secret",
+		"https://token-plan-ams.xiaomimimo.com/v1/platform/token_plan": "Bearer tp-plan-secret",
+		"https://token-plan-sgp.xiaomimimo.com/v1/platform/token_plan": "Bearer tp-dev-secret",
+		"https://api.moonshot.ai/v1/users/me/balance": "Bearer moon-secret"
+	});
+	const extras = usage.json.providers.slice(-4);
+	assert.ok(extras.every(row => row.status === "ok"));
+	assert.equal(extras.find(row => row.id.endsWith(":LAB")).windows[0].percent, 25);
+	assert.equal(extras.find(row => row.id.endsWith(":TEAM")).balance.amount, 20);
+	assert.equal(extras.find(row => row.id === "xiaomi").balance.amount, 2.55);
+	assert.doesNotMatch(usage.body + readFileSync(desktopConfigPath({home, env}), "utf8"), /secret/);
+});

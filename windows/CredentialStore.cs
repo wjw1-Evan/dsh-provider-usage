@@ -75,7 +75,9 @@ public static class DshCredentialStore {
 public sealed class DshNamedAccount {
     public static readonly string[] Vendors = {
         "DEEPSEEK", "OPENROUTER", "VERCEL", "COMMAND_CODE", "OPENCODE_GO",
-        "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL", "MINIMAX_CN", "MINIMAX_INTL"
+        "GLM_CN", "GLM_INTL", "KIMI_CN", "KIMI_INTL", "MINIMAX_CN", "MINIMAX_INTL",
+        "XIAOMI", "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_SGP", "XIAOMI_TOKEN_PLAN_AMS",
+        "MOONSHOT_CN", "MOONSHOT_INTL"
     };
     public string Vendor { get; private set; }
     public string Alias { get; private set; }
@@ -90,9 +92,10 @@ public sealed class DshNamedAccount {
     public bool SupportsAutomaticRegion {
         get { return LegacyReference == "KIMI_API_KEY" || LegacyReference == "MINIMAX_API_KEY"; }
     }
-    public string Family {
-        get { return System.Text.RegularExpressions.Regex.Replace(Vendor, @"_(CN|INTL)$", ""); }
+    public static string FamilyOf(string vendor) {
+        return System.Text.RegularExpressions.Regex.Replace(vendor, @"_(CN|INTL|SGP|AMS)$", "");
     }
+    public string Family { get { return FamilyOf(Vendor); } }
     internal DshNamedAccount Bind(string reference, bool fromEnvironment, bool automatic, string source) {
         EnvironmentReference = source;
         LegacyReference = reference;
@@ -128,7 +131,11 @@ public sealed class DshAccountSettings {
         { "DEEPSEEK", "DEEPSEEK_API_KEY" }, { "OPENCODE_GO", "OPENCODE_GO_API_KEY" },
         { "COMMAND_CODE", "COMMANDCODE_API_KEY" }, { "GLM_INTL", "ZAI_API_KEY" },
         { "KIMI_INTL", "KIMI_API_KEY" }, { "MINIMAX_INTL", "MINIMAX_API_KEY" },
-        { "OPENROUTER", "OPENROUTER_API_KEY" }, { "VERCEL", "AI_GATEWAY_API_KEY" }
+        { "OPENROUTER", "OPENROUTER_API_KEY" }, { "VERCEL", "AI_GATEWAY_API_KEY" },
+        { "XIAOMI", "XIAOMI_API_KEY" }, { "XIAOMI_TOKEN_PLAN_CN", "XIAOMI_TOKEN_PLAN_CN_API_KEY" },
+        { "XIAOMI_TOKEN_PLAN_SGP", "XIAOMI_TOKEN_PLAN_SGP_API_KEY" },
+        { "XIAOMI_TOKEN_PLAN_AMS", "XIAOMI_TOKEN_PLAN_AMS_API_KEY" },
+        { "MOONSHOT_CN", "MOONSHOT_CN_API_KEY" }, { "MOONSHOT_INTL", "MOONSHOT_INTL_API_KEY" }
     };
     // These are quota API credentials only. Console tokens, login files and
     // snapshot switches do not grant permission to query an online provider.
@@ -137,7 +144,8 @@ public sealed class DshAccountSettings {
         { "GLM_CN", "ZAI_CODING_CN_API_KEY" }, { "GLM_CN", "ZHIPU_API_KEY" },
         { "GLM_CN", "BIGMODEL_API_KEY" }, { "GLM_CN", "GLM_API_KEY" },
         { "MINIMAX_CN", "MINIMAX_CN_API_KEY" }, { "MINIMAX_INTL", "MINIMAX_API_TOKEN" },
-        { "VERCEL", "VERCEL_AI_GATEWAY_API_KEY" }
+        { "VERCEL", "VERCEL_AI_GATEWAY_API_KEY" },
+        { "MOONSHOT_CN", "MOONSHOT_API_KEY" }
     };
 
     // Validate saved references on every load. A corrupted mapping must
@@ -153,15 +161,32 @@ public sealed class DshAccountSettings {
         return new DshNamedAccount(match.Groups[1].Value, match.Groups[2].Value, enabled);
     }
 
-    private string Discover(string family, string canonical, string[] variables) {
-        if (!String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + canonical))) return canonical;
+    private bool MatchesSlot(string canonical, string key) {
+        var slot = SourceAccount(canonical, true);
+        var candidate = SourceAccount(key, true);
+        if (candidate == null || candidate.Family != slot.Family) return false;
+        // These products have a separate credential slot for each region.
+        if (slot.Family == "XIAOMI_TOKEN_PLAN" || slot.Family == "MOONSHOT")
+            return candidate.Vendor == slot.Vendor;
+        return true;
+    }
+
+    private static bool Accepts(string family, string value) {
+        if (String.IsNullOrWhiteSpace(value)) return false;
+        if (family == "XIAOMI") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Ask-\S+\z");
+        if (family == "XIAOMI_TOKEN_PLAN") return System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), @"\Atp-\S+\z");
+        return true;
+    }
+
+    private string Discover(string canonical, string[] variables) {
+        string family = SourceAccount(canonical, true).Family;
+        if (Accepts(family, Environment.GetEnvironmentVariable(prefix + canonical))) return canonical;
         for (int i = 0; i < AlternateKeys.GetLength(0); i++) {
             string key = AlternateKeys[i, 1];
-            if (SourceAccount(key, true).Family == family && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + key))) return key;
+            if (MatchesSlot(canonical, key) && Accepts(family, Environment.GetEnvironmentVariable(prefix + key))) return key;
         }
         foreach (string key in variables) {
-            var candidate = SourceAccount(key, true);
-            if (candidate != null && candidate.Family == family && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + key))) return key;
+            if (MatchesSlot(canonical, key) && Accepts(family, Environment.GetEnvironmentVariable(prefix + key))) return key;
         }
         return null;
     }
@@ -194,7 +219,7 @@ public sealed class DshAccountSettings {
         prefix = scope;
         string data = DshCredentialStore.Read(prefix + "AccountsV1");
         if (data != null) LoadAccounts(data);
-        string[] variables = startup ? QuotaVariables() : null;
+        var vacant = new System.Collections.Generic.List<string>();
         for (int i = 0; i < DefaultSlots.GetLength(0); i++) {
             string reference = DefaultSlots[i, 1];
             string slot = prefix + reference;
@@ -205,16 +230,14 @@ public sealed class DshAccountSettings {
             string source = DshCredentialStore.Read(slot + "/Source");
             if (source == "-") { removed.Add(family); continue; }
             if (source == null && !hasKey && profile == null && enabled) {
-                if (!startup || rows.Exists(a => a.Family == family)) continue;
-                source = Discover(family, reference, variables);
-                if (source == null) continue;
-                DshCredentialStore.Save(slot + "/Source", source);
+                if (startup) vacant.Add(reference);
+                continue;
             }
             // Versions before startup import used the canonical variable
             // directly. Keep saved overrides, profile edits and disable flags.
             source = source ?? reference;
             DshNamedAccount original = SourceAccount(source, enabled);
-            if (original == null || original.Family != family) throw new FormatException("Invalid environment source");
+            if (!MatchesSlot(reference, source)) throw new FormatException("Invalid environment source");
             if (profile == null) {
                 bool auto = source == "KIMI_API_KEY" || source == "MINIMAX_API_KEY";
                 rows.Add(original.Bind(reference, !hasKey, auto, source));
@@ -226,6 +249,24 @@ public sealed class DshAccountSettings {
             if (row.Family != family) throw new FormatException("Provider mismatch");
             rows.Add(row.Bind(reference, !hasKey, parts[2] == "1", source));
         }
+        if (!startup) return;
+        // Decide eligibility against the entire saved collection first, so
+        // a later disabled or removed region blocks earlier vacant slots.
+        var variables = QuotaVariables();
+        var additions = new System.Collections.Generic.List<DshNamedAccount>();
+        var changes = new Changes();
+        try {
+            foreach (string reference in vacant) {
+                string family = SourceAccount(reference, true).Family;
+                if (removed.Contains(family) || rows.Exists(row => row.Family == family)) continue;
+                string source = Discover(reference, variables);
+                if (source == null) continue;
+                bool auto = source == "KIMI_API_KEY" || source == "MINIMAX_API_KEY";
+                additions.Add(SourceAccount(source, true).Bind(reference, true, auto, source));
+                changes.Set(prefix + reference + "/Source", source);
+            }
+        } catch { changes.Rollback(); throw; }
+        rows.AddRange(additions);
     }
 
     private void LoadAccounts(string data) {
@@ -284,6 +325,7 @@ public sealed class DshAccountSettings {
         if (current == null && !CanAdd) throw new ArgumentException("Account limit reached");
         if (current != null && current.Family != account.Family) throw new ArgumentException("Cannot transfer a credential");
         bool replace = !String.IsNullOrWhiteSpace(key);
+        if (replace && !Accepts(account.Family, key)) throw new ArgumentException("Wrong API key type");
         if (current != null && current.LegacyReference != null)
             account.Bind(current.Reference, current.FromEnvironment && !replace, automatic, current.EnvironmentReference);
         else if (automatic) throw new ArgumentException("Invalid region");
@@ -339,8 +381,10 @@ public sealed class DshAccountSettings {
                 changes.Set(target + "/Disabled", null);
                 changes.Set(target + "/Profile", null);
             }
-            bool suppress = !next.Exists(a => a.Family == row.Family && a.LegacyReference != null);
-            if (suppress) changes.Set(prefix + SlotFor(row.Family) + "/Source", "-");
+            bool suppress = row.LegacyReference == null
+                ? !next.Exists(a => a.Family == row.Family && a.LegacyReference != null)
+                : !next.Exists(a => a.Reference == row.Reference);
+            if (suppress) changes.Set(prefix + (row.LegacyReference ?? SlotFor(row.Family)) + "/Source", "-");
             if (!row.FromEnvironment) changes.Set(target, null);
             if (suppress && !removed.Contains(row.Family)) removed.Add(row.Family);
         } catch { changes.Rollback(); throw; }

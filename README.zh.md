@@ -34,6 +34,9 @@ dsh plugin --profile web add dsh-multi-provider-usage
 | OpenCode GO、Command Code | 套餐额度、可用的控制台余额 |
 | GLM Code Plan | 套餐窗口、重置卡 |
 | Kimi Code、MiniMax | 套餐用量、重置时间 |
+| 小米 MiMo | 账户余额、现金、赠金、冻结金额及授信明细 |
+| MiMo Token Plan 个人版 | 中国、新加坡、阿姆斯特丹的计费周期积分及重置时间 |
+| Moonshot 开放平台 | 国内站人民币、国际站美元余额及充值和赠送明细 |
 | OpenRouter | 账单接口返回的已购额度减去已用金额 |
 | Vercel AI Gateway | 美元余额及有效的 Token Pass 五小时窗口 |
 | Codex、Claude Code | 可选的本地额度快照，带采集时间 |
@@ -52,9 +55,15 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 在 DSH 设置的「服务商和账号」中，可按服务商或别名搜索。直接在账号卡片上修改别名、地区或凭据名称。切换到「显示与提醒」会保留草稿，账号修改仍需保存。
 
-从 1.5 起，DSH、macOS 和 Windows 启动时会检查八家在线服务商支持的环境变量。DSH 还会检查宿主登录、凭据和当前模型配置的凭据引用。发现新服务商时自动添加并启用一个账号。已有同一服务商的账号（包括停用账号或其他地区账号）时，保留原来的别名、地区、凭据和开关。手动移除的关联不会在重启时自动恢复。
+DSH、macOS 和 Windows 启动时会检查支持的服务商环境变量。DSH 还会检查宿主登录、凭据和当前模型配置的凭据引用。新服务商会自动添加并启用。首次发现 MiMo Token Plan 或 Moonshot 时，各地区的独立凭据可以同时导入。已有同一服务商的账号（包括停用账号或其他地区账号）时，保留原来的别名、地区、凭据和开关。手动移除的关联不会在重启时自动恢复。
 
 启动检测只判断凭据是否存在。刷新额度时才向对应服务商发起查询。要添加更多账号，展开列表底部的「更多服务商和账号」。
+
+**小米和 Moonshot（1.7 起）**
+
+- MiMo 普通 API 使用 `XIAOMI_API_KEY`（`sk-`）。个人版 Token Plan 使用 `tp-` 密钥，按地区设置 `XIAOMI_TOKEN_PLAN_CN_API_KEY`、`XIAOMI_TOKEN_PLAN_SGP_API_KEY` 或 `XIAOMI_TOKEN_PLAN_AMS_API_KEY`。暂不支持团队版套餐。
+- Moonshot 国内站用 `MOONSHOT_CN_API_KEY`，国际站用 `MOONSHOT_INTL_API_KEY`。通用的 `MOONSHOT_API_KEY` 默认指向国内站，DSH 插件优先按模型配置识别地区。两站共用同一引用且地区冲突时，请手动选择。Kimi Code 账号单独管理。
+- 修改已保存账号的地区会保留原凭据名称。若新地区使用另一把密钥，请同时更新凭据。
 
 OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_API_KEY` 和 `VERCEL_AI_GATEWAY_API_KEY`。Codex 和 Claude Code 的本地文件只提示可能有账号，读取快照要单独开启。
 
@@ -84,6 +93,8 @@ OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_AP
 
 | 服务代码 | 用途 |
 |---|---|
+| `XIAOMI`、`MOONSHOT_CN`、`MOONSHOT_INTL` | API 余额 |
+| `XIAOMI_TOKEN_PLAN_CN`、`XIAOMI_TOKEN_PLAN_SGP`、`XIAOMI_TOKEN_PLAN_AMS` | 个人套餐积分 |
 | `DEEPSEEK`、`OPENROUTER`、`VERCEL` | 余额，Vercel 的 Token Pass 额度单独展示 |
 | `OPENCODE_GO`、`COMMAND_CODE` | 套餐窗口，Command Code 另含可用的充值额度 |
 | `GLM_CN`、`KIMI_CN`、`MINIMAX_CN` | 中国区套餐 |
@@ -98,7 +109,7 @@ OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_AP
 
 ## 独立桌面面板
 
-独立面板支持八家在线服务及两种本地快照，无需启动 DSH。
+独立面板支持上述在线服务及两种本地快照，无需启动 DSH。
 
 **macOS 12+** 需要 Xcode 命令行工具。运行 `npx dsh-multi-provider-usage install` 安装菜单栏悬浮面板，支持登录启动和自动更新。新保存的密钥进入 macOS 钥匙串。菜单栏可开启「余额与额度提醒」，首个读数建立基线，此后跨越阈值或恢复时通知。[安装、更新与卸载](docs/guide.zh.md#macos-桌面版)
 

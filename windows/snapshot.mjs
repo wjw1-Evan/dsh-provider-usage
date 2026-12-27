@@ -1,5 +1,6 @@
 // One read per Windows refresh. Only send display data to the local UI.
 import { createUsageCollector } from "../desktop/lib/usage.mjs";
+import { ACCOUNT_VENDORS, accountFamily } from "../lib/providers/accounts.js";
 import { normalizeExtraAccounts, readExtraUsage } from "../lib/providers/extra-usage.js";
 import { pathToFileURL } from "node:url";
 
@@ -57,6 +58,19 @@ export function panelKeys(env, saved = {}) {
 	return result;
 }
 
+// The slot stays fixed after a region edit. Its profile selects one of the
+// supported hosts for that family, never a different product's endpoint.
+const defaultSlots = {
+	OPENROUTER_API_KEY: "openrouter",
+	AI_GATEWAY_API_KEY: "vercel",
+	XIAOMI_API_KEY: "xiaomi",
+	XIAOMI_TOKEN_PLAN_CN_API_KEY: "xiaomi-token-plan",
+	XIAOMI_TOKEN_PLAN_SGP_API_KEY: "xiaomi-token-plan",
+	XIAOMI_TOKEN_PLAN_AMS_API_KEY: "xiaomi-token-plan",
+	MOONSHOT_CN_API_KEY: "moonshot",
+	MOONSHOT_INTL_API_KEY: "moonshot"
+};
+
 export async function windowsExtraUsage(extra = {}, options) {
 	const { codex = false, claude = false, accounts = [], credentials = {} } = extra;
 	const settings = normalizeExtraAccounts({ codex, claude, accounts });
@@ -64,15 +78,16 @@ export async function windowsExtraUsage(extra = {}, options) {
 		const expected = "DSH_QUOTA_" + vendor + "_KEY" + (alias ? "_" + alias : "");
 		if (ref !== expected) throw new Error("Account reference mismatch");
 	}
-	// OpenRouter and Vercel have no primary desktop reader. Keep these
-	// defaults separate from the user's 16 named-account slots.
+	// Imported defaults do not consume the user's 16 named-account slots.
 	const defaults = [];
 	const values = new Map();
-	for (const [vendor, ref] of [["OPENROUTER", "OPENROUTER_API_KEY"], ["VERCEL", "AI_GATEWAY_API_KEY"]]) {
+	for (const [ref, family] of Object.entries(defaultSlots)) {
 		const profile = extra.profiles?.[ref];
 		if (!profile) continue;
-		if (profile.vendor !== vendor || profile.automatic !== false) throw new Error("Invalid default provider");
-		const { alias } = profile;
+		const { vendor, alias } = profile;
+		if (!ACCOUNT_VENDORS.includes(vendor) || accountFamily(vendor) !== family || profile.automatic !== false) {
+			throw new Error("Invalid default provider");
+		}
 		if (settings.accounts.some(row => row.vendor === vendor && row.alias === alias)) throw new Error("Duplicate account");
 		defaults.push({ vendor, alias, ref, enabled: true });
 		values.set(ref, extra.legacy?.[ref]);
@@ -84,7 +99,12 @@ export async function windowsExtraUsage(extra = {}, options) {
 	return [...primary, ...named];
 }
 
-const labels = { rolling: "5 小时", "five-hour": "5 小时", weekly: "每周", monthly: "每月", other: "其他" };
+const labels = { rolling: "5 小时", "five-hour": "5 小时", weekly: "每周", monthly: "每月", "billing-period": "计费周期", other: "其他" };
+
+const walletFields = {
+	toppedUp: ["充值", "Paid balance"], granted: ["赠送", "Promotional balance"], frozen: ["冻结", "Frozen"],
+	creditAvailable: ["可用授信", "Available credit"], creditLimit: ["授信总额", "Credit limit"]
+};
 
 export function displayLines({ providers }, zh = false) {
 	const time = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -93,11 +113,26 @@ export function displayLines({ providers }, zh = false) {
 		if (p.code === "no-snapshot") lines.push(zh ? "暂无近期本地快照" : "No recent local snapshot");
 		else if (p.status === "error") lines.push(zh ? "请检查密钥或网络连接" : "Check credentials or connection");
 		else {
-			if (Number.isFinite(p.balance?.amount)) lines.push(p.balance.currency + "  " + p.balance.amount.toFixed(2));
+			if (Number.isFinite(p.balance?.amount)) {
+				const { amount, currency, details } = p.balance;
+				lines.push(currency + "  " + amount.toFixed(2));
+				if (details?.available === false) lines.push(zh ? "账户不可用" : "Account unavailable");
+				for (const [field, names] of Object.entries(walletFields)) {
+					if (Number.isFinite(details?.[field])) {
+						lines.push("  " + names[zh ? 0 : 1] + "  " + currency + " " + details[field].toFixed(2));
+					}
+				}
+			}
 			for (const w of p.windows ?? []) {
 				if (!Number.isFinite(w.percent)) continue;
 				const used = Math.round(w.percent * 10) / 10;
-				lines.push(zh ? (labels[w.key] || w.key) + "   已用 " + used + "%" : w.key + "   " + used + "% used");
+				const title = w.key === "billing-period" ? "Billing period" : w.key;
+				lines.push(zh ? (labels[w.key] || w.key) + "   已用 " + used + "%" : title + "   " + used + "% used");
+				if (w.unit === "credits" && Number.isFinite(w.used) && Number.isFinite(w.cap)) {
+					const unit = zh ? " 积分" : " credits";
+					lines.push("  " + w.used + " / " + w.cap + unit);
+					if (Number.isFinite(w.remaining)) lines.push((zh ? "  剩余 " : "  Remaining ") + w.remaining + unit);
+				}
 				const reset = Date.parse(w.resetsAt);
 				if (Number.isFinite(reset)) lines.push((zh ? "  重置时间  " : "  Resets  ") + time.format(reset));
 			}

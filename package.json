@@ -1,7 +1,7 @@
 {
   "name": "dsh-multi-provider-usage",
-  "version": "1.6.3",
-  "description": "DSH Quota for DeepSeek, OpenCode GO, Command Code, GLM, Kimi, MiniMax, OpenRouter, Vercel AI Gateway, Codex and Claude Code. Multi-account usage, local history, alerts and desktop panels.",
+  "version": "1.7.0",
+  "description": "DSH Quota for DeepSeek, OpenCode GO, Command Code, GLM, Kimi, MiniMax, Xiaomi MiMo, MiMo Token Plan, Moonshot, OpenRouter, Vercel AI Gateway, Codex and Claude Code. Multi-account usage, local history, alerts and desktop panels.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -65,6 +65,9 @@
     "status-bar",
     "dsh-plugin",
     "openrouter",
+    "xiaomi-mimo",
+    "mimo-token-plan",
+    "moonshot",
     "codex",
     "windows",
     "claude-code",
