@@ -44,4 +44,5 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --legacy-peer-deps --no-audit --no-fund
+      - run: node --test test/windows.test.mjs
       - run: node windows/cli.mjs --smoke-test

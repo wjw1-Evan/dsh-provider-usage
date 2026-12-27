@@ -1229,3 +1229,89 @@ test("every online provider uses the same add and remove controls with no fixed 
 		resetTimers();
 	}
 });
+
+test("editing saved accounts in place retains credential names across alias and region changes", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const accounts = [
+		{ vendor: "KIMI_CN", alias: "A", ref: "DSH_QUOTA_KIMI_CN_KEY_A", enabled: false },
+		{ vendor: "MINIMAX_INTL", alias: "B", ref: "MINIMAX_WORK", enabled: true },
+		{ vendor: "GLM_INTL", alias: "C", ref: "DSH_QUOTA_GLM_INTL_KEY_C", enabled: false },
+		{ vendor: "OPENROUTER", alias: "D", ref: "DSH_QUOTA_OPENROUTER_KEY_D", enabled: true }
+	];
+	const initial = { codex: false, claude: false, accounts };
+	const changed = { ...initial, accounts: accounts.map((row, i) => ({
+		...row, alias: "NEW_" + row.alias, vendor: ["KIMI_INTL", "MINIMAX_CN", "GLM_CN", "OPENROUTER"][i]
+	})) };
+	const net = installFetch([
+		{ status: 200, body: { revision: 1, value: { extraAccounts: initial } } },
+		{ status: 200, body: { providers: [] } },
+		{ status: 200, body: { revision: 2 } },
+		{ status: 200, body: { revision: 2, value: { extraAccounts: changed } } },
+		{ status: 200, body: { providers: [] } }
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: key => key });
+		const card = i => findType(findClassName(engine.tree, "dpu-listed-accounts"), "div")
+			.filter(el => el.props.className === "dpu-account-card")[i];
+		const edit = async (control, value) => {
+			control.props.onChange({ target: { value } });
+			await engine.paint();
+		};
+		for (const [i, row] of changed.accounts.entries()) {
+			await edit(findType(card(i), "input").find(el => el.props.placeholder === "WORK"), row.alias);
+			if (i < 3) await edit(findType(card(i), "select")[0], row.vendor);
+			assert.equal(findType(card(i), "input").at(-1).props.value, accounts[i].ref);
+		}
+		assert.deepEqual(engine.peek(1).extraAccounts, changed);
+		assert.match(JSON.stringify(card(0)), /extra.editHint/);
+		const save = findType(engine.tree, "button").find(node => node.props.children === "cfg.save");
+		assert.equal(save.props.disabled, false);
+		await save.props.onClick();
+		await engine.paint();
+		assert.deepEqual(JSON.parse(net.requests[2].init.body), { expectedRevision: 1, patch: { extraAccounts: changed } });
+		assert.deepEqual(engine.peek(1).extraAccounts, changed);
+		assert.doesNotMatch(JSON.stringify(card(0)), /extra.editHint/);
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+	}
+});
+
+test("selecting a standard region for a custom GLM account clears the override and spending permission together", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const value = {
+		glmBaseUrl: "https://example.com/glm", glmRegion: "zai", glmResetAutoUse: true,
+		primaryAccounts: [{ id: "glm", alias: "WORK", removed: false }],
+		extraAccounts: { codex: false, claude: false, accounts: [] }
+	};
+	const patch = { glmBaseUrl: "", glmRegion: "zai", glmResetAutoUse: false };
+	const net = installFetch([
+		{ status: 200, body: { revision: 1, value } },
+		{ status: 200, body: { providers: [] } },
+		{ status: 200, body: { revision: 2 } },
+		{ status: 200, body: { revision: 2, value: { ...value, ...patch } } },
+		{ status: 200, body: { providers: [] } }
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: key => key });
+		const picker = () => findType(findClassName(engine.tree, "dpu-listed-accounts"), "select")[0];
+		assert.equal(picker().props.value, "custom");
+		assert.doesNotMatch(JSON.stringify(engine.tree), /cfg.unsaved/);
+		picker().props.onChange({ target: { value: "zai" } });
+		await engine.paint();
+		assert.match(JSON.stringify(engine.tree), /extra.overrideHint/);
+		await findType(engine.tree, "button").find(node => node.props.children === "cfg.save").props.onClick();
+		await engine.paint();
+		assert.deepEqual(JSON.parse(net.requests[2].init.body).patch, patch);
+		assert.equal(picker().props.value, "zai");
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+	}
+});

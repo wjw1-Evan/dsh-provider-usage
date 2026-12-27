@@ -85,14 +85,20 @@ public sealed class DshNamedAccount {
     // target so upgrades never move, overwrite or silently drop a credential.
     public string LegacyReference { get; private set; }
     public bool FromEnvironment { get; private set; }
-    public bool AutomaticRegion {
+    public bool AutomaticRegion { get; private set; }
+    public bool SupportsAutomaticRegion {
         get { return LegacyReference == "KIMI_API_KEY" || LegacyReference == "MINIMAX_API_KEY"; }
     }
-    internal static DshNamedAccount Legacy(string vendor, string reference, bool enabled, bool fromEnvironment) {
-        DshNamedAccount account = new DshNamedAccount(vendor, "", enabled);
-        account.LegacyReference = reference;
-        account.FromEnvironment = fromEnvironment;
-        return account;
+    public string Family {
+        get { return System.Text.RegularExpressions.Regex.Replace(Vendor, @"_(CN|INTL)$", ""); }
+    }
+    internal DshNamedAccount Bind(string reference, bool fromEnvironment, bool automatic) {
+        LegacyReference = reference;
+        FromEnvironment = fromEnvironment;
+        if (automatic && (!SupportsAutomaticRegion || !Vendor.EndsWith("_INTL")))
+            throw new ArgumentException("Invalid automatic region");
+        AutomaticRegion = automatic;
+        return this;
     }
     public string Reference {
         get { return LegacyReference ?? "DSH_QUOTA_" + Vendor + "_KEY" + (Alias.Length == 0 ? "" : "_" + Alias); }
@@ -132,10 +138,20 @@ public sealed class DshAccountSettings {
         for (int i = 0; i < PreviousSlots.GetLength(0); i++) {
             string reference = PreviousSlots[i, 1];
             bool hasKey = !String.IsNullOrWhiteSpace(DshCredentialStore.Read(prefix + reference));
-            bool hasEnv = prefix == "" && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(reference));
+            bool hasEnv = !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(prefix + reference));
             if (!hasKey && !hasEnv) continue;
             bool enabled = DshCredentialStore.Read(prefix + reference + "/Disabled") == null;
-            rows.Add(DshNamedAccount.Legacy(PreviousSlots[i, 0], reference, enabled, !hasKey));
+            DshNamedAccount original = new DshNamedAccount(PreviousSlots[i, 0], "", enabled).Bind(reference, !hasKey, false);
+            string profile = DshCredentialStore.Read(prefix + reference + "/Profile");
+            if (profile == null) {
+                rows.Add(original.Bind(reference, !hasKey, original.SupportsAutomaticRegion));
+                continue;
+            }
+            string[] parts = profile.Split(':');
+            if (parts.Length != 3 || (parts[2] != "0" && parts[2] != "1")) throw new FormatException("Invalid profile");
+            DshNamedAccount row = new DshNamedAccount(parts[0], parts[1], enabled);
+            if (row.Family != original.Family) throw new FormatException("Provider mismatch");
+            rows.Add(row.Bind(reference, !hasKey, parts[2] == "1"));
         }
     }
 
@@ -154,82 +170,106 @@ public sealed class DshAccountSettings {
         }
     }
 
-    private void SaveSettings() {
+    private string Serialize(System.Collections.Generic.List<DshNamedAccount> accounts) {
         string data = (Codex ? "1" : "0") + (Claude ? "1" : "0");
-        foreach (DshNamedAccount a in rows) if (a.LegacyReference == null) data += "|" + a.Vendor + ":" + a.Alias + ":" + (a.Enabled ? "1" : "0");
-        DshCredentialStore.Save(prefix + "AccountsV1", data);
+        foreach (DshNamedAccount a in accounts) if (a.LegacyReference == null) data += "|" + a.Vendor + ":" + a.Alias + ":" + (a.Enabled ? "1" : "0");
+        return data;
     }
 
-    public void SaveSnapshots() { SaveSettings(); }
+    public void SaveSnapshots() { DshCredentialStore.Save(prefix + "AccountsV1", Serialize(rows)); }
+
+    // Only publish the new in-memory rows once all credential operations
+    // succeed. Undo completed writes in reverse order on a later failure.
+    private sealed class Changes {
+        private readonly System.Collections.Generic.Stack<Action> undo = new System.Collections.Generic.Stack<Action>();
+        private static void Put(string name, string value) {
+            if (value == null) DshCredentialStore.Delete(name);
+            else DshCredentialStore.Save(name, value);
+        }
+        public void Set(string name, string value) {
+            string previous = DshCredentialStore.Read(name);
+            if (previous == value) return;
+            Put(name, value);
+            undo.Push(delegate { Put(name, previous); });
+        }
+        public void Rollback() {
+            bool failed = false;
+            while (undo.Count > 0) {
+                try { undo.Pop()(); } catch { failed = true; }
+            }
+            if (failed) throw new InvalidOperationException("Credential recovery failed");
+        }
+    }
 
     public void SaveAccount(int index, string vendor, string alias, bool enabled, string key) {
+        SaveAccount(index, vendor, alias, enabled, key, index >= 0 && rows[index].AutomaticRegion && rows[index].Vendor == vendor);
+    }
+
+    public void SaveAccount(int index, string vendor, string alias, bool enabled, string key, bool automatic) {
+        DshNamedAccount current = index == -1 ? null : rows[index];
         DshNamedAccount account = new DshNamedAccount(vendor, alias, enabled);
-        if (index == -1) {
-            if (!CanAdd || rows.Exists(a => a.Reference == account.Reference))
-                throw new ArgumentException("Duplicate account or limit reached");
-        } else if (rows[index].LegacyReference != null) {
-            DshNamedAccount current = rows[index];
-            if (vendor != current.Vendor || alias != current.Alias) throw new ArgumentException("Cannot transfer a credential");
-            string slot = prefix + current.Reference;
-            string previous = DshCredentialStore.Read(slot);
-            bool replace = !String.IsNullOrWhiteSpace(key);
-            if (replace) DshCredentialStore.Save(slot, key.Trim());
-            try {
-                if (enabled) DshCredentialStore.Delete(slot + "/Disabled");
-                else DshCredentialStore.Save(slot + "/Disabled", "1");
-            } catch {
-                if (replace && previous == null) DshCredentialStore.Delete(slot);
-                else if (replace) DshCredentialStore.Save(slot, previous);
-                throw;
-            }
-            rows[index] = DshNamedAccount.Legacy(vendor, current.Reference, enabled, current.FromEnvironment && !replace);
-            return;
-        } else if (rows[index].Reference != account.Reference) {
-            throw new ArgumentException("Provider and alias cannot change");
-        }
+        if (current == null && !CanAdd) throw new ArgumentException("Account limit reached");
+        if (current != null && current.Family != account.Family) throw new ArgumentException("Cannot transfer a credential");
+        bool replace = !String.IsNullOrWhiteSpace(key);
+        if (current != null && current.LegacyReference != null)
+            account.Bind(current.Reference, current.FromEnvironment && !replace, automatic);
+        else if (automatic) throw new ArgumentException("Invalid region");
+        // Preserve pre-existing overlapping blank defaults on older installs.
+        bool changed = current == null || current.Vendor != vendor || current.Alias != alias || current.AutomaticRegion != automatic;
+        if (changed && rows.Exists(a => a != current && a.Vendor == vendor && a.Alias == alias && a.AutomaticRegion == automatic))
+            throw new ArgumentException("Duplicate account");
+
         string target = prefix + account.Reference;
-        string old = DshCredentialStore.Read(target);
-        if (String.IsNullOrWhiteSpace(key) && (index == -1 || String.IsNullOrEmpty(old)))
-            throw new ArgumentException("Missing key");
-        if (!String.IsNullOrWhiteSpace(key)) DshCredentialStore.Save(target, key.Trim());
-        if (index == -1) rows.Add(account);
-        else rows[index] = account;
-        try { SaveSettings(); }
-        catch {
-            if (old == null) DshCredentialStore.Delete(target);
-            else DshCredentialStore.Save(target, old);
-            throw;
-        }
+        bool moving = current != null && current.Reference != account.Reference;
+        if ((current == null || moving) && DshCredentialStore.Read(target) != null)
+            throw new ArgumentException("Credential target in use");
+        var next = new System.Collections.Generic.List<DshNamedAccount>(rows);
+        if (current == null) next.Add(account);
+        else next[index] = account;
+        Changes changes = new Changes();
+        try {
+            if (account.LegacyReference != null) {
+                // Keep the original variable live. Never persist its value
+                // unless a replacement was explicitly typed in the editor.
+                if (replace) changes.Set(target, key.Trim());
+                changes.Set(target + "/Profile", vendor + ":" + alias + ":" + (automatic ? "1" : "0"));
+                changes.Set(target + "/Disabled", enabled ? null : "1");
+            } else {
+                string value = replace ? key.Trim() : current == null ? null : DshCredentialStore.Read(prefix + current.Reference);
+                if (String.IsNullOrWhiteSpace(value)) throw new ArgumentException("Missing key");
+                if (moving || replace) changes.Set(target, value);
+                changes.Set(prefix + "AccountsV1", Serialize(next));
+                if (moving) changes.Set(prefix + current.Reference, null);
+            }
+        } catch { changes.Rollback(); throw; }
+        rows.Clear();
+        rows.AddRange(next);
     }
 
     public string ReadKey(int index) {
         DshNamedAccount row = rows[index];
         if (!row.Enabled) return null;
-        return row.FromEnvironment ? Environment.GetEnvironmentVariable(row.Reference) : DshCredentialStore.Read(prefix + row.Reference);
+        return row.FromEnvironment ? Environment.GetEnvironmentVariable(prefix + row.Reference) : DshCredentialStore.Read(prefix + row.Reference);
     }
 
     public void DeleteAccount(int index) {
-        string target = prefix + rows[index].Reference;
-        if (rows[index].LegacyReference != null) {
-            // Deleting an override restores its original environment fallback.
-            // An environment variable itself belongs to the launching process.
-            if (rows[index].FromEnvironment) throw new ArgumentException("Environment account is read-only");
-            DshCredentialStore.Delete(target);
-            if (prefix == "" && !String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(rows[index].Reference))) {
-                rows[index] = DshNamedAccount.Legacy(rows[index].Vendor, rows[index].Reference, rows[index].Enabled, true);
+        DshNamedAccount row = rows[index];
+        if (row.FromEnvironment) throw new ArgumentException("Cannot delete the source variable");
+        string target = prefix + row.Reference;
+        var next = new System.Collections.Generic.List<DshNamedAccount>(rows);
+        next.RemoveAt(index);
+        Changes changes = new Changes();
+        try {
+            if (row.LegacyReference == null) changes.Set(prefix + "AccountsV1", Serialize(next));
+            else if (!String.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(target))) {
+                next.Insert(index, new DshNamedAccount(row.Vendor, row.Alias, row.Enabled).Bind(row.Reference, true, row.AutomaticRegion));
             } else {
-                DshCredentialStore.Delete(target + "/Disabled");
-                rows.RemoveAt(index);
+                changes.Set(target + "/Disabled", null);
+                changes.Set(target + "/Profile", null);
             }
-            return;
-        }
-        string old = DshCredentialStore.Read(target);
-        DshCredentialStore.Delete(target);
-        rows.RemoveAt(index);
-        try { SaveSettings(); }
-        catch {
-            if (old != null) DshCredentialStore.Save(target, old);
-            throw;
-        }
+            changes.Set(target, null);
+        } catch { changes.Rollback(); throw; }
+        rows.Clear();
+        rows.AddRange(next);
     }
 }

@@ -1091,3 +1091,78 @@ test("environment accounts remain external and a GLM key replacement resets spen
 	const fallback = await post({ ...base, action: "delete" });
 	assert.equal(fallback.json.credentials.glm.source, "env");
 });
+
+test("regional edits route existing and replacement keys to the selected hosts and reject conflicts", async t => {
+	const calls = [];
+	const readers = fakeReaders();
+	delete readers.kimi;
+	const { port, items, home } = await startServer(t, { readers, fetchImpl: async (url, init) => {
+		calls.push([new URL(url).hostname, new Headers(init.headers).get("authorization")]);
+		return Response.json({ usages: { limit_5h: { used_ratio: 0.1, reset_time: "2099-01-01T10:00:00Z" } } });
+	} });
+	const post = body => request(port, body.provider ? "/api/credentials" : "/api/accounts", {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body
+	});
+	const primary = { provider: "kimi", vendor: "KIMI_CN", region: "CN", enabled: true, alias: "A", action: "add", value: "primary" };
+	assert.equal((await post(primary)).status, 200);
+	const added = await post({ vendor: "KIMI_INTL", alias: "B", action: "add", enabled: true, value: "named" });
+	const account = added.json.extraAccounts.accounts[0];
+	const move = { ...account, action: "edit", vendor: "KIMI_CN", value: "", alias: "C" };
+	const edit = { ...primary, action: "edit", region: "INTL", vendor: "KIMI_INTL", value: "", alias: "D" };
+	const file = desktopConfigPath({home, env: {}});
+	const before = readFileSync(file, "utf8");
+	assert.equal((await post({ ...move, alias: "A", value: "danger" })).status, 400);
+	assert.equal((await post({ ...edit, alias: "B", value: "danger" })).status, 400);
+	assert.equal((await post({ ...move, vendor: "MINIMAX_CN" })).status, 400);
+	assert.equal((await post({ ...edit, vendor: "GLM_INTL" })).status, 400);
+	assert.equal((await post({ ...edit, region: "EU" })).status, 400);
+	assert.equal(readFileSync(file, "utf8"), before);
+	assert.equal((await post(move)).json.extraAccounts.accounts[0].ref, account.ref);
+	assert.equal((await post(edit)).json.config.kimiRegion, "intl");
+	assert.deepEqual([...items.values()], [{ KIMI_API_KEY: "primary", [account.ref]: "named" }]);
+	await request(port, "/api/usage");
+	assert.deepEqual(calls.sort(), [["api.kimi.ai", "Bearer primary"], ["api.kimi.com", "Bearer named"]]);
+	calls.length = 0;
+	assert.equal((await post({ ...edit, region: "CN", vendor: "KIMI_CN", value: "new-primary" })).status, 200);
+	assert.equal((await post({ ...move, vendor: "KIMI_INTL", value: "new-named" })).status, 200);
+	await request(port, "/api/usage");
+	assert.deepEqual(calls.sort(), [["api.kimi.ai", "Bearer new-named"], ["api.kimi.com", "Bearer new-primary"]]);
+	assert.doesNotMatch(readFileSync(file, "utf8"), /new-primary|new-named/);
+});
+
+test("a failing Keychain verification rolls back an edited region, alias and credential", async t => {
+	let vault, fail = false, corrupt = false;
+	const { port, home } = await startServer(t, {keychain(op, id, data) {
+		if (op === "read") return corrupt ? {} : structuredClone(vault);
+		vault = structuredClone(data);
+		corrupt = fail;
+		fail = false;
+	}});
+	const post = body => request(port, "/api/accounts", {method:"POST", headers:{"x-dsh-desktop":"1"}, body});
+	const add = await post({action:"add", vendor:"MINIMAX_CN", enabled:true, alias:"OLD", value:"original"});
+	const account = add.json.extraAccounts.accounts[0];
+	const file = desktopConfigPath({home, env:{}});
+	const before = readFileSync(file, "utf8");
+	fail = true;
+	const failed = await post({...account, action:"edit", vendor:"MINIMAX_INTL", alias:"NEW", value:"replacement"});
+	assert.equal(failed.status, 500);
+	assert.equal(readFileSync(file, "utf8"), before);
+	assert.deepEqual(vault, {[account.ref]:"original"});
+	assert.doesNotMatch(failed.body, /original|replacement/);
+});
+
+test("GLM switching away from a custom endpoint also withdraws prior auto-use consent", async t => {
+	const { port } = await startServer(t, {env:{ ZAI_API_KEY:"synthetic" }, autoRedeem:{}});
+	const post = (body, route = "/api/credentials") => request(port, route, {method:"POST", headers:{"x-dsh-desktop":"1"}, body});
+	await post({glmBaseUrl:"https://open.bigmodel.cn"}, "/api/settings");
+	await post({glmResetAutoUse:true}, "/api/settings");
+	const change = {provider:"glm", vendor:"GLM", alias:"HOME", action:"edit", value:"", enabled:true};
+	const renamed = await post(change);
+	assert.equal(renamed.json.config.glmResetAutoUse, true);
+	assert.equal(renamed.json.config.glmBaseUrl, "https://open.bigmodel.cn");
+	const moved = await post({...change, vendor:"GLM_INTL", region:"INTL"});
+	assert.equal(moved.json.config.glmResetAutoUse, false);
+	assert.equal(moved.json.config.glmRegion, "zai");
+	assert.equal(moved.json.config.glmBaseUrl, "");
+	assert.equal(moved.json.credentials.glm.source, "env");
+});

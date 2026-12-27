@@ -13,7 +13,7 @@
 		"opencode-go": { type: "OPENCODE_GO", key: "opencodeGo" },
 		"opencode-console": { type: "OPENCODE_CONSOLE", key: "opencodeConsole", local: "opencode" },
 		"command-code": { type: "COMMAND_CODE", key: "commandCode", local: "commandCode" },
-		glm: { type: "GLM", key: "glm", regions: { bigmodel: "CN", zai: "INTL", global: "INTL" } },
+		glm: { type: "GLM", key: "glm", regions: { bigmodel: "CN", zai: "INTL" } },
 		kimi: { type: "KIMI", key: "kimi", regions: { cn: "CN", intl: "INTL" } },
 		minimax: { type: "MINIMAX", key: "minimax", regions: { cn: "CN", intl: "INTL" } }
 	};
@@ -42,7 +42,7 @@
 		for (const [provider, adapter] of Object.entries(ADAPTERS)) {
 			const status = credentialStatus(provider);
 			if (!status.configured && !discovered[adapter.local]) continue;
-			const region = state.config[adapter.key + "Region"] || "auto";
+			const region = state.config[adapter.key + "BaseUrl"] ? "custom" : state.config[adapter.key + "Region"] || "auto";
 			const suffix = adapter.regions?.[region];
 			const vendor = adapter.type + (suffix ? "_" + suffix : "");
 			const label = ACCOUNT_TYPES[vendor] || PROVIDER_INDEX[provider].name + " · " + (region === "auto" ? t("extra.auto") : region);
@@ -61,12 +61,20 @@
 		editingAccount = row;
 		extraUI.vendor.replaceChildren();
 		const options = row ? [[row.vendor, row.label || ACCOUNT_TYPES[row.vendor]]] : Object.entries(ACCOUNT_TYPES);
+		// Existing keys may move between the two official regions of the
+		// same provider. A different provider must always get a new account.
+		const family = row?.vendor.match(/^(GLM|KIMI|MINIMAX)(?:_CN|_INTL)?$/)?.[1];
+		if (family) {
+			for (const vendor of [family + "_CN", family + "_INTL"]) {
+				if (vendor !== row.vendor) options.push([vendor, ACCOUNT_TYPES[vendor]]);
+			}
+		}
 		for (const [value, name] of options) {
 			const option = el("option", "", value === "OPENCODE_CONSOLE" ? t("extra.source") : name);
 			option.value = value;
 			extraUI.vendor.appendChild(option);
 		}
-		extraUI.vendor.disabled = Boolean(row);
+		extraUI.vendor.disabled = options.length === 1;
 		extraUI.vendor.value = row ? row.vendor : options[0][0];
 		extraUI.alias.value = row ? row.alias : "";
 		extraUI.alias.placeholder = t("extra.alias");
@@ -88,7 +96,7 @@
 			if (body.provider) {
 				state.settings.credentials = result.credentials;
 				state.settings.config = state.config = result.config;
-				if (body.provider === "glm" && (body.value || body.action === "delete")) {
+				if (body.provider === "glm" && (body.value || body.region || body.action === "delete")) {
 					AUTO_REDEEM_TOGGLE.checked = false;
 				}
 				syncAutoRedeemControls();
@@ -188,7 +196,9 @@
 	}
 
 	function bindExtraAccounts() {
-		extraUI.vendor.addEventListener("change", () => { extraUI.key.value = ""; });
+		extraUI.vendor.addEventListener("change", () => {
+			if (!editingAccount) extraUI.key.value = "";
+		});
 		for (const input of [extraUI.alias, extraUI.key]) {
 			input.addEventListener("input", () => { extraUI.cancel.hidden = false; });
 			input.addEventListener("keydown", event => {
@@ -210,7 +220,11 @@
 				extraUI.status.textContent = t("extra.aliasNeeded");
 				return;
 			}
-			if (editingAccount) return accountRequest(editingAccount, "edit", { alias, value });
+			if (editingAccount) {
+				const changes = { alias, value, vendor };
+				if (editingAccount.provider && vendor !== editingAccount.vendor) changes.region = vendor.split("_").pop();
+				return accountRequest(editingAccount, "edit", changes);
+			}
 			const [provider] = Object.entries(ADAPTERS).find(([, adapter]) =>
 				adapter.type === vendor || (adapter.regions && vendor.startsWith(adapter.type + "_"))) || [];
 			const occupied = primary.some(account => account.provider === provider);

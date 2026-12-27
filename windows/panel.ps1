@@ -73,6 +73,7 @@ function Stop-Worker {
 }
 function Read-AccountSettings([DshAccountSettings]$Settings) {
     $compatibility = @{}
+    $profiles = @{}
     $rows = @()
     $credentials = @{}
     for ($i = 0; $i -lt $Settings.Accounts.Length; $i++) {
@@ -80,12 +81,13 @@ function Read-AccountSettings([DshAccountSettings]$Settings) {
         if (!$account.Enabled) { continue }
         if ($account.LegacyReference) {
             $compatibility[$account.Reference] = $Settings.ReadKey($i)
+            $profiles[$account.Reference] = @{ vendor=$account.Vendor; alias=$account.Alias; automatic=$account.AutomaticRegion }
             continue
         }
         $rows += @{ vendor=$account.Vendor; alias=$account.Alias; ref=$account.Reference; enabled=$true }
         $credentials[$account.Reference] = $Settings.ReadKey($i)
     }
-    return @{ legacy=$compatibility; accounts=$rows; credentials=$credentials; codex=$Settings.Codex; claude=$Settings.Claude }
+    return @{ legacy=$compatibility; profiles=$profiles; accounts=$rows; credentials=$credentials; codex=$Settings.Codex; claude=$Settings.Claude }
 }
 function Start-Reading {
     $extra = @{}
@@ -184,7 +186,7 @@ function Edit-Snapshot([int]$Snapshot) {
 }
 
 # One account editor for every online vendor. Existing credentials stay bound
-# to their original target. Only a new row may select a region and alias.
+# to the same provider when the region or alias changes.
 function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $family = Get-Family $Vendor
     $regions = @([DshNamedAccount]::Vendors | Where-Object { (Get-Family $_) -eq $family })
@@ -213,7 +215,8 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
         $label = Get-VendorName $row.Vendor
         if ($row.LegacyReference) {
             if ($row.AutomaticRegion) { $label = ($label -replace ' Intl$', ' Auto') }
-            $label += Localize ' / 默认' ' / Default'
+            if ($row.Alias) { $label += ' / ' + $row.Alias }
+            else { $label += Localize ' / 默认' ' / Default' }
             if ($row.FromEnvironment) { $label += Localize ' · 环境变量' ' · Environment' }
         } elseif ($row.Alias) { $label += ' / ' + $row.Alias }
         if (!$row.Enabled) { $label += Localize ' (停用)' ' (off)' }
@@ -260,13 +263,15 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $save.Width = 150
     $remove = New-PanelButton (Localize '删除' 'Delete')
     $remove.Location = New-Object Drawing.Point(16, 314)
-    $vendorList.Add_SelectedIndexChanged({ $secret.Clear() })
+    $vendorList.Add_SelectedIndexChanged({
+        if ($indices[$selector.SelectedIndex] -eq -1) { $secret.Clear() }
+    })
     $selector.Add_SelectedIndexChanged({
         $secret.Clear()
         $position = $indices[$selector.SelectedIndex]
         $creating = $position -eq -1
-        $vendorList.Enabled = $creating -and $regions.Count -gt 1
-        $aliasBox.Enabled = $creating
+        $vendorList.Enabled = $regions.Count -gt 1
+        if ($vendorList.Items.Count -gt $regions.Count) { $vendorList.Items.RemoveAt($regions.Count) }
         $remove.Enabled = !$creating
         $vendorList.Visible = $true
         if ($creating) {
@@ -276,20 +281,37 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
             $note.Text = Localize '密钥保存在 Windows 凭据管理器。同一服务商和地区下，请为各个账号设置不同的别名。' 'Keys are saved in Windows Credential Manager. Use a unique alias per provider and region.'
         } else {
             $item = $rows[$position]
-            $vendorList.SelectedIndex = [Array]::IndexOf($regions, $item.Vendor)
+            if ($item.SupportsAutomaticRegion) {
+                [void]$vendorList.Items.Add((Localize '自动选择地区' 'Automatic region'))
+            }
+            if ($item.AutomaticRegion) { $vendorList.SelectedIndex = $regions.Count }
+            else { $vendorList.SelectedIndex = [Array]::IndexOf($regions, $item.Vendor) }
             $aliasBox.Text = $item.Alias
             $active.Checked = $item.Enabled
-            if ($item.LegacyReference) {
-                if ($item.AutomaticRegion) { $vendorList.Visible = $false }
-                $remove.Enabled = !$item.FromEnvironment
-                $note.Text = Localize '默认账号保留原有地区策略。删除保存的密钥会恢复环境变量。若要停止使用环境变量，请取消启用后保存。' 'Default account retains its region policy. Deleting the saved key restores environment fallback. Disable to stop using this account.'
+            $remove.Enabled = !$item.FromEnvironment
+            if ($item.FromEnvironment) {
+                $note.Text = Localize '可直接修改地区和别名。密钥留空将继续读取环境变量，填入新密钥可覆盖它。' 'Edit the region or alias directly. Leave the key blank to use the environment variable, or enter an override.'
+            } elseif ($item.LegacyReference) {
+                $note.Text = Localize '可直接修改地区和别名。删除已保存的密钥会恢复同名环境变量（如有）。' 'Edit the region or alias directly. Deleting the saved key restores the environment variable if present.'
             } else {
-                $note.Text = Localize '若要更换地区或别名，请新建账号。' 'Add an account to use a different region or alias.'
+                $note.Text = Localize '修改地区或别名后，密钥将随账号迁移。同一地区的账号别名不能重复。' 'Your saved key moves with this account. Use a unique alias per provider and region.'
             }
         }
     })
     $selector.SelectedIndex = 0
-    $save.Add_Click({ $dialog.DialogResult = 'OK' })
+    $saveAccount = {
+        $index = $indices[$selector.SelectedIndex]
+        $automatic = $vendorList.SelectedIndex -eq $regions.Count
+        $selectedVendor = if ($automatic) { $family + '_INTL' } else { $regions[$vendorList.SelectedIndex] }
+        try {
+            $Settings.SaveAccount($index, $selectedVendor, $aliasBox.Text.Trim(), $active.Checked, $secret.Text.Trim(), $automatic)
+            $dialog.DialogResult = 'OK'
+        } catch {
+            if ($SmokeTest) { throw }
+            [void][Windows.Forms.MessageBox]::Show($dialog, (Localize '保存失败。请检查别名是否重复、密钥和 Windows 凭据管理器。' 'Could not save. Check the alias for duplicates, the API key and Windows Credential Manager.'))
+        }
+    }
+    $save.Add_Click($saveAccount)
     $remove.Add_Click({
         $question = Localize '删除账号及其密钥？' 'Delete account and saved key?'
         if ([Windows.Forms.MessageBox]::Show($dialog, $question, $selector.Text, 'YesNo') -eq 'Yes') {
@@ -299,7 +321,7 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
     $dialog.Controls.AddRange(@($selector, $vendorList, $active, $aliasLabel, $aliasBox, $secretLabel, $secret, $note, $save, $remove))
     try {
         if ($SmokeTest) {
-            if ($vendorList.Enabled -or $aliasBox.Enabled -or $aliasBox.Text -ne 'WORK') {
+            if ($vendorList.Enabled -ne ($regions.Count -gt 1) -or !$aliasBox.Enabled -or $aliasBox.Text -ne 'WORK') {
                 throw 'Saved account editor mismatch'
             }
             $secret.Text = 'synthetic'
@@ -310,15 +332,18 @@ function Edit-Accounts([string]$Vendor, [DshAccountSettings]$Settings) {
                 $vendorList.SelectedIndex = 1 - $vendorList.SelectedIndex
                 if ($secret.Text) { throw 'Changing regions retained the draft key' }
             }
+            $selector.SelectedIndex = 0
+            $aliasBox.Text = 'UPDATED'
+            if ($regions.Count -gt 1) { $vendorList.SelectedIndex = 1 - $vendorList.SelectedIndex }
+            if ($secret.Text -or $aliasBox.Text -ne 'UPDATED') { throw 'Saved account editor lost edits' }
+            & $saveAccount
+            if ($Settings.Accounts[$indices[0]].Alias -ne 'UPDATED') { throw 'Editor failed to save edits' }
             return
         }
         $result = $dialog.ShowDialog($form)
         $index = $indices[$selector.SelectedIndex]
-        if ($result -eq 'OK') {
-            $Settings.SaveAccount($index, $regions[$vendorList.SelectedIndex], $aliasBox.Text.Trim(), $active.Checked, $secret.Text.Trim())
-        } elseif ($result -eq 'No') {
-            $Settings.DeleteAccount($index)
-        } else { return }
+        if ($result -eq 'No') { $Settings.DeleteAccount($index) }
+        elseif ($result -ne 'OK') { return }
         $body.Clear()
         Refresh-Now
     } finally {
@@ -488,6 +513,17 @@ try {
             Select-Provider $testSettings
             Edit-Accounts 'DEEPSEEK' $testSettings
             Edit-Accounts 'KIMI_CN' $testSettings
+            $testSettings = [DshAccountSettings]::new($scope)
+            $kimiIndex = [Array]::IndexOf($vendors, 'KIMI_CN')
+            $edited = $testSettings.Accounts[$kimiIndex]
+            if ($edited.Vendor -ne 'KIMI_INTL' -or $edited.Alias -ne 'UPDATED' -or $testSettings.ReadKey($kimiIndex) -cne 'synthetic-value') { throw 'Region edit lost the key' }
+            if ([DshCredentialStore]::Read($scope + 'DSH_QUOTA_KIMI_CN_KEY_WORK')) { throw 'Previous credential remained' }
+            if ($testSettings.Accounts[0].Enabled -or $testSettings.Accounts[0].Alias -ne 'UPDATED') { throw 'Disabled edit mismatch' }
+            $rejected = $false
+            try { $testSettings.SaveAccount($kimiIndex, 'KIMI_INTL', 'WORK', $true, 'conflict') } catch { $rejected = $true }
+            if (!$rejected -or $testSettings.ReadKey($kimiIndex) -cne 'synthetic-value' -or $testSettings.ReadKey($kimiIndex+1) -cne 'synthetic-value') { throw 'Duplicate edit touched credentials' }
+            $testSettings.SaveAccount($kimiIndex, 'KIMI_CN', 'WORK', $true, 'new-value')
+            if (([DshAccountSettings]::new($scope)).ReadKey($kimiIndex) -cne 'new-value') { throw 'Replacement failed' }
             $testSettings.DeleteAccount(0)
             if (([DshAccountSettings]::new($scope)).Accounts.Length -ne ($vendors.Count - 1)) { throw 'Account deletion failed' }
             # A pre-account credential can coexist with both named regions.
@@ -500,10 +536,31 @@ try {
             if ($compat.ReadKey($last) -or (Read-AccountSettings $compat).legacy.Count) { throw 'Disabled legacy key was included' }
             $compat.SaveAccount($last, 'KIMI_INTL', '', $true, 'updated-value')
             if ((Read-AccountSettings $compat).legacy.KIMI_API_KEY -cne 'updated-value') { throw 'Legacy key update failed' }
+            $compat.SaveAccount($last, 'KIMI_CN', 'CNTEAM', $true, '', $false)
+            $compat = [DshAccountSettings]::new($scope)
+            $profile = (Read-AccountSettings $compat).profiles.KIMI_API_KEY
+            if ($profile.automatic -or $profile.vendor -ne 'KIMI_CN' -or $profile.alias -ne 'CNTEAM' -or $compat.ReadKey($last) -cne 'updated-value') { throw 'Default account edit failed' }
             $compat.DeleteAccount($last)
             if (([DshAccountSettings]::new($scope)).Accounts.Length -ne ($vendors.Count - 1)) { throw 'Legacy deletion failed' }
+
+            # A scoped, synthetic variable exercises environment edits without
+            # reading, writing or replacing any real user variable.
+            [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', 'env-value')
+            $compat = [DshAccountSettings]::new($scope)
+            $compat.SaveAccount($last, 'KIMI_INTL', 'ENV', $true, '', $false)
+            [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', 'rotated')
+            $compat = [DshAccountSettings]::new($scope)
+            if ($compat.Accounts[$last].AutomaticRegion -or $compat.ReadKey($last) -cne 'rotated' -or [DshCredentialStore]::Read($scope + 'KIMI_API_KEY')) { throw 'Environment binding lost' }
+            $compat.SaveAccount($last, 'KIMI_CN', 'ENV', $true, 'override', $false)
+            if ($compat.ReadKey($last) -cne 'override') { throw 'Environment override failed' }
+            $compat.DeleteAccount($last)
+            if ($compat.ReadKey($last) -cne 'rotated' -or $compat.Accounts[$last].Vendor -ne 'KIMI_CN') { throw 'Environment fallback lost' }
         } finally {
             foreach ($vendor in $vendors) { [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_' + $vendor + '_KEY_WORK') }
+            [Environment]::SetEnvironmentVariable($scope + 'KIMI_API_KEY', $null)
+            [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_DEEPSEEK_KEY_UPDATED')
+            [DshCredentialStore]::Delete($scope + 'DSH_QUOTA_KIMI_INTL_KEY_UPDATED')
+            [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY/Profile')
             [DshCredentialStore]::Delete($scope + 'AccountsV1')
             [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY')
             [DshCredentialStore]::Delete($scope + 'KIMI_API_KEY/Disabled')

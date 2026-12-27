@@ -54,13 +54,15 @@ OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API
 |---|---|
 | DSH | Open Settings → More providers and accounts. Select a provider and region, choose Add account, enter an alias and credential name, then save |
 | macOS | Settings → More providers and accounts. Choose a provider and region, enter an alias and key, then add the account. Each edit saves separately in Keychain |
-| Windows | Settings → select a provider → Add account. Save a key, replace it, disable or delete the account. To change alias or vendor, delete and add again |
+| Windows | Settings → select a provider → Add account. Save a key, replace it, disable or delete the account. Edit the alias or region directly and leave the key blank to keep it |
 
 Each app independently supports 16 additional accounts plus two local snapshot switches. Codex requires a recent session. [Claude Code requires status line setup](PRIVACY.md). Snapshots may reflect a previous login.
 
 **Two Kimi Code accounts in DSH**. Store separate keys as `KIMI_WORK` and `KIMI_HOME` in DSH Credentials. Select the Kimi Code region, click Add account, and enter alias `WORK` and reference `KIMI_WORK`. Repeat with `HOME` and `KIMI_HOME`, then save. You can also edit a detected account directly. Removing the association leaves the DSH credential intact. Never paste an API key in the reference field.
 
-Existing default accounts retain automatic login and region settings. Changing the default GLM credential clears automatic reset-card permission. Windows requires a new account to change a saved alias or region. Disable environment-backed accounts in the panel or remove their keys at the source.
+**Editing saved accounts (1.4+)**. Edit the card in DSH, click Edit on macOS, or select the existing account under its provider on Windows. Change its alias or region and save. GLM, Kimi Code and MiniMax support China and international regions. Use unique aliases within each provider and region.
+
+Requests go to the chosen region. Replace the key if the current one is not valid there. DSH keeps the original credential reference, even if its name contains the old region or alias. Leave the key blank in either desktop panel to keep its current source. Changing the default GLM region or key clears automatic reset-card permission.
 
 [DSH settings](docs/dsh-accounts.png) · [Mac settings](docs/mac-accounts.png)
 

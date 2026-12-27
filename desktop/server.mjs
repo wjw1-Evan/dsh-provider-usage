@@ -104,6 +104,20 @@ const ACCOUNT_OPTIONS = {
 	minimax: ["minimaxEnabled", "minimaxRegion", "cn", "intl"]
 };
 
+function vendorFamily(vendor) {
+	return typeof vendor === "string" ? vendor.replace(/^(GLM|KIMI|MINIMAX)_(CN|INTL)$/, "$1") : "";
+}
+
+function primaryVendor(provider, config) {
+	const family = provider.toUpperCase().replaceAll("-", "_");
+	const [, regionKey, cn, intl] = ACCOUNT_OPTIONS[provider];
+	if (regionKey && !config[provider + "BaseUrl"]) {
+		if (config[regionKey] === cn) return family + "_CN";
+		if (config[regionKey] === intl) return family + "_INTL";
+	}
+	return family;
+}
+
 const MIME_TYPES = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
@@ -297,8 +311,11 @@ export function createDesktopServer(options = {}) {
 		for (const [provider, refFor] of Object.entries(CREDENTIAL_PROVIDERS)) {
 			const configured = refFor(config);
 			const valid = isCredentialRefName(configured);
+			// GLM's placeholder is not an explicit override. Match readGlm and
+			// the auto-redeemer so edits target the actual credential in use.
+			const preferred = provider === "glm" && configured === DEFAULT_GLM_API_KEY_ENV ? [] : [configured];
 			const refs = valid
-				? uniqueStrings([configured, ...(CREDENTIAL_FALLBACK_REFS[provider] ?? [])]).filter(isCredentialRefName)
+				? uniqueStrings([...preferred, ...(CREDENTIAL_FALLBACK_REFS[provider] ?? [])]).filter(isCredentialRefName)
 				: [];
 			const described = refs.length > 0 ? resolver.describe(refs) : { configured: false, ref: null, source: null };
 			credentials[provider] = {
@@ -617,6 +634,7 @@ export function createDesktopServer(options = {}) {
 			try {
 				// Read the unhydrated document: previous also holds Keychain values.
 				const next = applyDesktopSettings(loadDesktopConfig({ home, env }).config, body.value);
+				if (next.glmRegion !== previous.glmRegion || next.glmBaseUrl !== previous.glmBaseUrl) next.glmResetAutoUse = false;
 				saveDesktopConfig(next, { home, env });
 				// Only providers whose identity changed lose their numbers;
 				// a language or cadence change keeps every card as it is.
@@ -668,11 +686,16 @@ export function createDesktopServer(options = {}) {
 					writeKey = { ref: existing.ref, value: "" };
 				} else {
 					const add = edit.action === "add";
-					if (add ? edit.ref !== undefined : edit.action !== "edit" || !existing || existing.vendor !== edit.vendor) return invalid();
+					if (add ? edit.ref !== undefined : edit.action !== "edit" || !existing || vendorFamily(existing.vendor) !== vendorFamily(edit.vendor)) return invalid();
 					if (typeof edit.vendor !== "string" || typeof edit.alias !== "string" || typeof edit.enabled !== "boolean") return invalid();
 					if (typeof edit.value !== "string" || edit.value.length > MAX_CREDENTIAL_LENGTH || /[\x00-\x1f\x7f]/.test(edit.value)) return invalid();
 					const value = edit.value.trim();
 					if (add && !value) return invalid();
+					const moving = existing && existing.vendor !== edit.vendor;
+					const primary = vendorFamily(edit.vendor).toLowerCase().replaceAll("_", "-");
+					if (Object.hasOwn(ACCOUNT_OPTIONS, primary) && primaryVendor(primary, disk.config) === edit.vendor
+						&& (disk.config.accountAliases[primary] || "") === edit.alias && credentialStatuses(load().config)[primary].configured
+						&& (add || moving || existing.alias !== edit.alias)) return invalid();
 					const ref = existing?.ref ?? "DSH_QUOTA_" + edit.vendor + "_KEY_" + randomBytes(16).toString("hex").toUpperCase();
 					const row = { vendor: edit.vendor, alias: edit.alias, enabled: edit.enabled, ref };
 					if (add) extra.accounts.push(row);
@@ -742,14 +765,23 @@ export function createDesktopServer(options = {}) {
 				if (edit.action === "delete" && (value || !["override", "keychain"].includes(status.source))) return invalid();
 				const accountAliases = { ...current.accountAliases, [provider]: edit.action === "delete" ? "" : edit.alias };
 				patch = { accountAliases, [flag]: edit.enabled };
-				// Pin a newly added regional account to the selected host. Existing
-				// keys retain their original route, including custom endpoints.
-				if (edit.action === "add" && regionKey) {
-					if (!["CN", "INTL"].includes(edit.region)) return invalid();
+				const before = primaryVendor(provider, current);
+				if (edit.vendor !== undefined && vendorFamily(edit.vendor) !== vendorFamily(before)) return invalid();
+				if (edit.region !== undefined && (!regionKey || !["CN", "INTL"].includes(edit.region))) return invalid();
+				if (edit.action === "add" && regionKey && !edit.region) return invalid();
+				if (edit.region) {
+					if (edit.action === "delete" || edit.vendor !== vendorFamily(before) + "_" + edit.region) return invalid();
 					patch[regionKey] = edit.region === "CN" ? cn : intl;
+					// An explicit base URL overrides a region. Drop it only when
+					// the user selects an official host, never on a rename.
+					patch[provider + "BaseUrl"] = "";
 				}
-				// Never carry an automatic spend authorization to another key.
-				if (provider === "glm" && (value || edit.action === "delete")) patch.glmResetAutoUse = false;
+				const after = primaryVendor(provider, { ...current, ...patch });
+				if (edit.vendor !== undefined && edit.vendor !== after) return invalid();
+				if (edit.action !== "delete" && (edit.action === "add" || before !== after || edit.alias !== (current.accountAliases[provider] || ""))
+					&& current.extraAccounts.accounts.some(row => row.vendor === after && row.alias === edit.alias)) return invalid();
+				// Never carry an automatic spend authorization to another key or host.
+				if (provider === "glm" && (value || edit.action === "delete" || before !== after)) patch.glmResetAutoUse = false;
 			}
 			if (!isCredentialRefName(ref)) {
 				sendJson(response, 400, { error: "invalid-credential-ref" });

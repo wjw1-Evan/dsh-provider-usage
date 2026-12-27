@@ -132,7 +132,8 @@
 	async function saveSettings(event) {
 		event.preventDefault();
 		if (accountBusy || state.saving || !state.config) return;
-		if (extraUI.key.value || (extraUI.alias.value && extraUI.alias.value !== editingAccount?.alias)) {
+		if (extraUI.key.value || extraUI.alias.value !== (editingAccount?.alias || "")
+			|| (editingAccount && extraUI.vendor.value !== editingAccount.vendor)) {
 			moreProviders.open = true;
 			extraUI.status.textContent = t("extra.pending");
 			extraUI.save.focus();

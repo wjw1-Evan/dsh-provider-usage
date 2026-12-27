@@ -31,6 +31,7 @@ import {
 	MINIMAX_KNOWN_REFS,
 	MINIMAX_REGIONS
 } from "../../lib/providers.js";
+import { matchesAccountReference } from "../../lib/providers/accounts.js";
 import { normalizeExtraAccounts } from "../../lib/providers/extra-usage.js";
 import { writePrivateFileSync } from "./atomic-write.mjs";
 import { desktopConfigPath } from "./paths.mjs";
@@ -382,7 +383,7 @@ export function desktopAccounts(value) {
 	const extra = normalizeExtraAccounts(value);
 	const seen = new Set();
 	for (const row of extra.accounts) {
-		if (VAULT_REF.exec(row.ref)?.[1] !== row.vendor || seen.has(row.ref)) {
+		if (!VAULT_REF.test(row.ref) || !matchesAccountReference(row.vendor, row.ref) || seen.has(row.ref)) {
 			throw new Error("Invalid account reference");
 		}
 		seen.add(row.ref);

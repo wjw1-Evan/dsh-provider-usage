@@ -950,3 +950,33 @@ test("Kimi primary and named accounts keep their labels, regions and enable flag
 	assert.equal((await post({ primaryAccounts: [{ ...primary, removed: true }], kimiEnabled: false, kimiApiKeyEnv: "" })).status, 200);
 	assert.deepEqual((await usage()).map(row => row.id), ["kimi_intl:HOME"]);
 });
+
+test("regional edits route the same saved DSH key only to the selected host of that provider", async t => {
+	const config = {
+		deepseekEnabled: false, opencodeGoEnabled: false, commandCodeEnabled: false,
+		glmEnabled: false, kimiEnabled: false, minimaxEnabled: false, updateCheck: false
+	};
+	const before = globalThis.fetch;
+	t.after(() => { globalThis.fetch = before; });
+	const settings = makeSettings({ value: config, onUpdate: patch => Object.assign(config, patch) });
+	const ref = "DSH_QUOTA_KIMI_CN_KEY_FIRST";
+	const { routes, wire } = boot({ settings, config, credentialMap: { [ref]: "synthetic-token" } });
+	const path = "/provider-usage/settings";
+	const write = (vendor, alias) => callRoute(routes, path, {
+		method: "POST", headers: { "content-type": "application/json" },
+		body: JSON.stringify({ patch: { extraAccounts: {
+			codex: false, claude: false, accounts: [{ vendor, alias, enabled: true, ref }]
+		} } })
+	});
+	for (const [vendor, alias, host] of [["KIMI_CN", "FIRST", "api.kimi.com"], ["KIMI_INTL", "SECOND", "api.kimi.ai"]]) {
+		assert.equal((await write(vendor, alias)).status, 200);
+		const { body } = await callRoute(routes, "/provider-usage/usage");
+		assert.deepEqual(body.providers.map(p => p.id), [vendor.toLowerCase() + ":" + alias]);
+		assert.equal(new URL(wire.requests.at(-1).url).hostname, host);
+		assert.equal(wire.requests.at(-1).headers.get("authorization"), "Bearer synthetic-token");
+		assert.doesNotMatch(JSON.stringify(body), /synthetic-token/);
+	}
+	assert.equal((await write("MINIMAX_INTL", "THIRD")).status, 400);
+	assert.equal((await callRoute(routes, path)).body.extraAccounts.accounts[0].alias, "SECOND");
+	assert.equal(wire.requests.length, 2);
+});

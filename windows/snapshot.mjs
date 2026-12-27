@@ -13,10 +13,39 @@ const keys = {
 	minimax: "MINIMAX_API_KEY"
 };
 
-export function panelConfig(env) {
+// Region preferences only select the built-in routes. Keep the environment
+// reference constant so edits never change which credential a reader sees.
+export function panelConfig(env, profiles = {}) {
 	const enabled = Object.fromEntries(Object.entries(keys).map(([id, name]) =>
 		[id + "Enabled", Boolean(env[name]?.trim())]));
-	return { ...enabled, glmRegion: "zai", opencodeConsoleEnabled: false, glmResetAutoUse: false };
+	const config = { ...enabled, glmRegion: "zai", opencodeConsoleEnabled: false, glmResetAutoUse: false };
+	for (const [id, ref] of Object.entries(keys)) {
+		const profile = profiles[ref];
+		if (!profile) continue;
+		const family = id.replace(/[A-Z]/g, c => "_" + c).toUpperCase();
+		const region = ["glm", "kimi", "minimax"].includes(id);
+		const allowed = region ? [family + "_INTL", family + "_CN"] : [family];
+		if (!allowed.includes(profile.vendor) || typeof profile.alias !== "string"
+			|| !/^(?:[A-Z0-9][A-Z0-9_]{0,31})?$/.test(profile.alias) || typeof profile.automatic !== "boolean"
+			|| (profile.automatic && !["KIMI_INTL", "MINIMAX_INTL"].includes(profile.vendor))) {
+			throw new Error("Invalid account profile");
+		}
+		const cn = profile.vendor.endsWith("_CN");
+		if (id === "glm") config.glmRegion = cn ? "bigmodel" : "zai";
+		else if (region) config[id + "Region"] = profile.automatic ? "auto" : cn ? "cn" : "intl";
+	}
+	return config;
+}
+
+export function primaryLabels(providers, profiles = {}) {
+	return providers.map(row => {
+		const id = row.id.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+		const profile = profiles[keys[id]];
+		if (!profile) return row;
+		const region = profile.automatic ? "" : profile.vendor.match(/_(CN|INTL)$/)?.[1];
+		const name = (row.name || row.id) + (region ? " " + region : "") + (profile.alias ? " · " + profile.alias : "");
+		return { ...row, name };
+	});
 }
 
 export function panelKeys(env, saved = {}) {
@@ -77,13 +106,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 		// disabled environment-backed row must not be re-enabled here.
 		const env = input.smoke ? {} : input.extra?.legacy
 			? panelKeys({}, input.extra.legacy) : panelKeys(process.env, input.saved);
-		const config = panelConfig(env);
+		const profiles = input.smoke ? {} : input.extra?.profiles;
+		const config = panelConfig(env, profiles);
 		const collector = createUsageCollector({ getConfig: () => config, env });
 		const [primary, extra] = await Promise.all([
 			collector.collect(false),
 			windowsExtraUsage(input.smoke ? {} : input.extra)
 		]);
-		process.stdout.write(displayLines({ providers: [...primary.providers, ...extra] }, input.zh === true));
+		process.stdout.write(displayLines({ providers: [...primaryLabels(primary.providers, profiles), ...extra] }, input.zh === true));
 	} catch {
 		// Parser and provider errors can quote sensitive input.
 		process.exitCode = 1;

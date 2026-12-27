@@ -184,3 +184,42 @@ test("disabled legacy environment rows cannot be reactivated by the Windows work
 	assert.match(output.stdout, /Settings/);
 	assert.doesNotMatch(output.stdout + output.stderr, /Kimi|blocked-env/);
 });
+
+import { createUsageCollector } from "../desktop/lib/usage.mjs";
+import { primaryLabels } from "../windows/snapshot.mjs";
+
+test("Windows default accounts route edited regions to the chosen host and label aliases without exposing credentials", async () => {
+	const env = { KIMI_API_KEY: "synthetic-k", MINIMAX_API_KEY: "synthetic-m", ZAI_API_KEY: "synthetic-g" };
+	for (const [region, hosts] of [
+		["CN", ["api.kimi.com", "api.minimaxi.com", "open.bigmodel.cn"]],
+		["INTL", ["api.kimi.ai", "api.minimax.io", "api.z.ai"]]
+	]) {
+		const profiles = {
+			KIMI_API_KEY: { vendor: "KIMI_" + region, alias: "HOME", automatic: false },
+			MINIMAX_API_KEY: { vendor: "MINIMAX_" + region, alias: "WORK", automatic: false },
+			ZAI_API_KEY: { vendor: "GLM_" + region, alias: "TEAM", automatic: false }
+		};
+		const config = panelConfig(env, profiles);
+		const calls = new Set();
+		const collector = createUsageCollector({ getConfig: () => config, env, fetchImpl: async url => {
+			calls.add(new URL(url).hostname);
+			return Response.json({}, { status: 401 });
+		} });
+		const rows = primaryLabels((await collector.collect(false)).providers, profiles);
+		assert.deepEqual(calls, new Set(hosts));
+		const display = displayLines({ providers: rows });
+		for (const profile of Object.values(profiles)) assert.ok(display.includes(region + " · " + profile.alias));
+		assert.doesNotMatch(display, /synthetic/);
+	}
+	const automatic = { KIMI_API_KEY: { vendor: "KIMI_INTL", alias: "TRAVEL", automatic: true } };
+	assert.equal(panelConfig(env, automatic).kimiRegion, "auto");
+	assert.throws(() => panelConfig(env, { KIMI_API_KEY: { ...automatic.KIMI_API_KEY, vendor: "GLM_CN" } }));
+});
+
+test("Windows credential migration rolls back failed writes, metadata and source deletion", t => {
+	const shell = process.platform === "win32" ? "powershell.exe" : "pwsh";
+	const script = fileURLToPath(new URL("./windows-credentials.ps1", import.meta.url));
+	const child = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-File", script], { encoding: "utf8", timeout: 30000 });
+	if (child.error?.code === "ENOENT" && process.platform !== "win32") return t.skip("Requires PowerShell");
+	assert.equal(child.status, 0, child.stderr || child.error?.message);
+});

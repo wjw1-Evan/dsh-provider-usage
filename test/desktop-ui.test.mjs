@@ -2119,3 +2119,51 @@ test("settings group detected accounts without enabling them and reclassify keys
 	assert.equal(configured().length, 2);
 	assert.ok(get("extra-vendor").options.some(option => option.value === "DEEPSEEK"));
 });
+
+test("the editor changes default and named account regions without deleting either account", async () => {
+	const extra = { accounts: [{ vendor: "GLM_INTL", alias: "LAB", ref: "saved-ref", enabled: true }] };
+	const credentials = { glm: { configured: true, source: "keychain" } };
+	const harness = createHarness({token: "abc", respond: call => {
+		if (call.path === "/api/settings") return settingsPayload({
+			glmRegion: "bigmodel", glmResetAutoUse: true, extraAccounts: extra
+		}, credentials);
+		if (call.path === "/api/credentials") return settingsPayload({
+			glmRegion: "zai", accountAliases: {glm: "MAIN"}, glmResetAutoUse: false, extraAccounts: extra
+		}, credentials);
+		if (call.path === "/api/accounts") return ok({extraAccounts: {
+			accounts: [{vendor: "GLM_CN", alias: "TEST", ref: "saved-ref", enabled: true}]
+		}});
+		return defaultRespond(call);
+	}});
+	await settle();
+	const field = id => harness.elements.get("extra-" + id);
+	const edit = i => field("list").children[i].children[2].dispatch("click");
+	const posts = () => harness.fetchCalls.filter(c => c.method === "POST").map(c => JSON.parse(c.body));
+	await edit(0);
+	assert.equal(field("vendor").disabled, false);
+	assert.deepEqual(field("vendor").options.map(o => o.value), ["GLM_CN", "GLM_INTL"]);
+	field("vendor").value = "GLM_INTL";
+	field("alias").value = "lab";
+	await field("save").dispatch("click");
+	assert.equal(posts().length, 0, "alias conflict stays in the editor");
+	field("alias").value = "main";
+	await field("save").dispatch("click");
+	assert.equal(posts()[0].region, "INTL");
+	assert.equal(posts()[0].value, "");
+	assert.equal(posts()[0].alias, "MAIN");
+	assert.equal(harness.elements.get("auto-redeem-toggle").checked, false);
+	await edit(1);
+	assert.deepEqual(field("vendor").options.map(o => o.value), ["GLM_INTL", "GLM_CN"]);
+	field("key").value = "replacement";
+	field("vendor").value = "GLM_CN";
+	await field("vendor").dispatch("change");
+	field("alias").value = "test";
+	await field("save").dispatch("click");
+	assert.equal(posts()[1].vendor, "GLM_CN");
+	assert.equal(posts()[1].value, "replacement");
+	assert.equal(posts()[1].ref, "saved-ref");
+	assert.equal(posts()[1].alias, "TEST");
+	assert.deepEqual(posts().map(edit => edit.action), ["edit", "edit"]);
+	assert.equal(field("key").value, "");
+	assert.match(field("list").children[1].children[0].textContent, /BigModel · TEST/);
+});
