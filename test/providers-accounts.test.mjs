@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { quotaAccounts } from "../lib/providers/accounts.js";
+import { quotaAccounts, detectLocalAccounts } from "../lib/providers/accounts.js";
 import { readCodexSnapshot } from "../lib/providers/codex-snapshot.js";
 import { jsonResponse } from "./support/harness.mjs";
 
@@ -246,4 +246,22 @@ test("Vercel team balance excludes Token Pass and exposes its active five-hour w
 	assert.equal((await account.read()).meta.balanceOnly, true);
 	payload.balance = null;
 	await assert.rejects(account.read(), /Invalid balance/);
+});
+
+test("local account hints use file presence without opening tokens or opting in to snapshots", async t => {
+	const home = await mkdtemp(join(tmpdir(), "quota-detect-"));
+	t.after(() => rm(home, { recursive: true, force: true }));
+	const env = { HOME: home, CODEX_HOME: join(home, "custom-codex"), CLAUDE_CONFIG_DIR: join(home, "custom-claude") };
+	await mkdir(env.CODEX_HOME);
+	await mkdir(env.CLAUDE_CONFIG_DIR);
+	assert.deepEqual(await detectLocalAccounts(env), { codex: false, claude: false });
+	await writeFile(join(env.CODEX_HOME, "auth.json"), "not-json");
+	await writeFile(join(env.CLAUDE_CONFIG_DIR, ".credentials.json"), "not-json");
+	assert.deepEqual(await detectLocalAccounts(env), { codex: true, claude: true });
+	assert.equal(quotaAccounts(env).size, 0);
+	await rm(join(env.CODEX_HOME, "auth.json"));
+	const dir = join(env.CODEX_HOME, "sessions", ...new Date().toISOString().slice(0, 10).split("-"));
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, "rollout-local.jsonl"), "synthetic");
+	assert.equal((await detectLocalAccounts(env)).codex, true);
 });

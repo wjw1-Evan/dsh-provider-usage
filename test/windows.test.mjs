@@ -95,3 +95,62 @@ test("Windows Credential Manager supports all online account providers", () => {
 	const vendors = source.match(/string\[\] Vendors = \{([^}]+)\}/)[1].match(/[A-Z_]+/g);
 	assert.deepEqual(vendors.sort(), [...ACCOUNT_VENDORS].sort());
 });
+
+import { providerGroups } from "../windows/providers.mjs";
+import { mkdirSync, writeFileSync } from "node:fs";
+
+test("Windows settings separate detected and saved providers from setup without activating them", async () => {
+	const home = mkdtempSync(join(tmpdir(), "quota-windows-presence-"));
+	try {
+		const env = { USERPROFILE: home, HOME: home, DSH_PROVIDER_USAGE_HOME: home, XDG_DATA_HOME: home };
+		const empty = await providerGroups({}, env);
+		assert.deepEqual(empty.providers, []);
+		assert.equal(empty.more.filter(row => row.kind === "key").length, 6);
+		assert.deepEqual(empty.more.filter(row => row.kind === "new").map(row => row.vendor), ["OPENROUTER", "VERCEL"]);
+		assert.equal(empty.more.filter(row => row.kind === "snapshot").length, 2);
+		for (const [folder, file] of [[".codex", "auth.json"], [".claude", ".credentials.json"], [".commandcode", "auth.json"], ["opencode", "auth.json"]]) {
+			mkdirSync(join(home, folder));
+			writeFileSync(join(home, folder, file), "opaque-private-no-json");
+		}
+		Object.assign(env, {
+			KIMI_API_KEY: "private-env", AI_GATEWAY_API_KEY: "private-vercel",
+			OPENROUTER_API_KEY: "private-router", DSH_QUOTA_GLM_CN_KEY_TEAM: "private-team",
+			MINIMAX_API_KEY: "  ", RANDOM_API_KEY: "private-other"
+		});
+		const input = { saved: [true], codex: false, claude: false, accounts: [] };
+		const visible = await providerGroups(input, env);
+		const keys = visible.providers.filter(row => row.kind === "key");
+		assert.deepEqual(keys.map(row => row.index), [0, 1, 2, 4]);
+		assert.deepEqual(keys.map(row => row.state), ["saved", "detected", "detected", "env"]);
+		assert.deepEqual(visible.providers.filter(row => row.kind === "new").map(row => row.vendor), ["OPENROUTER", "VERCEL", "GLM_CN"]);
+		assert.deepEqual(visible.providers.filter(row => row.kind === "snapshot").map(row => row.state), ["detected", "detected"]);
+		assert.doesNotMatch(JSON.stringify(visible), /private|TEAM|auth.json|API_KEY|quota-windows-presence/);
+		assert.deepEqual(panelKeys(env), { KIMI_API_KEY: "private-env" }, "detection never enrolls an additional account");
+		assert.deepEqual(input, { saved: [true], codex: false, claude: false, accounts: [] });
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("Windows settings regroup saved accounts, disabled rows, snapshot switches and deletions", async () => {
+	const settings = { smoke: true, accounts: [], saved: [] };
+	const env = { OPENROUTER_API_KEY: "ignored-in-smoke" };
+	assert.equal((await providerGroups(settings, env)).providers.length, 0);
+	settings.saved[1] = true;
+	settings.codex = true;
+	settings.accounts.push({ vendor: "OPENROUTER", enabled: true }, { vendor: "VERCEL", enabled: false });
+	const groups = await providerGroups(settings, env);
+	assert.deepEqual(groups.providers, [
+		{ kind: "key", index: 1, state: "saved" },
+		{ kind: "account", index: 0, state: "saved" },
+		{ kind: "account", index: 1, state: "off" },
+		{ kind: "snapshot", index: 0, state: "enabled" }
+	]);
+	assert.equal(groups.more.some(row => row.kind === "new"), false);
+	settings.accounts.shift();
+	settings.saved[1] = false;
+	settings.codex = false;
+	const changed = await providerGroups(settings, env);
+	assert.deepEqual(changed.providers, [{ kind: "account", index: 0, state: "off" }]);
+	assert.ok(changed.more.some(row => row.vendor === "OPENROUTER"));
+	assert.ok(changed.more.some(row => row.kind === "key" && row.index === 1));
+	assert.ok(changed.more.some(row => row.kind === "snapshot" && row.index === 0));
+});

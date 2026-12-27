@@ -83,8 +83,7 @@
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
-		// A reset card that expires is simply lost, so spending it is on unless
-		// the settings say otherwise; an unknown lead falls back to the default.
+		// A saved boolean opt-in is required before a card can be spent.
 		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse === true;
 		AUTO_REDEEM_BEFORE.value = AUTO_REDEEM_VALUES.indexOf(config.glmResetAutoUseBefore) >= 0 ? config.glmResetAutoUseBefore : "5m";
 		syncAutoRedeemControls();
@@ -263,6 +262,7 @@
 			input.value = "";
 			if (state.settings && payload && payload.credentials) {
 				state.settings.credentials = payload.credentials;
+				renderProviderGroups();
 				alertBaselines.clear();
 			}
 			const status = credentialStatus(field.provider);

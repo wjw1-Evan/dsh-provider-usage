@@ -8,6 +8,7 @@
  *
  *   GET  /api/health                 liveness for the shell
  *   GET  /api/usage[?refresh=1]      provider snapshot
+ *   GET  /api/discovery             local account presence only, no provider requests
  *   GET  /api/settings               redacted settings + login-item state
  *   POST /api/settings               whitelisted settings patch
  *   POST /api/accounts               named Keychain accounts and local snapshots
@@ -36,10 +37,14 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { extname, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopAccounts, applyDesktopSettings, DesktopSettingsError, loadDesktopConfig, publicDesktopConfig, saveDesktopConfig } from "./lib/config.mjs";
 import { createDesktopVault, KeychainAccessError } from "./lib/keychain.mjs";
+import { detectLocalAccounts, EXTRA_KEY_REFS } from "../lib/providers/accounts.js";
+import { readCommandCodeAuthFile } from "../lib/providers/command-code.js";
+import { readOpencodeAuthJson, readOpencodeDbCredential, resolveOpencodeDbFile } from "../lib/opencode-console/store.js";
 import { createCredentialResolver } from "./lib/credentials.mjs";
 import { createUsageCollector } from "./lib/usage.mjs";
 import { createUpdateService } from "./lib/update.mjs";
@@ -294,6 +299,36 @@ export function createDesktopServer(options = {}) {
 		return credentials;
 	}
 
+	// Resolve only the documented key names for the selected vendor. Never
+	// accept a browser-provided variable or return its value to the web view.
+	function localKey(vendor) {
+		if (!Object.hasOwn(EXTRA_KEY_REFS, vendor)) return "";
+		for (const name of EXTRA_KEY_REFS[vendor]) {
+			const value = env[name]?.trim();
+			if (value && value.length <= MAX_CREDENTIAL_LENGTH && !/[\x00-\x1f\x7f]/.test(value)) return value;
+		}
+		return "";
+	}
+
+	async function discoverLocal() {
+		const userHome = home ?? homedir();
+		const config = load().config;
+		const directory = resolve(env.XDG_DATA_HOME?.trim() || resolve(userHome, ".local/share"), "opencode");
+		const auth = config.opencodeConsoleAuthFile || resolve(directory, "auth.json");
+		const db = config.opencodeConsoleDbFile || (home ? resolve(directory, "opencode.db") : resolveOpencodeDbFile("", directory));
+		const command = config.commandCodeAuthFile || resolve(userHome, ".commandcode/auth.json");
+		const [snapshots, consoleLogin] = await Promise.all([
+			detectLocalAccounts(env, userHome),
+			readOpencodeAuthJson(auth) || readOpencodeDbCredential(db).catch(() => null)
+		]);
+		return {
+			codex: snapshots.codex === true, claude: snapshots.claude === true,
+			commandCode: Boolean(readCommandCodeAuthFile(command)?.key?.trim()),
+			opencode: Boolean(consoleLogin),
+			vendors: Object.keys(EXTRA_KEY_REFS).filter(vendor => localKey(vendor))
+		};
+	}
+
 	const collector = options.collector ?? createUsageCollector({
 		env,
 		getConfig: () => load().config,
@@ -540,6 +575,12 @@ export function createDesktopServer(options = {}) {
 			return;
 		}
 
+		if (pathname === "/api/discovery") {
+			if (method !== "GET") return sendMethodNotAllowed(response, "GET");
+			sendJson(response, 200, await discoverLocal());
+			return;
+		}
+
 		if (pathname === "/api/settings") {
 			if (request.method === "GET") {
 				sendJson(response, 200, settingsPayload());
@@ -589,9 +630,15 @@ export function createDesktopServer(options = {}) {
 			if (!postGuard()) return;
 			const body = await readJsonBody(request);
 			if (body.error !== undefined) return sendJson(response, body.status ?? 400, { error: body.error });
-			const edit = body.value;
+			let edit = body.value;
 			const invalid = () => sendJson(response, 400, { error: "invalid-account" });
 			if (!isRecord(edit)) return invalid();
+			if (edit.action === "import") {
+				if (typeof edit.vendor !== "string") return invalid();
+				const value = localKey(edit.vendor);
+				if (!value) return invalid();
+				edit = { action: "add", vendor: edit.vendor, alias: "", enabled: true, value };
+			}
 			const disk = loadDesktopConfig({ home, env });
 			if (disk.error) return sendJson(response, 409, { error: "repair-settings" });
 			const extra = disk.config.extraAccounts;

@@ -903,3 +903,16 @@ test("reject the whole settings write for duplicate accounts, mismatched refs, s
 	}
 	assert.equal(settings.updates.length, 0);
 });
+
+test("settings discovery suggests local credentials but leaves saved accounts and snapshot permissions intact", async () => {
+	const { routes, wire } = boot({ config: { updateCheck: false }, settings: makeSettings({ value: DEFAULTS }), credentialMap: {
+		OPENROUTER_API_KEY: "synthetic-private", AI_GATEWAY_API_KEY: "synthetic-gateway"
+	} });
+	const { body } = await callRoute(routes, "/provider-usage/settings");
+	const refs = body.detection.extras.suggestions.map(item => item.ref);
+	assert.ok(refs.includes("OPENROUTER_API_KEY"));
+	assert.ok(refs.includes("AI_GATEWAY_API_KEY"));
+	assert.doesNotMatch(JSON.stringify(body), /synthetic-private|synthetic-gateway/);
+	assert.ok(!body.extraAccounts.accounts.some(row => refs.includes(row.ref)));
+	assert.equal(wire.requests.length, 0);
+});

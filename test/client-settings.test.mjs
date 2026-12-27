@@ -1046,6 +1046,7 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 			{ id: "claude-local", status: "ok", windows: [], meta: { snapshotAt: "2026-12-10T18:00:00Z" } }
 		] } }
 	]);
+	const listed = () => findClassName(engine.tree, "dpu-provider-list");
 	const section = () => findClassName(engine.tree, "dpu-extra-accounts");
 	const button = label => findType(engine.tree, "button").find(node => node.props.children === label);
 	const controls = type => findType(section(), "input").filter(input => input.props.type === type);
@@ -1060,7 +1061,7 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 	try {
 		await engine.mount(exports.SettingsPage, { t: key => key });
 		assert.deepEqual(engine.peek(1).extraAccounts, initial);
-		assert.equal(findType(section(), exports.UsageSection)[0].props.provider.error, "fixture failure");
+		assert.equal(findType(listed(), exports.UsageSection)[0].props.provider.error, "fixture failure");
 		assert.doesNotMatch(JSON.stringify(engine.tree), /cfg.unsaved/);
 		await press("extra.remove");
 		await press("＋ OpenRouter");
@@ -1091,8 +1092,10 @@ test("additional accounts edit vendor-bound refs, aliases, local snapshots and l
 		assert.deepEqual(JSON.parse(net.requests[2].init.body), { expectedRevision: 3, patch: { extraAccounts: saved } });
 		assert.equal(net.requests.at(-1).url, "/provider-usage/usage?refresh=1");
 		assert.doesNotMatch(JSON.stringify(engine.tree), /cfg.unsaved/);
-		assert.equal(findType(section(), exports.UsageSection)[0].props.provider.balance.amount, 10);
-		assert.match(JSON.stringify(section()), /2026-12-10T18:00:00Z/);
+		assert.equal(findType(listed(), exports.UsageSection)[0].props.provider.balance.amount, 10);
+		assert.match(JSON.stringify(listed()), /2026-12-10T18:00:00Z/);
+		assert.equal(findType(listed(), "datalist").length, 3);
+		assert.equal(findType(section(), "datalist").length, 0);
 	} finally {
 		engine.unmount();
 		net.restore();
@@ -1123,4 +1126,51 @@ test("extra account validation enforces unique aliases and the 16-account limit,
 	accounts[0].alias = "";
 	accounts[0].ref = "sk-fixture";
 	assert.match(JSON.stringify(render()), /extra.invalidRef/);
+});
+
+test("settings list groups detected, saved and missing providers without enabling suggestions", async () => {
+	const engine = createHookEngine();
+	const exports = loadExportsWith(engine);
+	resetTimers();
+	const extraAccounts = { codex: false, claude: false, accounts: [
+		{ vendor: "VERCEL", ref: "AI_GATEWAY_API_KEY", alias: "TEAM", enabled: false }
+	] };
+	const net = installFetch([
+		{ status: 200, body: { revision: 2, value: { extraAccounts }, detection: {
+			providers: {
+				deepseek: { configured: true }, glm: { configured: false, credentialRef: "ZAI_API_KEY" },
+				"opencode-go": { configured: false, console: { configured: true } }
+			},
+			extras: { codex: true, claude: false, suggestions: [
+				{ vendor: "OPENROUTER", ref: "OPENROUTER_API_KEY" },
+				{ vendor: "VERCEL", ref: "AI_GATEWAY_API_KEY" }
+			] }
+		} } },
+		{ status: 200, body: { providers: [] } }
+	]);
+	try {
+		await engine.mount(exports.SettingsPage, { t: key => key });
+		const group = name => findClassName(engine.tree, name);
+		const listed = group("dpu-provider-list");
+		const more = group("dpu-extra-accounts");
+		assert.equal(more.type, "details");
+		assert.ok(!more.props.open);
+		assert.match(JSON.stringify(listed), /DEEPSEEK_API_KEY/);
+		assert.match(JSON.stringify(listed), /OPENCODE_GO_API_KEY/);
+		assert.doesNotMatch(JSON.stringify(listed), /ZAI_API_KEY|Claude Code/);
+		assert.match(JSON.stringify(more), /ZAI_API_KEY/);
+		assert.match(JSON.stringify(more), /Claude Code/);
+		assert.match(JSON.stringify(listed), /Codex/);
+		assert.deepEqual(engine.peek(1).extraAccounts, extraAccounts);
+		const use = findType(listed, "button").filter(node => node.props.children === "extra.use");
+		assert.equal(use.length, 1, "already linked credentials are not offered twice");
+		use[0].props.onClick();
+		await engine.paint();
+		assert.equal(engine.peek(1).extraAccounts.accounts[1].ref, "OPENROUTER_API_KEY");
+		assert.equal(net.requests.length, 2, "linking still requires an explicit save");
+	} finally {
+		engine.unmount();
+		net.restore();
+		resetTimers();
+	}
 });

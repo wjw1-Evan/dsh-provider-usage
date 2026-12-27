@@ -1005,3 +1005,36 @@ test("desktop refuses unverified Keychain account creation and rolls back metada
 	assert.doesNotMatch(result.body, /private-secret/);
 	assert.equal(existsSync(desktopConfigPath({ home, env: {} })), false);
 });
+
+test("local provider discovery returns presence without provider requests or silent imports", async (t) => {
+	const env = { OPENROUTER_API_KEY: "router-secret", VERCEL_AI_GATEWAY_API_KEY: "gateway-secret", UNRELATED: "other-secret" };
+	let requests = 0;
+	const { port, home, items } = await startServer(t, { env, fetchImpl: async () => { requests++; throw new Error("unexpected provider read"); } });
+	for (const dir of [".commandcode", ".local/share/opencode", ".codex", ".claude"]) mkdirSync(join(home, dir), { recursive: true });
+	writeFileSync(join(home, ".commandcode/auth.json"), JSON.stringify({ apiKey: "command-secret" }));
+	writeFileSync(join(home, ".local/share/opencode/auth.json"), JSON.stringify({ opencode: { access: "console-secret" } }));
+	writeFileSync(join(home, ".codex/auth.json"), "codex-secret");
+	writeFileSync(join(home, ".claude/.credentials.json"), "claude-secret");
+	assert.equal((await request(port, "/api/discovery", { auth: false })).status, 401);
+	const detection = await request(port, "/api/discovery");
+	assert.deepEqual(detection.json, { codex: true, claude: true, opencode: true, commandCode: true, vendors: ["OPENROUTER", "VERCEL"] });
+	assert.ok(!detection.body.includes("secret"));
+	assert.equal(items.size, 0);
+	assert.equal(existsSync(desktopConfigPath({ home, env })), false);
+	const send = vendor => request(port, "/api/accounts", {
+		method: "POST", headers: { "x-dsh-desktop": "1" }, body: { action: "import", vendor, ref: "UNRELATED" }
+	});
+	assert.equal((await send("UNRELATED")).status, 400);
+	assert.equal((await send("DEEPSEEK")).status, 400);
+	const linked = await send("VERCEL");
+	assert.equal(linked.status, 200);
+	assert.ok(!linked.body.includes("secret"));
+	assert.equal(linked.json.extraAccounts.codex, false);
+	assert.equal(linked.json.extraAccounts.claude, false);
+	const account = linked.json.extraAccounts.accounts[0];
+	assert.equal(account.vendor, "VERCEL");
+	assert.equal(account.enabled, true);
+	assert.deepEqual([...items.values()], [{ [account.ref]: "gateway-secret" }]);
+	assert.ok(!readFileSync(desktopConfigPath({ home, env }), "utf8").includes("secret"));
+	assert.equal(requests, 0);
+});

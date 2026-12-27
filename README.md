@@ -44,13 +44,17 @@ In the sidebar, select **Compact**, **Standard** or **Pro**. Sort by usage or ke
 
 Browser notifications are optional. While the widget is active, it can warn about low balances, 90% usage, recovery and expiring GLM cards. Optional quiet hours run from 22:00 to 08:00 local time. GLM auto-use defaults to **off**. Review any previously saved switch before upgrading. Spending a reset card is irreversible.
 
-## Account settings (1.1+)
+## Account settings
+
+Starting with 1.2, Settings lists detected logins, API keys and saved accounts first. Expand **More providers and accounts** for unconfigured services. Saving an account moves it to the main list. Disabled accounts remain editable. Removing a link can leave a local credential available for setup.
+
+OpenRouter and Vercel AI Gateway recognize `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` and `VERCEL_AI_GATEWAY_API_KEY`. Confirm a suggested key before use. Local files can suggest Codex or Claude Code without enabling snapshot reads.
 
 | App | Where to configure |
 |---|---|
-| DSH | Open Settings from the sidebar, jump to additional accounts, add a provider, enter its credential name and save |
-| macOS | Settings → Additional accounts. Choose a provider and region, enter an alias and key, then add the account. Each edit saves separately in Keychain |
-| Windows | Accounts → Add account. Save a key, replace it, disable or delete the account. To change alias or vendor, delete and add again |
+| DSH | Open Settings, select Use credential and save, or expand More providers and accounts to configure one manually |
+| macOS | Settings → More providers and accounts. Choose a provider and region, enter an alias and key, then add the account. Each edit saves separately in Keychain |
+| Windows | Settings → More providers and accounts → Add another account. Save a key, replace it, disable or delete the account. To change alias or vendor, delete and add again |
 
 Each app independently supports 16 additional accounts plus two local snapshot switches. Codex requires a recent session. [Claude Code requires status line setup](PRIVACY.md). Snapshots may reflect a previous login.
 
@@ -86,7 +90,7 @@ The panels support eight online services and two local snapshot sources. DSH is 
 
 **macOS 12+** requires Xcode Command Line Tools. Run `npx dsh-multi-provider-usage install` for the floating menu bar panel with login startup and automatic updates. Keys saved in Settings use macOS Keychain. Enable Balance & Quota Alerts in the menu bar for threshold and recovery notifications after the first reading. [Installation, updates and removal](docs/guide.md#macos-desktop-companion).
 
-**Windows** uses Windows PowerShell and Windows Forms. Save or delete a credential under Keys, or set one or more of `DEEPSEEK_API_KEY`, `OPENCODE_GO_API_KEY`, `COMMANDCODE_API_KEY`, `ZAI_API_KEY`, `KIMI_API_KEY`, `MINIMAX_API_KEY` in the launching environment. Run `npx --package=dsh-multi-provider-usage dsh-quota-windows` for a panel with manual refresh, 60-second polling and local reset times. Requires local policy to allow the script. Close the window to stop.
+**Windows** uses Windows PowerShell and Windows Forms. Save or delete a credential under Settings, or set one or more of `DEEPSEEK_API_KEY`, `OPENCODE_GO_API_KEY`, `COMMANDCODE_API_KEY`, `ZAI_API_KEY`, `KIMI_API_KEY`, `MINIMAX_API_KEY` in the launching environment. Run `npx --package=dsh-multi-provider-usage dsh-quota-windows` for a panel with manual refresh, 60-second polling and local reset times. Requires local policy to allow the script. Close the window to stop.
 
 ![Product tour with sidebar, desktop and settings previews](docs/tour.gif)
 

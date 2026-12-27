@@ -72,54 +72,74 @@
 				</header>
 
 				<div class="settings-body">
-					<fieldset class="settings-group">
-						<legend data-i18n="settings.providers">Providers</legend>
-						<label class="switch-row">
-							<span class="switch-text"><strong>DeepSeek</strong><small id="provider-note-deepseek"></small></span>
-							<input class="switch" type="checkbox" id="provider-deepseek">
-						</label>
-						<label class="switch-row">
-							<span class="switch-text"><strong>OpenCode GO</strong><small id="provider-note-opencode-go"></small></span>
-							<input class="switch" type="checkbox" id="provider-opencode-go">
-						</label>
-						<label class="switch-row">
-							<span class="switch-text"><strong>Command Code</strong><small id="provider-note-command-code"></small></span>
-							<input class="switch" type="checkbox" id="provider-command-code">
-						</label>
-						<label class="switch-row">
-							<span class="switch-text"><strong>GLM Code Plan</strong><small id="provider-note-glm"></small></span>
-							<input class="switch" type="checkbox" id="provider-glm">
-						</label>
-						<label class="switch-row">
-							<span class="switch-text"><strong>Kimi Code</strong><small id="provider-note-kimi"></small></span>
-							<input class="switch" type="checkbox" id="provider-kimi">
-						</label>
-						<label class="switch-row">
-							<span class="switch-text"><strong>MiniMax Coding Plan</strong><small id="provider-note-minimax"></small></span>
-							<input class="switch" type="checkbox" id="provider-minimax">
-						</label>
-					</fieldset>
-
 					<fieldset class="settings-group" id="extra-settings">
-						<legend data-i18n="extra.title">Additional accounts</legend>
-						<p class="settings-hint" data-i18n="extra.hint"></p>
+						<legend data-i18n="settings.providers">Providers</legend>
+						<p class="settings-hint" id="providers-empty" data-i18n="discovery.empty"></p>
+						<div id="configured-providers"></div>
+						<div id="configured-snapshots"></div>
 						<div class="credential-list" id="extra-list"></div>
-						<div class="extra-editor">
-							<select id="extra-vendor" data-i18n-aria="extra.vendor"></select>
-							<input class="credential-input" type="text" id="extra-alias" maxlength="32" autocomplete="off" data-i18n-aria="extra.alias">
-							<input class="credential-input" type="password" id="extra-key" autocomplete="new-password" data-i18n-aria="credentials.placeholder">
-							<div class="credential-controls">
-								<button type="button" class="button button-primary" id="extra-save"></button>
-								<button type="button" class="button button-ghost" id="extra-cancel" data-i18n="settings.cancel" hidden>Cancel</button>
+						<div class="credential-list" id="detected-accounts"></div>
+						<details id="more-providers">
+							<summary data-i18n="discovery.more">More providers and accounts</summary>
+							<div id="more-primary">
+								<label class="switch-row" id="switch-deepseek">
+									<span class="switch-text"><strong>DeepSeek</strong><small id="provider-note-deepseek"></small></span>
+									<input class="switch" type="checkbox" id="provider-deepseek">
+								</label>
+								<label class="switch-row" id="switch-opencode-go">
+									<span class="switch-text"><strong>OpenCode GO</strong><small id="provider-note-opencode-go"></small></span>
+									<input class="switch" type="checkbox" id="provider-opencode-go">
+								</label>
+								<label class="switch-row" id="switch-command-code">
+									<span class="switch-text"><strong>Command Code</strong><small id="provider-note-command-code"></small></span>
+									<input class="switch" type="checkbox" id="provider-command-code">
+								</label>
+								<label class="switch-row" id="switch-glm">
+									<span class="switch-text"><strong>GLM Code Plan</strong><small id="provider-note-glm"></small></span>
+									<input class="switch" type="checkbox" id="provider-glm">
+								</label>
+								<label class="switch-row" id="switch-kimi">
+									<span class="switch-text"><strong>Kimi Code</strong><small id="provider-note-kimi"></small></span>
+									<input class="switch" type="checkbox" id="provider-kimi">
+								</label>
+								<label class="switch-row" id="switch-minimax">
+									<span class="switch-text"><strong>MiniMax Coding Plan</strong><small id="provider-note-minimax"></small></span>
+									<input class="switch" type="checkbox" id="provider-minimax">
+								</label>
 							</div>
-						</div>
-						<p class="settings-hint" data-i18n="extra.snapshot"></p>
-						<label class="switch-row"><span>Codex</span><input type="checkbox" class="switch" id="extra-codex"></label>
-						<label class="switch-row"><span>Claude Code</span><input type="checkbox" class="switch" id="extra-claude"></label>
+							<div id="more-glm"></div>
+							<fieldset class="settings-group">
+								<legend data-i18n="settings.credentials">Credentials</legend>
+								<p class="settings-hint" data-i18n="settings.credentialsBody">Saving a key also moves existing keys from desktop.json to macOS Keychain. Clear a key to fall back to the environment.</p>
+								<div class="credential-list" id="credential-list"></div>
+								<p class="settings-hint" data-i18n="settings.fileBody">Settings file:</p>
+								<code class="path" id="config-path">~/.dsh-provider-usage/desktop.json</code>
+								<div class="settings-warnings" id="settings-warnings" hidden>
+									<p class="settings-hint" data-i18n="settings.warnings">Ignored values in the settings file:</p>
+									<ul id="settings-warnings-list"></ul>
+								</div>
+							</fieldset>
+							<h3 data-i18n="extra.title">Additional accounts</h3>
+							<p class="settings-hint" data-i18n="extra.hint"></p>
+							<div class="extra-editor">
+								<select id="extra-vendor" data-i18n-aria="extra.vendor"></select>
+								<input class="credential-input" type="text" id="extra-alias" maxlength="32" autocomplete="off" data-i18n-aria="extra.alias">
+								<input class="credential-input" type="password" id="extra-key" autocomplete="new-password" data-i18n-aria="credentials.placeholder">
+								<div class="credential-controls">
+									<button type="button" class="button button-primary" id="extra-save"></button>
+									<button type="button" class="button button-ghost" id="extra-cancel" data-i18n="settings.cancel" hidden>Cancel</button>
+								</div>
+							</div>
+							<p class="settings-hint" data-i18n="extra.snapshot"></p>
+							<div id="more-snapshots">
+								<label class="switch-row" id="switch-codex"><span class="switch-text"><strong>Codex</strong><small data-i18n="discovery.snapshot"></small></span><input type="checkbox" class="switch" id="extra-codex"></label>
+								<label class="switch-row" id="switch-claude"><span class="switch-text"><strong>Claude Code</strong><small data-i18n="discovery.snapshot"></small></span><input type="checkbox" class="switch" id="extra-claude"></label>
+							</div>
+						</details>
 						<p role="status" id="extra-status" class="settings-hint"></p>
 					</fieldset>
 
-					<fieldset class="settings-group">
+					<div id="configured-glm"><fieldset class="settings-group" id="glm-reset-options">
 						<legend data-i18n="settings.resetCards">GLM reset cards</legend>
 						<label class="switch-row">
 							<span class="switch-text"><strong data-i18n="settings.autoRedeem">Use before expiry</strong></span>
@@ -130,7 +150,7 @@
 							<select id="auto-redeem-before"></select>
 						</label>
 						<p class="settings-hint" data-i18n="settings.autoRedeemHint"></p>
-					</fieldset>
+					</fieldset></div>
 
 					<fieldset class="settings-group">
 						<legend data-i18n="settings.refresh">Refresh</legend>
@@ -190,17 +210,7 @@
 						<button class="button button-ghost" id="update-check" type="button" data-i18n="settings.updateCheckNow">Check and update</button>
 					</fieldset>
 
-					<fieldset class="settings-group">
-						<legend data-i18n="settings.credentials">Credentials</legend>
-						<p class="settings-hint" data-i18n="settings.credentialsBody">Saving a key also moves existing keys from desktop.json to macOS Keychain. Clear a key to fall back to the environment.</p>
-						<div class="credential-list" id="credential-list"></div>
-						<p class="settings-hint" data-i18n="settings.fileBody">Settings file:</p>
-						<code class="path" id="config-path">~/.dsh-provider-usage/desktop.json</code>
-						<div class="settings-warnings" id="settings-warnings" hidden>
-							<p class="settings-hint" data-i18n="settings.warnings">Ignored values in the settings file:</p>
-							<ul id="settings-warnings-list"></ul>
-						</div>
-					</fieldset>
+
 					<p class="settings-status" id="settings-status" role="alert"></p>
 				</div>
 

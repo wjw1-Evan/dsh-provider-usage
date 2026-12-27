@@ -9,6 +9,61 @@
 	for (const id of ["settings", "vendor", "list", "key", "alias", "save", "cancel", "status", "codex", "claude"]) {
 		extraUI[id] = document.getElementById("extra-" + id);
 	}
+	const moreProviders = document.getElementById("more-providers");
+	let discovered = {};
+	let discoveryRequest = 0;
+
+	// Run only when opening Settings. The server returns booleans and vendor
+	// ids, never credentials, account names, session text or filesystem paths.
+	async function discoverProviders() {
+		const request = ++discoveryRequest;
+		try {
+			const data = await api("/api/discovery");
+			if (request !== discoveryRequest || !Array.isArray(data?.vendors)) return;
+			discovered = data;
+			renderProviderGroups();
+		} catch { /* Keep the saved accounts available even if discovery fails. */ }
+	}
+
+	function renderProviderGroups() {
+		if (!state.config) return;
+		const primary = [], missing = [], snapshots = [], hiddenSnapshots = [];
+		for (const row of PROVIDER_SWITCHES) {
+			const local = (row.id === "command-code" && discovered.commandCode)
+				|| (row.id === "opencode-go" && (discovered.opencode || credentialStatus("opencode-console").configured));
+			const configured = credentialStatus(row.id).configured;
+			if (local && !configured && row.toggle.checked) row.note.textContent = t("discovery.local");
+			else row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
+			(configured || local ? primary : missing).push(document.getElementById("switch-" + row.id));
+		}
+		const extra = state.config.extraAccounts || { accounts: [] };
+		for (const id of ["codex", "claude"]) {
+			(extra[id] || discovered[id] ? snapshots : hiddenSnapshots).push(document.getElementById("switch-" + id));
+		}
+		document.getElementById("configured-providers").replaceChildren(...primary);
+		document.getElementById("more-primary").replaceChildren(...missing);
+		document.getElementById(credentialStatus("glm").configured ? "configured-glm" : "more-glm")
+			.replaceChildren(document.getElementById("glm-reset-options"));
+		document.getElementById("configured-snapshots").replaceChildren(...snapshots);
+		document.getElementById("more-snapshots").replaceChildren(...hiddenSnapshots);
+		const detected = document.getElementById("detected-accounts");
+		detected.replaceChildren();
+		for (const vendor of discovered.vendors || []) {
+			if (!Object.hasOwn(EXTRA_VENDORS, vendor) || extra.accounts.some(a => a.vendor === vendor && !a.alias)) continue;
+			const row = el("div", "credential-controls extra-account");
+			const label = el("div", "switch-text");
+			label.appendChild(el("strong", "", EXTRA_VENDORS[vendor]));
+			label.appendChild(el("small", "", t("discovery.key")));
+			row.appendChild(label);
+			const use = el("button", "button button-ghost", t("discovery.import"));
+			use.type = "button";
+			use.addEventListener("click", () => changeAccount({ action: "import", vendor }));
+			row.appendChild(use);
+			detected.appendChild(row);
+		}
+		document.getElementById("providers-empty").hidden = Boolean(primary.length || snapshots.length || extra.accounts.length || detected.children.length);
+	}
+
 	let editingAccount = null;
 	let accountBusy = false;
 	function editAccount(row) {
@@ -52,6 +107,7 @@
 	}
 
 	function renderExtraAccounts() {
+		renderProviderGroups();
 		const extra = state.config.extraAccounts || { accounts: [] };
 		extraUI.codex.checked = Boolean(extra.codex);
 		extraUI.claude.checked = Boolean(extra.claude);
@@ -70,6 +126,7 @@
 			edit.type = "button";
 			edit.setAttribute("aria-label", t("extra.edit") + " · " + label);
 			edit.addEventListener("click", () => {
+				moreProviders.open = true;
 				editAccount(account);
 				extraUI.alias.focus();
 			});

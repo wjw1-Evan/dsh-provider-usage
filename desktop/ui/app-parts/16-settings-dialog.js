@@ -20,6 +20,8 @@
 			}
 		}
 		settingsOpener = opener;
+		moreProviders.open = false;
+		void discoverProviders();
 		populateSettings();
 		SETTINGS_EL.hidden = false;
 		SETTINGS_EL.setAttribute("aria-hidden", "false");
@@ -42,13 +44,14 @@
 		nativePostHeight();
 	}
 
-	const SETTINGS_FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+	const SETTINGS_FOCUSABLE = "summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 	/** The visible controls of the open sheet, in document order. */
 	function settingsFocusables() {
 		if (!SETTINGS_EL || typeof SETTINGS_EL.querySelectorAll !== "function") return [];
 		return Array.from(SETTINGS_EL.querySelectorAll(SETTINGS_FOCUSABLE)).filter((node) => {
 			if (!node || node.hidden) return false;
+			if (node.tagName !== "SUMMARY" && node.closest?.("details:not([open])")) return false;
 			return !(node.getAttribute && node.getAttribute("aria-hidden") === "true");
 		});
 	}

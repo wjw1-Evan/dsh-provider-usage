@@ -2155,3 +2155,39 @@ test("account editor adds a named provider, preserves its key when editing, and 
 	await settle();
 	assert.equal(changes()[2].codex, true);
 });
+
+test("settings group detected accounts without enabling them and reclassify keys on save and clear", async () => {
+	const credentials = { kimi: { configured: true, source: "env", ref: "KIMI_API_KEY" } };
+	const harness = createHarness({ token: "abc", respond: call => {
+		if (call.path === "/api/discovery") return ok({ codex: true, claude: false, commandCode: true, vendors: ["OPENROUTER"] });
+		if (call.path === "/api/settings") return settingsPayload({ kimiEnabled: false }, credentials);
+		if (call.path === "/api/credentials") {
+			const body = JSON.parse(call.body);
+			return ok({ credentials: { ...credentials, deepseek: { configured: !!body.value, source: "keychain" } } });
+		}
+		return defaultRespond(call);
+	} });
+	await settle();
+	const get = id => harness.elements.get(id);
+	assert.ok(!harness.fetchCalls.some(call => call.path === "/api/discovery"));
+	harness.window.dshOpenSettings();
+	await settle();
+	const configured = () => get("configured-providers").children;
+	assert.deepEqual(configured(), [get("switch-command-code"), get("switch-kimi")]);
+	assert.equal(get("provider-kimi").checked, false);
+	assert.deepEqual(get("configured-snapshots").children, [get("switch-codex")]);
+	assert.deepEqual(get("more-snapshots").children, [get("switch-claude")]);
+	assert.equal(get("extra-codex").checked, false);
+	assert.equal(get("more-providers").open, false);
+	assert.equal(get("detected-accounts").children.length, 1);
+	assert.equal(harness.fetchCalls.filter(call => call.method === "POST").length, 0);
+	const [input, save, clear] = get("credential-list").children[0].children[1].children;
+	input.value = "fake";
+	await save.dispatch("click");
+	await settle();
+	assert.ok(configured().includes(get("switch-deepseek")));
+	await clear.dispatch("click");
+	await settle();
+	assert.ok(!configured().includes(get("switch-deepseek")));
+	assert.ok(get("more-primary").children.includes(get("switch-deepseek")));
+});

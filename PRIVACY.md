@@ -7,7 +7,8 @@
 - 浏览器历史和通知默认关闭。开启历史后，同源页面可访问浏览器本地存储中的每日余额、币种、最高用量百分比、日期、可用的 Token 计数及本地账号摘要。账号隔离依赖可识别的凭据或账号信息，换账号沿用同一标识前请先在「显示与提醒」清除记录。导出文件需自行删除。停止记录后应手动清除旧数据。通知可能在锁屏显示。
 - GLM 自动用卡默认关闭，已保存的开关值会保留。使用重置卡会改变服务商账户状态，无法撤销。请在 DSH 和独立面板分别核对设置。
 - macOS 新保存密钥进入系统钥匙串。旧版 desktop.json 中的密钥会在下次保存密钥并回读验证后迁移。迁移前旧文件仍含密钥，旧备份需自行保护或清理。卸载时加 `--purge` 会删除本地设置和对应钥匙串条目。Windows 面板将新密钥保存在当前用户的 Windows 凭据管理器，删除后回退到环境变量。密钥通过本地进程管道传递。
-- Codex 在 `DSH_QUOTA_CODEX_LOCAL=1` 时读取 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）近期最多 8 个会话文件各末尾 256 KiB，在本地解析额度事件。Claude Code 使用下方状态栏命令。两者不上传会话正文，仅读取最近 24 小时内未重置的窗口，可能来自之前的登录。在所在应用的账号设置中关闭对应开关即可停用；沿用环境配置时也可移除对应环境变量并重启 DSH。
+- 打开设置时，本地检测检查受支持的凭据、登录状态，以及 Codex 和 Claude Code 的登录文件、近期会话或快照文件是否存在。仅检测文件时不读取会话正文或登录令牌，不会开启快照，也不验证密钥是否有效。
+- 在设置中启用 Codex 或沿用 `DSH_QUOTA_CODEX_LOCAL=1` 时，插件读取 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`）近期最多 8 个会话文件各末尾 256 KiB，在本地解析额度事件。Claude Code 使用下方状态栏命令。两者不上传会话正文，仅读取最近 24 小时内未重置的窗口，可能来自之前的登录。在所在应用的账号设置中关闭对应开关即可停用；沿用环境配置时也可移除对应环境变量并重启 DSH。
 
 ## Claude Code
 
@@ -28,7 +29,8 @@ Install the command with `npm install -g dsh-multi-provider-usage`. Merge this f
 - Browser history and notifications are opt-in. Same-origin pages can access local daily balances, currency, peak window percentage, date, optional token counts and a local account digest. Use Clear History before reusing an ID for another account. Turning recording off does not erase stored rows. Delete exports separately. Alerts may appear on the lock screen.
 - GLM auto-use is off by default. Existing stored values persist. Review both app and plugin settings. Redeeming a card changes the account irreversibly.
 - New Mac credential saves use Keychain. Existing plaintext credentials migrate on the next verified credential save. Protect any old copies and backups. Uninstall with `--purge` removes settings and the associated item. Windows stores saved keys in the current user’s Credential Manager and passes them through a local process pipe. Deleting a saved key restores environment fallback.
-- With `DSH_QUOTA_CODEX_LOCAL=1`, the local reader inspects the last 256 KiB of up to eight recent files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Neither snapshot integration transmits conversation text. Windows that have reset and snapshots older than 24 hours are excluded. Results may belong to a prior login. Turn off either reader in each app’s account settings. In legacy environment mode you can also unset the variables and restart DSH.
+- Settings checks supported credentials and local logins. Codex and Claude Code hints use file metadata only. Discovery does not open their login tokens or session contents, enable snapshots or verify API keys.
+- When enabled in settings or through `DSH_QUOTA_CODEX_LOCAL=1`, the local reader inspects the last 256 KiB of up to eight recent files under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). Neither snapshot integration transmits conversation text. Windows that have reset and snapshots older than 24 hours are excluded. Results may belong to a prior login. Turn off either reader in each app’s account settings. In legacy environment mode you can also unset the variables and restart DSH.
 
 ## 1.0 账号隔离 / History isolation
 

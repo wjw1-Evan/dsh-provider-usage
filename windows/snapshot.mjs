@@ -58,7 +58,7 @@ export function displayLines({ providers }, zh = false) {
 			if (lines.length === 1) lines.push(zh ? "暂无数据" : "No reading available");
 		}
 		return lines.join("\n");
-	}).join("\n\n") || (zh ? "点击「密钥」设置主要服务商，或通过「账号」添加其他账号和本地快照。" : "Choose Keys for primary providers or Accounts for additional accounts and local snapshots.") + "\n\n" + Object.values(keys).join("\n");
+	}).join("\n\n") || (zh ? "打开「设置」查看服务商列表，添加密钥或启用本地快照。" : "Open Settings to configure provider keys, accounts and local snapshots.") + "\n\n" + Object.values(keys).join("\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -42,13 +42,17 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 侧边栏运行时，可选择接收浏览器通知，包括低余额、已用达到 90%、恢复和 GLM 重置卡即将到期。可开启本地时间 22:00 至次日 08:00 静音。**GLM 自动用卡默认关闭**，已有开关值会保留。用卡不可撤销，升级时请核对设置。
 
-## 设置服务商与多账号（1.1 起）
+## 设置服务商与多账号
+
+从 1.2 起，「服务商列表」优先显示本机检测到的登录、API Key 和已保存的账号。未配置的项目收在「更多服务商和账号」。保存后自动移入主列表。停用的已保存账号仍可编辑。删除后如果本机仍有对应密钥或登录，可能继续显示为检测结果。
+
+OpenRouter 和 Vercel AI Gateway 可识别 `OPENROUTER_API_KEY`、`AI_GATEWAY_API_KEY` 和 `VERCEL_AI_GATEWAY_API_KEY`。检测到的密钥需确认后才关联。Codex 和 Claude Code 的本地文件只提示可能有账号，读取快照要单独开启。
 
 | 使用入口 | 操作 |
 |---|---|
-| DSH 侧边栏 → 设置 | 点击顶部的「管理 OpenRouter、Vercel、Codex、Claude Code 和更多账号」，添加服务商，填写凭据名称并保存 |
-| macOS 独立面板 → 设置 → 更多账号 | 选择服务商，填写别名和密钥，点「添加账号」。每项单独保存，密钥进入钥匙串 |
-| Windows 独立面板 → 账号 | 选择「添加账号」，填写密钥并保存。编辑时可以替换密钥或停用账号，改名或更换服务商需删除后重新添加 |
+| DSH 侧边栏 → 设置 | 点击「使用此凭据」后保存，或展开「更多服务商和账号」手动添加 |
+| macOS 独立面板 → 设置 → 更多服务商和账号 | 选择服务商，填写别名和密钥，点「添加账号」。每项单独保存，密钥进入钥匙串 |
+| Windows 独立面板 → 设置 | 选择服务商，或展开「更多服务商和账号」并选择「添加其他账号」，填写密钥并保存。编辑时可以替换密钥或停用账号，改名或更换服务商需删除后重新添加 |
 
 三个入口都可管理最多 16 个扩展账号，另有 Codex 和 Claude Code 独立开关。各端配置独立。Codex 需要近期本地会话，Claude Code 需先[配置状态栏](PRIVACY.md)。快照代表采集时的账号，不保证是当前登录账号。
 
@@ -84,7 +88,7 @@ dsh plugin --profile web add dsh-multi-provider-usage
 
 **macOS 12+** 需要 Xcode 命令行工具。运行 `npx dsh-multi-provider-usage install` 安装菜单栏悬浮面板，支持登录启动和自动更新。新保存的密钥进入 macOS 钥匙串。菜单栏可开启「余额与额度提醒」，首个读数建立基线，此后跨越阈值或恢复时通知。[安装、更新与卸载](docs/guide.zh.md#macos-桌面版)
 
-**Windows** 使用 Windows PowerShell 和 Windows Forms。可在「密钥」中保存或删除凭据，也可设置环境变量 `DEEPSEEK_API_KEY`、`OPENCODE_GO_API_KEY`、`COMMANDCODE_API_KEY`、`ZAI_API_KEY`、`KIMI_API_KEY`、`MINIMAX_API_KEY`。运行 `npx --package=dsh-multi-provider-usage dsh-quota-windows`，面板每分钟自动刷新，也可手动刷新，重置时间采用本地时区，关闭窗口即停止。需本机策略允许该脚本运行。
+**Windows** 使用 Windows PowerShell 和 Windows Forms。可在「设置」中选择服务商保存或删除凭据，也可设置环境变量 `DEEPSEEK_API_KEY`、`OPENCODE_GO_API_KEY`、`COMMANDCODE_API_KEY`、`ZAI_API_KEY`、`KIMI_API_KEY`、`MINIMAX_API_KEY`。运行 `npx --package=dsh-multi-provider-usage dsh-quota-windows`，面板每分钟自动刷新，也可手动刷新，重置时间采用本地时区，关闭窗口即停止。需本机策略允许该脚本运行。
 
 ![侧边栏、桌面与设置预览](docs/tour.gif)
 

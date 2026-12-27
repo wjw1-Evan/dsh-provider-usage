@@ -240,7 +240,13 @@
 			"empty.action": "打开设置",
 			"settings.title": "设置",
 			"settings.subtitle": "设置只保存在这台 Mac 上。",
-			"settings.providers": "供应商",
+			"settings.providers": "服务商列表",
+			"discovery.more": "更多服务商和账号",
+			"discovery.empty": "暂未检测到服务商，请展开下方设置。",
+			"discovery.local": "检测到本地登录",
+			"discovery.key": "检测到环境变量密钥",
+			"discovery.import": "存入钥匙串并启用",
+			"discovery.snapshot": "本地快照 · 可选",
 			"settings.resetCards": "GLM 重置卡",
 			"settings.autoRedeem": "到期前自动使用",
 			"settings.autoRedeemBefore": "提前多久自动使用",
@@ -482,6 +488,12 @@
 			"settings.title": "Settings",
 			"settings.subtitle": "Settings stay on this Mac.",
 			"settings.providers": "Providers",
+			"discovery.more": "More providers and accounts",
+			"discovery.empty": "No providers detected. Expand the section below to connect one.",
+			"discovery.local": "Local sign-in detected",
+			"discovery.key": "Environment key detected",
+			"discovery.import": "Save to Keychain & enable",
+			"discovery.snapshot": "Local snapshot · optional",
 			"settings.resetCards": "GLM reset cards",
 			"settings.autoRedeem": "Use before expiry",
 			"settings.autoRedeemBefore": "This long before expiry",
@@ -2682,8 +2694,7 @@
 
 		selectValue(REFRESH_SELECT, config.refreshMs);
 		selectValue(CACHE_SELECT, config.cacheMs);
-		// A reset card that expires is simply lost, so spending it is on unless
-		// the settings say otherwise; an unknown lead falls back to the default.
+		// A saved boolean opt-in is required before a card can be spent.
 		AUTO_REDEEM_TOGGLE.checked = config.glmResetAutoUse === true;
 		AUTO_REDEEM_BEFORE.value = AUTO_REDEEM_VALUES.indexOf(config.glmResetAutoUseBefore) >= 0 ? config.glmResetAutoUseBefore : "5m";
 		syncAutoRedeemControls();
@@ -2862,6 +2873,7 @@
 			input.value = "";
 			if (state.settings && payload && payload.credentials) {
 				state.settings.credentials = payload.credentials;
+				renderProviderGroups();
 				alertBaselines.clear();
 			}
 			const status = credentialStatus(field.provider);
@@ -2903,6 +2915,61 @@
 	for (const id of ["settings", "vendor", "list", "key", "alias", "save", "cancel", "status", "codex", "claude"]) {
 		extraUI[id] = document.getElementById("extra-" + id);
 	}
+	const moreProviders = document.getElementById("more-providers");
+	let discovered = {};
+	let discoveryRequest = 0;
+
+	// Run only when opening Settings. The server returns booleans and vendor
+	// ids, never credentials, account names, session text or filesystem paths.
+	async function discoverProviders() {
+		const request = ++discoveryRequest;
+		try {
+			const data = await api("/api/discovery");
+			if (request !== discoveryRequest || !Array.isArray(data?.vendors)) return;
+			discovered = data;
+			renderProviderGroups();
+		} catch { /* Keep the saved accounts available even if discovery fails. */ }
+	}
+
+	function renderProviderGroups() {
+		if (!state.config) return;
+		const primary = [], missing = [], snapshots = [], hiddenSnapshots = [];
+		for (const row of PROVIDER_SWITCHES) {
+			const local = (row.id === "command-code" && discovered.commandCode)
+				|| (row.id === "opencode-go" && (discovered.opencode || credentialStatus("opencode-console").configured));
+			const configured = credentialStatus(row.id).configured;
+			if (local && !configured && row.toggle.checked) row.note.textContent = t("discovery.local");
+			else row.note.textContent = noteFor(row.toggle.checked, state.config[row.refKey]);
+			(configured || local ? primary : missing).push(document.getElementById("switch-" + row.id));
+		}
+		const extra = state.config.extraAccounts || { accounts: [] };
+		for (const id of ["codex", "claude"]) {
+			(extra[id] || discovered[id] ? snapshots : hiddenSnapshots).push(document.getElementById("switch-" + id));
+		}
+		document.getElementById("configured-providers").replaceChildren(...primary);
+		document.getElementById("more-primary").replaceChildren(...missing);
+		document.getElementById(credentialStatus("glm").configured ? "configured-glm" : "more-glm")
+			.replaceChildren(document.getElementById("glm-reset-options"));
+		document.getElementById("configured-snapshots").replaceChildren(...snapshots);
+		document.getElementById("more-snapshots").replaceChildren(...hiddenSnapshots);
+		const detected = document.getElementById("detected-accounts");
+		detected.replaceChildren();
+		for (const vendor of discovered.vendors || []) {
+			if (!Object.hasOwn(EXTRA_VENDORS, vendor) || extra.accounts.some(a => a.vendor === vendor && !a.alias)) continue;
+			const row = el("div", "credential-controls extra-account");
+			const label = el("div", "switch-text");
+			label.appendChild(el("strong", "", EXTRA_VENDORS[vendor]));
+			label.appendChild(el("small", "", t("discovery.key")));
+			row.appendChild(label);
+			const use = el("button", "button button-ghost", t("discovery.import"));
+			use.type = "button";
+			use.addEventListener("click", () => changeAccount({ action: "import", vendor }));
+			row.appendChild(use);
+			detected.appendChild(row);
+		}
+		document.getElementById("providers-empty").hidden = Boolean(primary.length || snapshots.length || extra.accounts.length || detected.children.length);
+	}
+
 	let editingAccount = null;
 	let accountBusy = false;
 	function editAccount(row) {
@@ -2946,6 +3013,7 @@
 	}
 
 	function renderExtraAccounts() {
+		renderProviderGroups();
 		const extra = state.config.extraAccounts || { accounts: [] };
 		extraUI.codex.checked = Boolean(extra.codex);
 		extraUI.claude.checked = Boolean(extra.claude);
@@ -2964,6 +3032,7 @@
 			edit.type = "button";
 			edit.setAttribute("aria-label", t("extra.edit") + " · " + label);
 			edit.addEventListener("click", () => {
+				moreProviders.open = true;
 				editAccount(account);
 				extraUI.alias.focus();
 			});
@@ -3067,6 +3136,8 @@
 			}
 		}
 		settingsOpener = opener;
+		moreProviders.open = false;
+		void discoverProviders();
 		populateSettings();
 		SETTINGS_EL.hidden = false;
 		SETTINGS_EL.setAttribute("aria-hidden", "false");
@@ -3089,13 +3160,14 @@
 		nativePostHeight();
 	}
 
-	const SETTINGS_FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+	const SETTINGS_FOCUSABLE = "summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 	/** The visible controls of the open sheet, in document order. */
 	function settingsFocusables() {
 		if (!SETTINGS_EL || typeof SETTINGS_EL.querySelectorAll !== "function") return [];
 		return Array.from(SETTINGS_EL.querySelectorAll(SETTINGS_FOCUSABLE)).filter((node) => {
 			if (!node || node.hidden) return false;
+			if (node.tagName !== "SUMMARY" && node.closest?.("details:not([open])")) return false;
 			return !(node.getAttribute && node.getAttribute("aria-hidden") === "true");
 		});
 	}
